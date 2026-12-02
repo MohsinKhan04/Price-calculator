@@ -5,6 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "check-db": "node check_db.js",
     "dev": "nodemon server.js"
   },
   "engines": {

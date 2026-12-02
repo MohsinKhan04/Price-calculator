@@ -95,6 +95,7 @@ function describeDbProblem(err) {
   const msg = String((err && err.message) || '');
   const code = String((err && err.code) || '');
   if (code === '28P01' || /password authentication failed|authentication failed/i.test(msg)) return 'Neon rejected the database password. In Neon click Connect, copy a fresh connection string, paste it into Render > Environment > DATABASE_URL and save.';
+  if (code === 'ERR_INVALID_URL' || /invalid url|invalid connection string/i.test(msg)) return 'DATABASE_URL is not a valid connection string. Copy it again from Neon (Connect button) and paste only the postgresql://... part. If the password has symbols such as @ # / % ? they must be URL-encoded.';
   if (code === '3D000' || /database .* does not exist/i.test(msg)) return 'The database name in DATABASE_URL does not exist in Neon. Copy the connection string again from Neon (Connect button).';
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || /getaddrinfo/i.test(msg)) return 'The database address in DATABASE_URL could not be found. Copy the connection string again from Neon (Connect button).';
   if (code === 'ETIMEDOUT' || code === 'ECONNREFUSED' || /timeout|timed out/i.test(msg)) return 'The server could not reach Neon in time. Check that the Neon project exists and is not paused, and that DATABASE_URL is correct.';
@@ -122,9 +123,20 @@ function safeRev(v) {
 
 // Neon Postgres Connection Pool
 // (set DB_SSL_STRICT=true to also verify Neon's certificate; off by default so nothing changes until you test it)
-const pool = process.env.DATABASE_URL
+// Typical copy-paste slips are forgiven: spaces, quotes around the value, or the "psql '...'" command Neon shows
+function cleanDatabaseUrl(v) {
+  let s = String(v || '').trim().replace(/^psql\s+/i, '').trim().replace(/^['"`]+|['"`]+$/g, '').trim();
+  const m = s.match(/postgres(?:ql)?:\/\/[^\s'"`]+/i);
+  return m ? m[0] : s;
+}
+const DATABASE_URL = cleanDatabaseUrl(process.env.DATABASE_URL);
+if (DATABASE_URL) {
+  try { const u = new URL(DATABASE_URL); console.log(`Database target: host=${u.hostname} db=${decodeURIComponent(u.pathname.slice(1))} user=${decodeURIComponent(u.username)} (password hidden)`); }
+  catch (e) { console.error('DATABASE_URL is not a valid address. It should look like postgresql://USER:PASSWORD@HOST/DBNAME?sslmode=require (if the password contains symbols such as @ # / % ? it must be URL-encoded).'); dbHint = 'DATABASE_URL on Render is not a valid connection string. Copy it again from Neon (Connect button) and paste only the postgresql://... part.'; }
+}
+const pool = DATABASE_URL
   ? new Pool({
-      connectionString: process.env.DATABASE_URL,
+      connectionString: DATABASE_URL,
       ssl: process.env.DB_SSL_STRICT === 'true' ? true : { rejectUnauthorized: false },
       max: 5,
       idleTimeoutMillis: 30000,

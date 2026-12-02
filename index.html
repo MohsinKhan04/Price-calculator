@@ -1090,6 +1090,26 @@ function markLocalMutation() {
   saveLocal("_stateRev", S.stateRev);
 }
 
+// If an old "API Base URL" (for example http://localhost:3000 from testing) is saved in this browser and does not answer,
+// but this website's own server does, forget the wrong address so sign-in, syncing and customers all work again.
+async function fixWrongApiBase() {
+  const base = getApiBase();
+  if (!base || location.protocol === "file:") return;
+  try {
+    const c1 = new AbortController(); const t1 = setTimeout(() => c1.abort(), 6000);
+    try { const r = await fetch(base + "/health", { cache: "no-store", signal: c1.signal }); const j = await r.json(); if (j && j.service === "RefineCalc Quote Desk") return; } finally { clearTimeout(t1); }
+  } catch (e) { /* the saved address does not answer: check this site's own server */ }
+  try {
+    const r = await fetch("/health", { cache: "no-store" }); const j = await r.json();
+    if (j && j.service === "RefineCalc Quote Desk") {
+      localStorage.removeItem("refinecalc_api_base_url");
+      toast("A wrong saved server address was removed. This site's own server is now used.");
+      if (typeof pullFromNeon === "function") pullFromNeon(false, true);
+    }
+  } catch (e) { /* no server here either: leave the setting alone */ }
+}
+window.addEventListener("load", () => setTimeout(fixWrongApiBase, 1500));
+
 function getApiBase() {
   try { return (localStorage.getItem("refinecalc_api_base_url") || "").trim().replace(/\/+$/, ""); } catch (e) { return ""; }
 }
@@ -9758,26 +9778,48 @@ const crmSupplierLine = i => `${esc(i.supplierName)} <b>${inr(i.rate, 2)}</b>`;
 function crmBytesToB64(u8) { let s = ""; const CH = 0x8000; for (let i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, i + CH)); return btoa(s); }
 function crmDelta(v, pct) { if (v === null || v === undefined) return `<span class="tiny">—</span>`; if (v === 0) return `<span class="tiny">no change</span>`; return `<span class="${v > 0 ? "d-up" : "d-down"}">${v > 0 ? "▲" : "▼"} ${inr(Math.abs(v), 2)}${pct !== null && pct !== undefined ? ` (${v > 0 ? "+" : "−"}${Math.abs(pct)}%)` : ""}</span>`; }
 
-// Reads are retried while a sleeping / restarting server comes back; the final failure is explained using /health
+// Reads are retried while a sleeping / restarting server comes back (Render's free plan needs up to a minute),
+// a wrong saved server address is detected and cleared, and the final failure is explained using /health
 async function crmApi(method, path, body) {
-  const maxTries = method === "GET" ? 3 : 1;
-  let r;
+  const maxTries = method === "GET" ? 9 : 1;
+  let r, baseChecked = false, told = false;
   for (let attempt = 1; attempt <= maxTries; attempt++) {
     r = await crmApiOnce(method, path, body);
     const transient = r.status === 0 || ([502, 503, 504].includes(r.status) && r.code !== "no_database");
-    if (r.ok || !transient || attempt === maxTries) break;
-    await new Promise(res => setTimeout(res, 4000));
+    if (r.ok || !transient) break;
+    // A leftover "API Base URL" from testing (for example http://localhost:3000) sends every request to the wrong place
+    if (!baseChecked && r.status === 0 && getApiBase()) {
+      baseChecked = true;
+      try {
+        const hr = await fetch("/health", { cache: "no-store" }); const hj = await hr.json();
+        if (hj && hj.service === "RefineCalc Quote Desk") {
+          try { localStorage.removeItem("refinecalc_api_base_url"); } catch (e) {}
+          toast("A wrong saved server address was removed. This site's own server is now used.");
+          attempt--; continue;
+        }
+      } catch (e) { /* this site has no server either: fall through to the normal retry */ }
+    }
+    if (attempt === maxTries) break;
+    if (!told && method === "GET") { told = true; try { toast("Waking up the server… this can take up to a minute. Please wait."); } catch (e) {} }
+    await new Promise(res => setTimeout(res, 6000));
   }
   if (!r.ok && (r.status === 0 || r.code === "starting")) {
     const base = getApiBase();
+    const where = base || location.origin;
     let msg = "";
-    try {
-      const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 8000);
-      const hr = await fetch((base || "") + "/health", { cache: "no-store", signal: ctrl.signal }); clearTimeout(t);
-      const hj = await hr.json();
-      if (hj && hj.dbReady === false) msg = "The server is running, but its database (Neon) is not connected, so this section cannot load. " + (hj.dbHint || "On Render, open the Logs tab to see why, and check the DATABASE_URL variable under Environment.");
-      else if (hj && hj.dbReady === true) msg = "The server is running, but this request did not get through. Press Try again. If it keeps happening, turn off ad-blockers or VPN for this site.";
-    } catch (e) { msg = "The server is not answering. It may be asleep or restarting (Render's free plan sleeps). Wait a minute and press Try again."; }
+    if (location.protocol === "file:") {
+      msg = "This page was opened as a file on your computer, so it has no server. Open your Render website address (https://...onrender.com) in the browser instead.";
+    } else {
+      try {
+        const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 8000);
+        const hr = await fetch((base || "") + "/health", { cache: "no-store", signal: ctrl.signal }); clearTimeout(t);
+        const hj = await hr.json();
+        if (hj && hj.dbReady === false) msg = "The server is running, but its database (Neon) is not connected, so this section cannot load. " + (hj.dbHint || "On Render, open the Logs tab to see why, and check the DATABASE_URL variable under Environment.");
+        else if (hj && hj.dbReady === true) msg = "The server is running, but this request did not get through. Press Try again. If it keeps happening, turn off ad-blockers or VPN for this site.";
+      } catch (e) {
+        msg = "The server is not answering at " + where + ". It may still be waking up (Render's free plan sleeps): wait a minute and press Try again. If this address is not your Render website, open Neon / Render Sync and clear the API Base URL box.";
+      }
+    }
     if (msg) r = { ...r, error: msg };
   }
   return r;

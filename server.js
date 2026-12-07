@@ -5,6 +5,7 @@ const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const authLib = require('./auth');
 require('dotenv').config();
 
 const app = express();
@@ -148,7 +149,15 @@ if (pool) pool.on('error', err => console.error('Idle database connection error 
 
 // Customer Master, quotation records, email sending and the activity log live in their own tables (crm_*) and their own
 // file (crm.js). They never touch app_kv_store, so the existing save/sync code above and below is unchanged.
-const crm = require('./crm').createCrm({ pool, siteProtected: !!SITE_PASSWORD });
+// Sign-in tickets. SESSION_SECRET is optional: without it the secret is derived from the database address (which is secret and
+// stays the same across restarts), so nobody has to set anything. Changing the secret simply asks everybody to sign in again.
+const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim()
+  || (DATABASE_URL || SITE_PASSWORD ? crypto.createHash('sha256').update('refinecalc-session|' + (DATABASE_URL || SITE_PASSWORD)).digest('hex') : crypto.randomBytes(32).toString('hex'));
+const auth = authLib.makeAuth({ secret: SESSION_SECRET });
+// who is calling? null when the ticket is missing, forged, expired, or the account was removed / switched off
+const meOf = req => authLib.identify(auth, req.headers['x-session-token'], memoryStore.users);
+
+const crm = require('./crm').createCrm({ pool, siteProtected: !!SITE_PASSWORD, authenticate: meOf, getUsers: () => memoryStore.users });
 let crmInitTimer = null;
 function startCrm() {
   if (!pool) return;
@@ -221,6 +230,7 @@ function mergeServerUsers(existingUsers, incomingUsers, authSettings) {
       byKey.set(k, oldU);
     } else {
       const inc = byKey.get(k);
+      if ((inc.password === undefined || inc.password === null || inc.password === '') && oldU.password) inc.password = oldU.password; // never wipe a saved password
       const oldTs = Number(oldU.updatedAtMs) || 0;
       const incTs = Number(inc.updatedAtMs) || 0;
       if (oldTs > incTs) {
@@ -329,6 +339,28 @@ app.get('/api/events', (req, res) => {
   });
 });
 
+// What a save may change depends on who is saving (rules in auth.js). Signed-in admins can do everything they could before.
+// Everybody else can still send a sign-up or a password-reset request, and can save/delete THEIR OWN quotes and quote log
+// entries, but cannot change accounts, roles, passwords or other people's quotes. SKIP = nothing to store.
+const SKIP = Symbol('skip');
+function resolveWrite(key, value, me, authSettingsForMerge) {
+  const admin = !!(me && me.isAdmin);
+  if (key === 'workspaceState') return me ? authLib.withDraft(memoryStore.workspaceState, me, value ?? null) : SKIP; // the calculator draft is private to each person
+  if (key === 'users') {
+    if (admin) return mergeServerUsers(memoryStore.users, value, authSettingsForMerge);
+    const merged = authLib.restrictedUsersMerge(memoryStore.users, value);
+    return JSON.stringify(merged) === JSON.stringify(memoryStore.users) ? SKIP : merged;
+  }
+  if (admin) return value ?? null;
+  if (key === 'authSettings') return (!Array.isArray(memoryStore.users) || !memoryStore.users.length) ? (value ?? null) : SKIP; // only while the database is brand new
+  if (key === 'quotes' || key === 'quoteLogs') {
+    if (!me) return SKIP;
+    const own = key === 'quotes' ? authLib.ownsQuote : authLib.ownsLog;
+    return authLib.mergeOwnEntries(memoryStore[key], value, me, own, key === 'quotes' ? 'createdAt' : 'ts', key === 'quotes' ? 5000 : 3000);
+  }
+  return value ?? null;
+}
+
 // 1. Unified Multi-Device Storage Sync GET (merges Neon PostgreSQL + instant memoryStore)
 app.get('/api/storage', requireDb, async (req, res) => {
   try {
@@ -347,7 +379,8 @@ app.get('/api/storage', requireDb, async (req, res) => {
         }
       });
     }
-    res.json({ synced: true, latestMs: Math.round(latestServerMs), data: memoryStore });
+    // Everybody gets the shared price data; passwords and other people's quotes are only sent to the people they belong to
+    res.json({ synced: true, latestMs: Math.round(latestServerMs), data: authLib.scopeStore(memoryStore, meOf(req)) });
   } catch (err) {
     console.error('Error in GET /api/storage:', err);
     res.status(500).json({ error: 'Server error' });
@@ -368,9 +401,11 @@ app.post('/api/storage/:key', requireDb, async (req, res) => {
     const rev = safeRev(stateRev);
     const metaObj = { stateRev: rev, updatedAt: new Date().toISOString(), lastKey: key };
 
+    const me = meOf(req);
     await serialize(async () => {
       // Non-destructive merge for users, then persist, then update memory
-      const finalValue = key === 'users' ? mergeServerUsers(memoryStore.users, value, memoryStore.authSettings) : (value ?? null);
+      const finalValue = resolveWrite(key, value, me, memoryStore.authSettings);
+      if (finalValue === SKIP) return; // nothing this caller may change: answer "saved" without touching the stored copy
       if (pool) await persistToDb([[key, finalValue]], metaObj);
       memoryStore[key] = finalValue;
       memoryStore._meta = metaObj;
@@ -403,11 +438,12 @@ app.post('/api/storage', requireDb, async (req, res) => {
     const rev = safeRev(stateRev);
     const metaObj = { stateRev: rev, updatedAt: new Date().toISOString(), lastKey: 'bulk' };
 
+    const me = meOf(req);
     await serialize(async () => {
       // Preserve pending sign-up requests in users
-      const prevUsers = memoryStore.users;
       const prevAuthSettings = entries.authSettings || memoryStore.authSettings;
-      const finalPairs = keys.map(k => [k, k === 'users' ? mergeServerUsers(prevUsers, entries[k], prevAuthSettings) : (entries[k] ?? null)]);
+      const finalPairs = keys.map(k => [k, resolveWrite(k, entries[k], me, prevAuthSettings)]).filter(([, v]) => v !== SKIP);
+      if (!finalPairs.length) return;
       if (pool) await persistToDb(finalPairs, metaObj);
       for (const [k, v] of finalPairs) memoryStore[k] = v;
       memoryStore._meta = metaObj;
@@ -459,11 +495,71 @@ app.post('/api/auth/login', requireDb, async (req, res) => {
       return res.status(401).json({ success: false, error: 'Invalid username or password' });
     }
     loginFailures.delete(ip);
-    const { password: _, ...safeUser } = found;
-    res.json({ success: true, user: safeUser });
+    const { password: _, requestedNewPassword: __, ...safeUser } = found;
+    // the token is the person's proof of identity for every later request (see auth.js)
+    res.json({ success: true, user: safeUser, token: auth.sign(found.id) });
   } catch (err) {
     console.error('Error in POST /api/auth/login:', err.message);
     res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
+
+// Is my sign-in ticket still good? (the page asks once after it opens)
+app.get('/api/auth/me', requireDb, (req, res) => {
+  const me = meOf(req);
+  if (!me) return res.status(401).json({ success: false, code: 'auth_required', error: 'Please sign in again.' });
+  // `profile` is the saved account without its password, so the page can pick up where it was after a reload
+  const rec = (memoryStore.users || []).find(u => u && String(u.id) === me.id);
+  res.json({ success: true, user: me, profile: rec ? authLib.stripSecrets(rec) : null });
+});
+
+// Forgot password with the Master Recovery Key. The key is checked here on the server (it used to be checked inside the page,
+// where anybody could read it). RECOVERY_PIN in Render > Environment replaces the built-in keys. A wrong key is answered with
+// 403 bad_pin so the page can fall back to "ask the Admin to approve the new password", exactly as before.
+const recoverFailures = new Map(); // ip -> { n, first, until }
+app.post('/api/auth/recover', requireDb, async (req, res) => {
+  try {
+    const ip = req.ip || 'unknown';
+    const rec = recoverFailures.get(ip);
+    if (rec && rec.until > Date.now()) return res.status(429).json({ success: false, error: 'Too many attempts. Please try again later.' });
+    const body = req.body || {};
+    const ident = String(body.identifier || '').trim().toLowerCase();
+    const newPassword = String(body.newPassword || '').trim();
+    if (!ident) return res.status(400).json({ success: false, error: 'Please enter your Gmail address or username.' });
+    if (newPassword.length < 4) return res.status(400).json({ success: false, error: 'New password must be at least 4 characters.' });
+    const okPin = authLib.pinMatches(body.pin, { envPin: process.env.RECOVERY_PIN, storedPin: memoryStore.authSettings && memoryStore.authSettings.recoveryPin });
+    if (!okPin) {
+      const now = Date.now();
+      const r = rec && now - rec.first < 15 * 60 * 1000 ? rec : { n: 0, first: now, until: 0 };
+      r.n += 1; if (r.n >= 10) r.until = now + 15 * 60 * 1000;
+      recoverFailures.set(ip, r);
+      return res.status(403).json({ success: false, code: 'bad_pin', error: 'The recovery key is not correct.' });
+    }
+    let result = null;
+    await serialize(async () => {
+      const list = Array.isArray(memoryStore.users) ? memoryStore.users.map(u => ({ ...u })) : [];
+      let u = list.find(x => String(x.email || '').toLowerCase() === ident || String(x.username || '').toLowerCase() === ident);
+      if (!u && ['dmegepl', 'dmegepl@gmail.com', 'admin', 'admin@gmail.com'].includes(ident)) {
+        // the owner's own accounts can always be recreated with the Master Recovery Key
+        const isM = ident.includes('dmegepl');
+        u = { id: isM ? 'u-mohsin' : 'u-admin', username: ident.split('@')[0], email: ident.includes('@') ? ident : ident + '@gmail.com', password: newPassword, name: isM ? 'Mohsin Khan' : 'Admin Desk', role: 'admin', canEditMaster: true, canQuote: true, active: true, status: 'approved' };
+        list.unshift(u);
+      }
+      if (!u) { result = { status: 404, body: { success: false, error: "No account found with that Gmail/username. Use the 'Sign Up' tab to request a new account." } }; return; }
+      u.password = newPassword; u.active = true; u.status = 'approved'; u.updatedAtMs = Date.now();
+      delete u.resetRequested; delete u.requestedNewPassword; delete u.resetRequestedAt;
+      const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
+      if (pool) await persistToDb([['users', list]], metaObj);
+      memoryStore.users = list; memoryStore._meta = metaObj;
+      latestServerMs = Math.max(latestServerMs, Date.now());
+      const { password: _p, requestedNewPassword: _r, ...safe } = u;
+      result = { status: 200, body: { success: true, user: safe, token: auth.sign(u.id) } };
+    });
+    if (result.status === 200) broadcastSyncEvent({ key: 'users' });
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    console.error('Error in POST /api/auth/recover:', err.message);
+    res.status(500).json({ success: false, error: 'Server error, please retry.' });
   }
 });
 

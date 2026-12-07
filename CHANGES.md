@@ -1,3 +1,68 @@
+# Version 3.4: "our price" after the refinery discount, separate margin and customer discount, rate with and without GST, uploads read the discount (Excel, CSV, PDF, pictures)
+
+**The formula the app now follows**
+
+1. `Basic price − Refinery discount = Our price` (example: 1,20,000 − 30,000 = 90,000)
+2. `Our price + Margin − Customer discount + Transport = Customer rate` (before GST)
+3. `Customer rate × 1.18 = Customer rate with 18% GST` (the GST percentage is still the one in Settings)
+
+Margin and Customer discount are added on top of **our price** (the 90,000), not on the basic price. Both are plain boxes on the calculator ("5. Margin & Discount"); leave a box empty for none. The old "No Discount / Max Discount" switch is gone: the refinery discount from the price list is always used, and a discount you give the customer is typed by hand. (Until now the Settings switch *Refinery discount* defaulted to *No discount*, which is why the discount was being ignored. That switch no longer exists: the discount in the price list is always applied.)
+
+1. **Calculator.** The big result shows the customer rate **without GST** and **with GST** (and the GST amount). The tiles show the whole chain: Basic, − Refinery discount, = Our price, + Transport, + Margin, − Discount, + Credit cost, = Customer rate. The working breakdown lets you correct the refinery discount of one refinery for this quote only. A red warning appears if the customer rate falls below our price + transport. Customer-facing text, PDF and email show only the customer rate (with and without GST): never the basic price or the refinery discount.
+2. **Master File.** *15-Day Refinery Rates* lists Basic | Refinery discount | **Our price** everywhere (current prices, comparing two revisions, editor with a live "Our price" column that recalculates as you type).
+3. **Uploads read the discount.** The reader looks for a Discount column (names like *Discount*, *Company Discount*, *Disc*, *Rebate*, *Scheme*, *Discount to us*; a minus sign is ignored, so −30,000 is read as 30,000). If the file has no Discount column but has a **Net price / Our price / Price after discount** column, the discount is worked out as Basic − that column. The old limit that ignored discounts above 15,000 is gone. *Total*, *GST* and *Difference* columns are no longer mistaken for the basic price. A discount that is not smaller than the basic price is ignored. The **Check these prices** screen shows Basic | Refinery discount | Our price | Our price vs previous, and an amber note if **no discount was found** in the file, so a missing discount is never silent.
+4. **Pictures and scanned PDFs (new).** JPG, PNG, WebP, BMP and GIF are accepted on every upload box. The picture is read with text recognition (OCR, tesseract.js) inside the browser, then goes through the same table reader, the same preview and the same discount / our-price logic. Small screenshots are enlarged, dark-mode screenshots are inverted, and table grid lines are erased before reading (otherwise the numbers come out garbled); merged cells such as one product covering several refineries are carried down like in Excel. PDFs with no selectable text (scans) are read the same way, up to 6 pages. **Text recognition can misread digits, so the preview always carries a note asking you to check every price against the original.** The reader library is loaded from the jsDelivr CDN (`tesseract.js@5.1.1`) the first time it is needed, so this feature needs an internet connection; to host it yourself, put `tesseract.min.js` in `public/vendor/tesseract/` and the app uses that copy first.
+5. **Fix: uploads no longer create a duplicate refinery.** A refinery written as in your own name or alias (for example *IOCL Koyali* for the catalog entry *IOCL (Vadodara)* with the alias *IOCL_KOYALI*) is now matched ignoring spaces and punctuation. Before, it could be added as a second refinery *IOCL (Koyali)*, which then had no transport routes.
+6. **Benchmark prices.** When a refinery has no price of its own and another company's price is used as a guide, that borrowed price carries no discount (the discount belongs to our dealings with the other refinery).
+7. **Saved quotations.** New quotations store basic, refinery discount, our price, margin, customer discount, rate and rate with GST. Quotations saved by an older version are recalculated with the new formula when you click **Revise**, and the app says so.
+
+**Credit cost.** If you have an interest / credit-days setting, the credit cost is still added into the customer rate as before (your formula did not mention it). To exclude it, set the interest rate in Settings to 0.
+
+**After deploying, check your saved prices.** Open Master File → 15-Day Refinery Rates: the *Refinery discount* column holds whatever earlier uploads managed to read (often 0). Upload the price list again with its discount (or type the discounts in the editor); the *Our price* column shows the result at once.
+
+**Deploy note.** Copy ALL files (`server.js`, `crm.js`, `auth.js`, `index.html`, `public/`), commit and let Render redeploy. No database change. The live site keeps working with the old version until you deploy.
+
+**Checked:** 42 browser checks of the new formula and uploads; 24 browser checks of picture and scanned-PDF upload (text recognition simulated with results from the real Tesseract engine, see below); all earlier suites rerun (uploads 43, roles 8, bitumen 10, cold start 5, login 6, per-user customers 42 browser + 124 server checks on PostgreSQL 16, auth 34).
+
+**What this version does NOT do (please read):**
+- Picture reading was tested here with the real Tesseract engine's output, but **tesseract.js itself running in a browser could not be run in the test environment**. Try one picture on the live site and compare the preview with the original before relying on it. Straight, sharp, well-lit pictures work best; a tilted or blurry phone photo may miss prices, or lose a digit (the preview is where you catch that).
+- Your own *Price List* PDF has no discount column (it holds basic, GST, total and difference), so uploading it gives discount 0 and the amber note. Add a Discount column (or a Net price column) to the file to bring the discount in.
+
+---
+
+# Version 3.3: every user has their own customers (user A never sees user B's customers)
+
+**What changed for you.** When a Sales user signs in they now see only the customers they created (and the quotations, emails, rate history and activity that belong to those customers). Another user's customers are not shown anywhere: not in Customer Master, not in Quotation History, not in Rate History, not in the customer drop-down of the quotation screen, and not in the Quote History / Saved Quotes lists. The **Admin sees everything**, with an **Owner** column and an **Owner** filter, and can move a customer to another user (**Change owner** on the customer page).
+
+1. **The rule is kept by the server, not by the page.** Before this version a request only said "I am user X" and the server believed it. Now the sign-in (`/api/auth/login`) hands the page a signed *session ticket*, the page sends it with every request, and the server checks the signature and looks the person up in the saved user list each time. A normal user who tries another person's customer (even by typing its id) gets "not found"; a user who is switched off or demoted loses access immediately. New file: `auth.js`.
+2. **Owners.** Every customer has an owner. Customers that already exist become owned by the person who created them. Customers with no known creator are **Unassigned**: only the Admin sees them, until the Admin gives them to somebody (Customers → Owner filter *Unassigned* → open the customer → **Change owner**). This one-time step runs by itself the first time the new `server.js` starts; it does not delete or change anything else.
+3. **Two users may keep the same company.** As you chose, user A and user B can each have their own copy of the same company (same GST number). A GST number or name is only checked against the *same user's* customers, so a duplicate warning never reveals that another user has the company. The Admin can see both copies (with their owners).
+4. **Other things that were private only on paper are now private too.**
+   - The shared data call (`/api/storage`) no longer sends other people's passwords, password-reset requests, saved quotes or quote log lines to a normal user. A normal user's page can no longer overwrite another person's entries, change roles or passwords, or approve its own sign-up; the only things a visitor can still do are *ask for an account* and *ask for a password reset*.
+   - The calculator's in-progress draft (customer name, address, GST, rates) is now saved **per person**, so it no longer shows up on somebody else's screen.
+   - When a different person uses the same browser, the previous person's quotes, quote log and draft are removed from that browser.
+5. **Forgot password with the Master Recovery Key is checked on the server.** The keys are no longer inside the page where anybody could read them. Behaviour for you is the same (right key: instant reset; wrong key: the request goes to the Admin). Optional: set `RECOVERY_PIN` in Render to replace the built-in keys with one of your own.
+6. **Signing in again after a page refresh is no longer needed.** After a refresh the page asks the server who the saved ticket belongs to and carries on; if the ticket is not valid (expired, account switched off) it shows *Please sign in again*. A request that was started before sign-in can no longer sign somebody out afterwards.
+
+**Everyone signs in once more after you deploy** (the old sessions have no ticket). The page says so with a short message.
+
+**Deploy note:** copy ALL files (`server.js`, `crm.js`, `auth.js` (new), `index.html`, and the `public/` folder), commit, and let Render redeploy. Make sure Render's *Build Command* is `npm install`. New optional environment variables (Render → Environment):
+
+| Variable | What it does |
+|---|---|
+| `SESSION_SECRET` | **Recommended.** Any long random text. Signs the sign-in tickets. If you do not set it, the server derives a key from `DATABASE_URL` / `SITE_PASSWORD`, which means everyone has to sign in again whenever you change the Neon password. |
+| `RECOVERY_PIN` | Optional. Replaces the built-in Master Recovery Keys (`GEPL2026`, `7256`) with your own key. |
+
+**Checked:** 34 checks of the new `auth.js`; 124 server checks on a real PostgreSQL 16 database (user A / user B / Admin / signed-out visitor / forged and expired tickets, an upgrade from the old table layout, reassigning, duplicates, saved quotes, activity, rate history, stats, e-mail records, storage hardening, switched-off accounts); 42 browser checks (A and B on the same computer, refresh, Admin Owner column and filter, reassign, forgot password, old session without a ticket); and the earlier suites (PDF upload 43, sign-in 6, role switch 8, bitumen repair 10, cold start 5, database hint 1) all still pass.
+
+**What this version does NOT do (please read):**
+- The shared **price data** (refinery rates, transport rates, catalog, settings) is still one shared set that any signed-in user's page can send back to the server, exactly as before. Only customers, quotations, emails, activity, saved quotes, passwords and drafts were made private. Making price data admin-only is a separate change that I can do next.
+- While the Admin is **previewing** a User view (the role switcher), the page is still the Admin's, so it still receives all customers. To see exactly what user A sees, sign in as user A.
+- The Master Recovery Keys are known to whoever knows them (they were readable in the old page, so treat them as known). Set `RECOVERY_PIN` to a new value to stop the old ones working.
+- Reset the Neon password you pasted earlier in this chat and update `DATABASE_URL` on Render.
+
+---
+
 # Version 3.2: price lists can be Excel, CSV or PDF (and a bitumen / product-matching fix)
 
 1. **One upload that reads whatever you give it.** Every upload button (Upload file, Smart Upload, drag and drop on the rates box, Transport and Transporters uploads) now accepts `.xlsx`, `.xls`, `.csv`, `.tsv`, `.txt` and `.pdf`. The file is turned into rows of cells first, then goes through the same "Check these prices / Save these rates" screen as before. Nothing is saved until you click Save, and only an Admin can upload.

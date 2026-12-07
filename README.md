@@ -3,9 +3,12 @@
 An enterprise price calculation and logistics optimization engine for industrial petroleum/chemical distribution.
 
 ## Formula Implementation:
-- **Net Refinery Price** = `Basic Price - Refinery Discount`
-- **Customer Price** = `Net Price + Margin + Transport Freight Cost`
-- **Total Order Value** = `Customer Price × Order Quantity (MT)`
+- **Our Price** = `Basic Price − Refinery Discount` (the discount the refinery gives us, from the price list)
+- **Customer Rate** (before GST) = `Our Price + Margin − Customer Discount + Transport Freight Cost` (+ credit cost if an interest rate is set)
+- **Customer Rate with GST** = `Customer Rate × (1 + GST%)` (18% by default, Settings)
+- **Total Order Value** = `Customer Rate with GST × Order Quantity (MT)`
+
+Margin and Customer Discount are typed on the calculator (empty = none) and are added on **our price**.
 
 ## Deployment Guide (GitHub + Neon + Render):
 
@@ -76,13 +79,20 @@ Tip: a company-domain sender (with the service's SPF/DKIM setup) reaches inboxes
 5. **Rate History / Analysis**: pick a customer and product to see lowest / highest / latest rates, changes since the last quotation, and a chart. Reference only; it never changes how prices are calculated.
 6. **Activity Logs** (admin): who created, edited, emailed or revised what. Entries cannot be changed or deleted from the app.
 
-## Uploading a price list (Excel, CSV or PDF)
+## Uploading a price list (Excel, CSV, PDF or a picture)
 
-Master File → **Upload file** (or drag a file onto the rates box). Accepted: `.xlsx`, `.xls`, `.csv`, `.tsv`, `.txt`, `.pdf`. You get the **Check these prices** screen first; nothing is saved until you click **Save these rates**. Admin only.
+Master File → **Upload file** (or drag a file onto the rates box). Accepted: `.xlsx`, `.xls`, `.csv`, `.tsv`, `.txt`, `.pdf`, and pictures (`.png`, `.jpg`, `.webp`, `.bmp`, `.gif`). You get the **Check these prices** screen first, showing **Basic | Refinery discount | Our price**; nothing is saved until you click **Save these rates**. Admin only.
 
-- PDFs must contain real text (a PDF saved from Excel or Word does; a scan or phone photo does not). Compare the numbers with the PDF before saving; the amber note reminds you.
+- **The discount must be in the file**: a *Discount* column, or a *Net price* column (the app works out Basic − Net). If neither is found, the amber note says so and our price equals the basic price.
+- PDFs with real text (saved from Excel or Word) are read by layout. Scanned PDFs and pictures are read with text recognition (OCR); this needs an internet connection the first time (the reader is loaded from jsDelivr, or from `public/vendor/tesseract/tesseract.min.js` if you add it) and can misread digits, so compare the preview with the original.
 - The reader files for PDFs are in `public/vendor/pdfjs/`. Commit that folder to GitHub with the rest of the app.
 - A price list written as a circular (a line saying *EFF. 16.11.2026*, then a table with refinery, product, basic, discount) is understood directly. Other layouts go through the advanced column mapper under **Show advanced options**.
+
+## Each user's own customers (version 3.3)
+
+Sales users see only the customers they created, and the quotations, emails and rate history of those customers. The Admin sees everyone's, with an **Owner** column and filter, and can move a customer to another user (**Change owner**). Customers created before this version belong to whoever created them; ones with no known creator show as **Unassigned** (Admin only) until the Admin assigns them. Two users may each keep their own copy of the same company.
+
+How it works: sign-in returns a signed ticket (`auth.js`); the page sends it in the `X-Session-Token` header; the server checks it on every request. Everyone signs in once more after deploying this version. Deploy **all** files, including the new `auth.js`.
 
 ## Optional settings (added in the security update)
 
@@ -95,6 +105,8 @@ Add these under **Environment Variables** in Render. None of them is required; t
 | `CORS_ORIGINS` | Optional. Your site address, for example `https://refinecalc.onrender.com`. Other websites can then no longer call the data API from a browser. Separate several addresses with commas. |
 | `EXTRA_STORAGE_KEYS` | Only needed if a future version of the page saves a new kind of data. Comma-separated key names the server should accept. |
 | `BODY_LIMIT` | Largest save the server accepts. Default `15mb` (it was 50 MB). |
+| `SESSION_SECRET` | **Recommended.** Long random text that signs sign-in tickets. If not set, a key derived from `DATABASE_URL` / `SITE_PASSWORD` is used (changing the Neon password then signs everyone out once). |
+| `RECOVERY_PIN` | Optional. Replaces the built-in Master Recovery Keys used by *Forgot password*. Checked on the server. |
 | `DB_SSL_STRICT` | Set to `true` to also verify Neon's security certificate. Off by default; turn it on, redeploy, and check that saving still works. |
 
 See `CHANGES.md` for everything that changed and what was left alone.

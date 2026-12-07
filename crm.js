@@ -66,7 +66,6 @@ CREATE TABLE IF NOT EXISTS crm_customers (
   updated_at TIMESTAMPTZ NOT NULL,
   created_by_id TEXT, created_by_name TEXT, updated_by_id TEXT, updated_by_name TEXT
 );
-CREATE UNIQUE INDEX IF NOT EXISTS crm_customers_gst_uq ON crm_customers (gst_key) WHERE gst_key <> '';
 CREATE INDEX IF NOT EXISTS crm_customers_name_idx ON crm_customers (name_key);
 CREATE INDEX IF NOT EXISTS crm_customers_email_idx ON crm_customers (email_key);
 
@@ -154,6 +153,14 @@ CREATE TABLE IF NOT EXISTS crm_activity_log (
 CREATE INDEX IF NOT EXISTS crm_activity_time_idx ON crm_activity_log (created_at);
 CREATE INDEX IF NOT EXISTS crm_activity_customer_idx ON crm_activity_log (customer_id);
 CREATE INDEX IF NOT EXISTS crm_activity_quotation_idx ON crm_activity_log (quotation_id);
+
+-- Every customer belongs to one person (owner_id = the user's id; '' = not assigned yet, only the Admin sees those).
+-- The same company may exist once per owner, so the GST number is unique per owner, not for the whole database.
+ALTER TABLE crm_customers ADD COLUMN IF NOT EXISTS owner_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE crm_customers ADD COLUMN IF NOT EXISTS owner_name TEXT NOT NULL DEFAULT '';
+DROP INDEX IF EXISTS crm_customers_gst_uq;
+CREATE UNIQUE INDEX IF NOT EXISTS crm_customers_gst_owner_uq ON crm_customers (owner_id, gst_key) WHERE gst_key <> '';
+CREATE INDEX IF NOT EXISTS crm_customers_owner_idx ON crm_customers (owner_id);
 
 -- The audit trail and the quoted lines can never be edited, and nothing here can be deleted through the application.
 CREATE OR REPLACE FUNCTION crm_protect_rows() RETURNS trigger AS $fn$
@@ -314,7 +321,7 @@ async function deliver(cfg, { toEmail, toName, subject, html, text, attachment, 
 }
 
 /* ------------------------------------------------------------------ the module */
-function createCrm({ pool, siteProtected }) {
+function createCrm({ pool, siteProtected, authenticate, getUsers }) {
   let ready = false;
   const log = (...a) => console.log('[crm]', ...a);
 
@@ -331,6 +338,9 @@ function createCrm({ pool, siteProtected }) {
       await c.query('BEGIN');
       await c.query('SELECT pg_advisory_xact_lock(748201)'); // two servers starting at once (a Render deploy) cannot collide
       await c.query(SCHEMA_SQL);
+      // once only: customers that existed before owners were introduced belong to the person who created them
+      const first = await c.query("INSERT INTO crm_counters (name, value) VALUES ('migr_owner_v1', 1) ON CONFLICT (name) DO NOTHING RETURNING name");
+      if (first.rows.length) await c.query("UPDATE crm_customers SET owner_id = created_by_id, owner_name = COALESCE(created_by_name, '') WHERE owner_id = '' AND COALESCE(created_by_id, '') <> ''");
       await c.query('COMMIT');
     } catch (e) { try { await c.query('ROLLBACK'); } catch (_) {} throw e; }
     finally { c.release(); }
@@ -349,13 +359,36 @@ function createCrm({ pool, siteProtected }) {
       ['ACT-' + crypto.randomUUID(), nowIso(), a.action, a.actor?.id || '', a.actor?.name || '', a.customerId || null, a.customerName || null, a.quotationId || null, oneLine(a.summary, 400), JSON.stringify(a.details || {}), a.ip || '']);
   }
 
-  const actorOf = body => ({ id: oneLine(body?.actor?.id, 80), name: oneLine(body?.actor?.name, 120) || 'Unknown user' });
+  // The person is whoever the server verified from the sign-in ticket. Names sent inside a request body are no longer trusted.
+  const actorOf = me => ({ id: me.id, name: me.name || 'Unknown user' });
+
+  // Who may see which customer: the Admin sees everyone's; everybody else only the customers they own.
+  const canSeeRow = (me, row) => !!row && (me.isAdmin || (row.owner_id !== '' && row.owner_id === me.id));
+  // SQL: customers visible to this person (alias = the customers table alias). The Admin may narrow it to one owner / 'unassigned'.
+  function custCond(me, q, alias, ownerFilter) {
+    if (!me.isAdmin) return `${alias}.owner_id = ${q.p(me.id)}`;
+    const f = oneLine(ownerFilter, 80);
+    if (!f || f === 'all') return '';
+    if (f === 'unassigned') return `${alias}.owner_id = ''`;
+    return `${alias}.owner_id = ${q.p(f)}`;
+  }
+  // SQL: quotations whose customer is visible (alias = the quotations table alias)
+  function quoCond(me, q, alias, ownerFilter) {
+    const c = custCond(me, q, 'oc', ownerFilter);
+    return c ? `EXISTS (SELECT 1 FROM crm_customers oc WHERE oc.id = ${alias}.customer_id AND ${c})` : '';
+  }
+  async function ownerNameFor(ownerId) {
+    if (!ownerId) return '';
+    const u = (typeof getUsers === 'function' ? getUsers() || [] : []).find(x => x && String(x.id) === ownerId);
+    if (!u || u.active === false || u.status === 'pending' || u.status === 'rejected') throw new HttpError(400, 'That user was not found or is switched off.');
+    return oneLine(u.name || u.username || u.email, 120);
+  }
 
   /* ---------- customers ---------- */
   const customerOut = r => ({
     id: r.id, name: r.name, contactPerson: r.contact_person, mobile: r.mobile, email: r.email, billingAddress: r.billing_address,
     city: r.city, state: r.state, gstNo: r.gst_no, customerType: r.customer_type, notes: r.notes, status: r.status, version: Number(r.version),
-    createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), createdByName: r.created_by_name || '', updatedByName: r.updated_by_name || '',
+    createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), createdByName: r.created_by_name || '', updatedByName: r.updated_by_name || '', ownerId: r.owner_id || '', ownerName: r.owner_name || '',
     ...(r.quotation_count !== undefined ? { quotationCount: Number(r.quotation_count), sentCount: Number(r.sent_count), lastQuotedAt: iso(r.last_quoted_at) } : {})
   });
   const CUSTOMER_SELECT = `SELECT c.*, COALESCE(s.qn, 0) AS quotation_count, COALESCE(s.sn, 0) AS sent_count, s.last_at AS last_quoted_at
@@ -379,7 +412,7 @@ function createCrm({ pool, siteProtected }) {
 
   // only = which fields to compare; when editing, only the fields that actually changed are checked, so a customer that was
   // knowingly saved next to a similar one is not nagged again every time an unrelated field is edited
-  async function findDuplicates(db, c, excludeId, only) {
+  async function findDuplicates(db, c, excludeId, only, ownerId) {
     const q = qb(); const conds = [];
     const want = k => !only || only[k];
     const nk = want('name') ? nameKey(c.name) : '';
@@ -390,16 +423,16 @@ function createCrm({ pool, siteProtected }) {
       conds.push(c.city ? `(name_key = ${a} AND (LOWER(city) = ${q.p(String(c.city).toLowerCase())} OR city = ''))` : `name_key = ${a}`);
     }
     if (!conds.length) return [];
-    let sql = `SELECT * FROM crm_customers WHERE (${conds.join(' OR ')})`;
+    let sql = `SELECT * FROM crm_customers WHERE owner_id = ${q.p(ownerId || '')} AND (${conds.join(' OR ')})`; // the same company may exist once per person
     if (excludeId) sql += ` AND id <> ${q.p(excludeId)}`;
     const r = await db.query(sql + ' LIMIT 5', q.params);
     return r.rows.map(row => ({ ...customerOut(row), matchedOn: [c.gstNo && row.gst_key === c.gstNo && 'GST number', c.email && row.email_key === c.email && 'email', nk && row.name_key === nk && 'name'].filter(Boolean) }));
   }
 
-  async function createCustomer(body, ip) {
+  async function createCustomer(body, ip, me) {
     const c = cleanCustomer(body.customer);
-    const actor = actorOf(body);
-    const dups = await findDuplicates(pool, c, null);
+    const actor = actorOf(me);
+    const dups = await findDuplicates(pool, c, null, null, me.id);
     const hard = dups.find(d => d.matchedOn.includes('GST number'));
     if (hard) throw new HttpError(409, `A customer with GST number ${c.gstNo} already exists: ${hard.name}.`, { code: 'duplicate_gst', duplicates: dups });
     if (dups.length && !body.force) throw new HttpError(409, 'A similar customer already exists. Use that one, or confirm to create a new record anyway.', { code: 'possible_duplicate', duplicates: dups, canForce: true });
@@ -407,8 +440,8 @@ function createCrm({ pool, siteProtected }) {
       const n = await nextCounter(db, 'CUS');
       const id = 'CUS-' + pad(n, 5); const t = nowIso();
       await db.query(
-        `INSERT INTO crm_customers (id, name, contact_person, mobile, email, billing_address, city, state, gst_no, customer_type, notes, status, name_key, email_key, gst_key, version, created_at, updated_at, created_by_id, created_by_name, updated_by_id, updated_by_name)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'active',$12,$13,$14,1,$15,$15,$16,$17,$16,$17)`,
+        `INSERT INTO crm_customers (id, name, contact_person, mobile, email, billing_address, city, state, gst_no, customer_type, notes, status, name_key, email_key, gst_key, version, created_at, updated_at, created_by_id, created_by_name, updated_by_id, updated_by_name, owner_id, owner_name)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'active',$12,$13,$14,1,$15,$15,$16,$17,$16,$17,$16,$17)`,
         [id, c.name, c.contactPerson, c.mobile, c.email, c.billingAddress, c.city, c.state, c.gstNo, c.customerType, c.notes, nameKey(c.name), c.email, c.gstNo, t, actor.id, actor.name]);
       await addActivity(db, { action: 'customer.created', actor, customerId: id, customerName: c.name, summary: `Customer ${c.name} created`, details: { customer: c, forcedDespiteDuplicates: !!(dups.length && body.force) }, ip });
       return (await db.query(CUSTOMER_SELECT + ' WHERE c.id = $1', [id])).rows[0];
@@ -418,40 +451,52 @@ function createCrm({ pool, siteProtected }) {
 
   const FIELD_MAP = { name: 'name', contactPerson: 'contact_person', mobile: 'mobile', email: 'email', billingAddress: 'billing_address', city: 'city', state: 'state', gstNo: 'gst_no', customerType: 'customer_type', notes: 'notes' };
 
-  async function updateCustomer(id, body, ip) {
+  async function updateCustomer(id, body, ip, me) {
     const ch = cleanCustomer(body.changes, { partial: true });
-    const actor = actorOf(body);
+    const actor = actorOf(me);
+    const wantsOwner = body.ownerId !== undefined && body.ownerId !== null;
+    if (wantsOwner && !me.isAdmin) throw new HttpError(403, 'Only the Admin can move a customer to another user.');
+    const newOwnerId = wantsOwner ? oneLine(body.ownerId, 80) : null;
+    const newOwnerName = wantsOwner ? await ownerNameFor(newOwnerId) : null;
     return tx(async db => {
       const cur = (await db.query('SELECT * FROM crm_customers WHERE id = $1 FOR UPDATE', [id])).rows[0];
-      if (!cur) throw new HttpError(404, 'Customer not found.');
+      if (!cur || !canSeeRow(me, cur)) throw new HttpError(404, 'Customer not found.');
       if (body.version !== undefined && Number(body.version) !== Number(cur.version)) throw new HttpError(409, 'Someone else changed this customer while you were editing. Reload and try again.', { code: 'version_conflict', current: customerOut(cur) });
       const diff = {}; const merged = customerOut(cur);
       for (const k of Object.keys(FIELD_MAP)) {
         if (ch[k] === undefined) continue;
         if (String(ch[k]) !== String(cur[FIELD_MAP[k]])) { diff[k] = { from: cur[FIELD_MAP[k]], to: ch[k] }; merged[k] = ch[k]; }
       }
-      if (!Object.keys(diff).length) return { customer: customerOut((await db.query(CUSTOMER_SELECT + ' WHERE c.id = $1', [id])).rows[0]), unchanged: true };
+      const ownerChanged = wantsOwner && newOwnerId !== cur.owner_id;
+      if (!Object.keys(diff).length && !ownerChanged) return { customer: customerOut((await db.query(CUSTOMER_SELECT + ' WHERE c.id = $1', [id])).rows[0]), unchanged: true };
       if (diff.name || diff.email || diff.gstNo || diff.city) {
-        const dups = await findDuplicates(db, merged, id, { name: !!(diff.name || diff.city), email: !!diff.email, gst: !!diff.gstNo });
+        const dups = await findDuplicates(db, merged, id, { name: !!(diff.name || diff.city), email: !!diff.email, gst: !!diff.gstNo }, cur.owner_id);
         const hard = dups.find(d => d.matchedOn.includes('GST number'));
         if (hard) throw new HttpError(409, `Another customer already uses GST number ${merged.gstNo}: ${hard.name}.`, { code: 'duplicate_gst', duplicates: dups });
         if (dups.length && !body.force) throw new HttpError(409, 'This would make the customer look like an existing one. Confirm to save anyway.', { code: 'possible_duplicate', duplicates: dups, canForce: true });
       }
       const t = nowIso();
-      await db.query(
-        `UPDATE crm_customers SET name=$2, contact_person=$3, mobile=$4, email=$5, billing_address=$6, city=$7, state=$8, gst_no=$9, customer_type=$10, notes=$11,
-           name_key=$12, email_key=$13, gst_key=$14, version=version+1, updated_at=$15, updated_by_id=$16, updated_by_name=$17 WHERE id=$1`,
-        [id, merged.name, merged.contactPerson, merged.mobile, merged.email, merged.billingAddress, merged.city, merged.state, merged.gstNo, merged.customerType, merged.notes, nameKey(merged.name), merged.email, merged.gstNo, t, actor.id, actor.name]);
-      await addActivity(db, { action: 'customer.updated', actor, customerId: id, customerName: merged.name, summary: `Customer ${merged.name} updated (${Object.keys(diff).join(', ')})`, details: { changes: diff }, ip });
+      try {
+        await db.query(
+          `UPDATE crm_customers SET name=$2, contact_person=$3, mobile=$4, email=$5, billing_address=$6, city=$7, state=$8, gst_no=$9, customer_type=$10, notes=$11,
+             name_key=$12, email_key=$13, gst_key=$14, version=version+1, updated_at=$15, updated_by_id=$16, updated_by_name=$17, owner_id=$18, owner_name=$19 WHERE id=$1`,
+          [id, merged.name, merged.contactPerson, merged.mobile, merged.email, merged.billingAddress, merged.city, merged.state, merged.gstNo, merged.customerType, merged.notes, nameKey(merged.name), merged.email, merged.gstNo, t, actor.id, actor.name,
+            ownerChanged ? newOwnerId : cur.owner_id, ownerChanged ? newOwnerName : cur.owner_name]);
+      } catch (e) {
+        if (e.code === '23505') throw new HttpError(409, ownerChanged ? `${newOwnerName || 'That user'} already has a customer with GST number ${merged.gstNo}, so ${merged.name} cannot be moved there.` : `Another customer of yours already uses GST number ${merged.gstNo}.`, { code: 'duplicate_gst' });
+        throw e;
+      }
+      if (Object.keys(diff).length) await addActivity(db, { action: 'customer.updated', actor, customerId: id, customerName: merged.name, summary: `Customer ${merged.name} updated (${Object.keys(diff).join(', ')})`, details: { changes: diff }, ip });
+      if (ownerChanged) await addActivity(db, { action: 'customer.reassigned', actor, customerId: id, customerName: merged.name, summary: `Customer ${merged.name} moved from ${cur.owner_name || 'nobody'} to ${newOwnerName || 'nobody (unassigned)'}`, details: { from: { id: cur.owner_id, name: cur.owner_name }, to: { id: newOwnerId, name: newOwnerName } }, ip });
       return { customer: customerOut((await db.query(CUSTOMER_SELECT + ' WHERE c.id = $1', [id])).rows[0]) };
     });
   }
 
-  async function setCustomerStatus(id, status, body, ip) {
-    const actor = actorOf(body);
+  async function setCustomerStatus(id, status, body, ip, me) {
+    const actor = actorOf(me);
     return tx(async db => {
       const cur = (await db.query('SELECT * FROM crm_customers WHERE id = $1 FOR UPDATE', [id])).rows[0];
-      if (!cur) throw new HttpError(404, 'Customer not found.');
+      if (!cur || !canSeeRow(me, cur)) throw new HttpError(404, 'Customer not found.');
       if (cur.status !== status) {
         await db.query('UPDATE crm_customers SET status=$2, version=version+1, updated_at=$3, updated_by_id=$4, updated_by_name=$5 WHERE id=$1', [id, status, nowIso(), actor.id, actor.name]);
         await addActivity(db, { action: status === 'archived' ? 'customer.archived' : 'customer.restored', actor, customerId: id, customerName: cur.name, summary: `Customer ${cur.name} ${status === 'archived' ? 'archived' : 'restored'}`, ip });
@@ -460,8 +505,9 @@ function createCrm({ pool, siteProtected }) {
     });
   }
 
-  async function listCustomers(query) {
+  async function listCustomers(query, me) {
     const q = qb(); const w = [];
+    const scope = custCond(me, q, 'c', query.owner); if (scope) w.push(scope);
     const status = ['active', 'archived'].includes(query.status) ? query.status : null;
     if (status) w.push(`c.status = ${q.p(status)}`);
     const term = oneLine(query.q, 100).toLowerCase();
@@ -491,9 +537,11 @@ function createCrm({ pool, siteProtected }) {
     id: r.id, customerId: r.customer_id, customerName: r.customer_name, contactPerson: r.contact_person, email: r.email, quotationDate: r.quotation_date,
     status: r.status, revisionOf: r.revision_of, revisionNo: Number(r.revision_no), supersededBy: r.superseded_by || null, subject: r.subject, message: r.message, remarks: r.remarks,
     context: r.context, createdAt: iso(r.created_at), createdBy: { id: r.created_by_id || '', name: r.created_by_name || '' },
-    sentAt: iso(r.sent_at), sentBy: { id: r.sent_by_id || '', name: r.sent_by_name || '' }, lastEmailId: r.last_email_id
+    sentAt: iso(r.sent_at), sentBy: { id: r.sent_by_id || '', name: r.sent_by_name || '' }, lastEmailId: r.last_email_id,
+    ownerId: r.owner_id || '', ownerName: r.owner_name || ''
   });
-  const QSELECT = 'SELECT q.*, (SELECT r.id FROM crm_quotations r WHERE r.revision_of = q.id ORDER BY r.created_at DESC LIMIT 1) AS superseded_by FROM crm_quotations q';
+  const QSELECT = `SELECT q.*, (SELECT r.id FROM crm_quotations r WHERE r.revision_of = q.id ORDER BY r.created_at DESC LIMIT 1) AS superseded_by,
+    COALESCE((SELECT oc.owner_id FROM crm_customers oc WHERE oc.id = q.customer_id), '') AS owner_id, COALESCE((SELECT oc.owner_name FROM crm_customers oc WHERE oc.id = q.customer_id), '') AS owner_name FROM crm_quotations q`;
 
   async function attachDetails(db, rows, { emails = true } = {}) {
     const list = rows.map(quotationOut); if (!list.length) return list;
@@ -507,9 +555,9 @@ function createCrm({ pool, siteProtected }) {
     return list;
   }
 
-  async function getQuotation(db, id) {
+  async function getQuotation(db, id, me) {
     const r = (await db.query(QSELECT + ' WHERE q.id = $1', [id])).rows[0];
-    if (!r) return null;
+    if (!r || (me && !canSeeRow(me, r))) return null;
     return (await attachDetails(db, [r]))[0];
   }
 
@@ -537,12 +585,13 @@ function createCrm({ pool, siteProtected }) {
     });
   }
 
-  async function createQuotation(body, ip) {
-    const actor = actorOf(body);
+  const sameRequestElsewhere = () => new HttpError(409, 'This request reference was already used. Reload the page and try again.');
+  async function createQuotation(body, ip, me) {
+    const actor = actorOf(me);
     const requestId = oneLine(body.requestId, 100);
     if (requestId) { // a retried request returns the record that already exists instead of creating a second one
       const ex = (await pool.query(QSELECT + ' WHERE q.request_id = $1', [requestId])).rows[0];
-      if (ex) return { quotation: (await attachDetails(pool, [ex]))[0], duplicate: true };
+      if (ex) { if (!canSeeRow(me, ex)) throw sameRequestElsewhere(); return { quotation: (await attachDetails(pool, [ex]))[0], duplicate: true }; }
     }
     const items = cleanItems(body.items);
     const qdate = isYmd(body.quotationDate) ? body.quotationDate : todayYmd();
@@ -552,7 +601,7 @@ function createCrm({ pool, siteProtected }) {
     try {
       id = await tx(async db => {
         const cust = (await db.query('SELECT * FROM crm_customers WHERE id = $1 FOR SHARE', [oneLine(body.customerId, 40)])).rows[0];
-        if (!cust) throw new HttpError(404, 'Pick a customer from the Customer Master first.');
+        if (!cust || !canSeeRow(me, cust)) throw new HttpError(404, 'Pick a customer from the Customer Master first.');
         if (cust.status === 'archived') throw new HttpError(409, `${cust.name} is archived. Restore the customer first.`);
         let parent = null, revNo = 0;
         const revOf = oneLine(body.revisionOf, 40);
@@ -590,18 +639,19 @@ function createCrm({ pool, siteProtected }) {
     } catch (e) {
       if (e.code === '23505' && requestId) { // two identical requests raced: hand back the winner
         const ex = (await pool.query(QSELECT + ' WHERE q.request_id = $1', [requestId])).rows[0];
-        if (ex) return { quotation: (await attachDetails(pool, [ex]))[0], duplicate: true };
+        if (ex) { if (!canSeeRow(me, ex)) throw sameRequestElsewhere(); return { quotation: (await attachDetails(pool, [ex]))[0], duplicate: true }; }
       }
       throw e;
     }
     return { quotation: await getQuotation(pool, id) };
   }
 
-  async function patchQuotation(id, body, ip) {
-    const actor = actorOf(body);
+  async function patchQuotation(id, body, ip, me) {
+    const actor = actorOf(me);
     return tx(async db => {
       const cur = (await db.query('SELECT * FROM crm_quotations WHERE id = $1 FOR UPDATE', [id])).rows[0];
-      if (!cur) throw new HttpError(404, 'Quotation not found.');
+      const ccur = cur ? (await db.query('SELECT owner_id FROM crm_customers WHERE id = $1', [cur.customer_id])).rows[0] : null;
+      if (!cur || !canSeeRow(me, ccur)) throw new HttpError(404, 'Quotation not found.');
       const diff = {}; const set = {};
       if (body.remarks !== undefined) { const v = str(body.remarks, 2000); if (v !== cur.remarks) { diff.remarks = { from: cur.remarks, to: v }; set.remarks = v; } }
       if (body.subject !== undefined || body.message !== undefined) {
@@ -618,8 +668,9 @@ function createCrm({ pool, siteProtected }) {
     });
   }
 
-  async function listQuotations(query) {
+  async function listQuotations(query, me) {
     const q = qb(); const w = [];
+    const scope = quoCond(me, q, 'q', query.owner); if (scope) w.push(scope);
     if (query.customerId) w.push(`q.customer_id = ${q.p(oneLine(query.customerId, 40))}`);
     if (isYmd(query.from)) w.push(`q.quotation_date >= ${q.p(query.from)}`);
     if (isYmd(query.to)) w.push(`q.quotation_date <= ${q.p(query.to)}`);
@@ -635,8 +686,11 @@ function createCrm({ pool, siteProtected }) {
     return { total, quotations: await attachDetails(pool, rows) };
   }
 
-  async function filterValues(customerId) {
-    const q = qb(); const w = customerId ? `WHERE q.customer_id = ${q.p(customerId)}` : '';
+  async function filterValues(customerId, me, ownerFilter) {
+    const q = qb(); const wl = [];
+    const scope = quoCond(me, q, 'q', ownerFilter); if (scope) wl.push(scope);
+    if (customerId) wl.push(`q.customer_id = ${q.p(customerId)}`);
+    const w = wl.length ? 'WHERE ' + wl.join(' AND ') : '';
     const prod = (await pool.query(`SELECT DISTINCT i.product_name AS v FROM crm_quotation_items i JOIN crm_quotations q ON q.id = i.quotation_id ${w} ORDER BY 1`, q.params)).rows.map(r => r.v);
     const sup = (await pool.query(`SELECT DISTINCT i.supplier_name AS v FROM crm_quotation_items i JOIN crm_quotations q ON q.id = i.quotation_id ${w} ORDER BY 1`, q.params)).rows.map(r => r.v);
     const emp = (await pool.query(`SELECT DISTINCT COALESCE(NULLIF(q.sent_by_name, ''), q.created_by_name) AS v FROM crm_quotations q ${w} ORDER BY 1`, q.params)).rows.map(r => r.v).filter(Boolean);
@@ -662,17 +716,17 @@ function createCrm({ pool, siteProtected }) {
     return { subject, message, ...r };
   }
 
-  async function sendQuotation(id, body, ip) {
+  async function sendQuotation(id, body, ip, me) {
     const cfg = emailConfig();
     const blocked = emailBlocked(cfg);
     if (blocked) throw new HttpError(503, blocked, { code: 'email_not_configured' });
-    const actor = actorOf(body);
+    const actor = actorOf(me);
     const key = oneLine(body.idempotencyKey, 100);
     if (key.length < 8) throw new HttpError(400, 'Missing send reference. Reload the page and try again.');
 
     // 1) same request seen before? return what happened, never send twice
     const prior = (await pool.query('SELECT * FROM crm_email_logs WHERE idempotency_key = $1', [key])).rows[0];
-    if (prior) return settledResult(prior);
+    if (prior) return settledResult(prior, me);
 
     let att = null;
     if (body.attachment) {
@@ -686,10 +740,9 @@ function createCrm({ pool, siteProtected }) {
     let mail, q, cust, items;
     await tx(async db => {
       const row = (await db.query('SELECT * FROM crm_quotations WHERE id = $1 FOR UPDATE', [id])).rows[0];
-      if (!row) throw new HttpError(404, 'Quotation not found.');
+      cust = row ? (await db.query('SELECT * FROM crm_customers WHERE id = $1', [row.customer_id])).rows[0] : null;
+      if (!row || !canSeeRow(me, cust)) throw new HttpError(404, 'Quotation not found.');
       if (row.status === 'revised') throw new HttpError(409, `${id} was revised, so it can no longer be sent. Send the newer revision instead.`, { code: 'revised' });
-      cust = (await db.query('SELECT * FROM crm_customers WHERE id = $1', [row.customer_id])).rows[0];
-      if (!cust) throw new HttpError(404, 'Customer not found.');
       if (cust.status === 'archived') throw new HttpError(409, `${cust.name} is archived. Restore the customer first.`);
       if (!isEmail(cust.email)) throw new HttpError(409, `${cust.name} has no valid email address. Add it in the Customer Master first.`, { code: 'no_email' });
       const busy = (await db.query("SELECT id FROM crm_email_logs WHERE quotation_id = $1 AND status = 'sending' AND attempted_at > $2 LIMIT 1", [id, new Date(Date.now() - 120000).toISOString()])).rows[0];
@@ -739,7 +792,8 @@ function createCrm({ pool, siteProtected }) {
     return { ok: finalStatus === 'sent', email: emailOut(out), quotation: await getQuotation(pool, id) };
   }
 
-  async function settledResult(prior) {
+  async function settledResult(prior, me) {
+    if (!(await getQuotation(pool, prior.quotation_id, me))) throw new HttpError(404, 'Quotation not found.');
     let row = prior;
     if (row.status === 'sending') {
       if (Date.now() - new Date(row.attempted_at).getTime() < 120000) throw new HttpError(409, 'This email is still being sent. Check the history in a moment.', { code: 'send_in_progress' });
@@ -751,9 +805,11 @@ function createCrm({ pool, siteProtected }) {
   }
 
   /* ---------- analysis, stats, activity ---------- */
-  async function rateHistory(query) {
+  async function rateHistory(query, me) {
     const customerId = oneLine(query.customerId, 40);
     if (!customerId) throw new HttpError(400, 'Choose a customer.');
+    const custRow = (await pool.query('SELECT owner_id FROM crm_customers WHERE id = $1', [customerId])).rows[0];
+    if (!canSeeRow(me, custRow)) throw new HttpError(404, 'Customer not found.');
     const includeUnsent = query.includeUnsent === '1' || query.includeUnsent === 'true';
     const prodRows = (await pool.query(
       `SELECT COALESCE(NULLIF(i.product_id, ''), i.product_name) AS key, MAX(i.product_name) AS name, MAX(i.unit) AS unit, COUNT(DISTINCT q.id) AS n
@@ -809,27 +865,39 @@ function createCrm({ pool, siteProtected }) {
     return out;
   }
 
-  async function stats() {
-    const one = async (sql, p) => Number((await pool.query(sql, p)).rows[0].n);
+  async function stats(me, ownerFilter) {
     const month = monthStartIso();
-    const recent = (await pool.query(`SELECT c.id, c.name, MAX(q.created_at) AS last_at, COUNT(*) AS n, COUNT(q.sent_at) AS sent FROM crm_quotations q JOIN crm_customers c ON c.id = q.customer_id GROUP BY c.id, c.name ORDER BY MAX(q.created_at) DESC LIMIT 8`)).rows;
+    // kind: 'c' customers, 'q' quotations, 'e' email attempts; only what this person may see is counted
+    const cnt = async (kind, extra) => {
+      const q = qb(); const w = [];
+      if (kind === 'c') { const sc = custCond(me, q, 'c', ownerFilter); if (sc) w.push(sc); }
+      if (kind === 'q') { const sc = quoCond(me, q, 'q', ownerFilter); if (sc) w.push(sc); }
+      if (kind === 'e') { const sc = quoCond(me, q, 'qq', ownerFilter); if (sc) w.push(`e.quotation_id IN (SELECT qq.id FROM crm_quotations qq WHERE ${sc})`); }
+      if (extra) w.push(typeof extra === 'function' ? extra(q) : extra);
+      const table = kind === 'c' ? 'crm_customers c' : kind === 'q' ? 'crm_quotations q' : 'crm_email_logs e';
+      return Number((await pool.query(`SELECT COUNT(*) AS n FROM ${table} ${w.length ? 'WHERE ' + w.join(' AND ') : ''}`, q.params)).rows[0].n);
+    };
+    const rq = qb(); const rw = []; const rsc = custCond(me, rq, 'c', ownerFilter); if (rsc) rw.push(rsc);
+    const recent = (await pool.query(`SELECT c.id, c.name, MAX(q.created_at) AS last_at, COUNT(*) AS n, COUNT(q.sent_at) AS sent FROM crm_quotations q JOIN crm_customers c ON c.id = q.customer_id ${rw.length ? 'WHERE ' + rw.join(' AND ') : ''} GROUP BY c.id, c.name ORDER BY MAX(q.created_at) DESC LIMIT 8`, rq.params)).rows;
     return {
-      totalCustomers: await one("SELECT COUNT(*) AS n FROM crm_customers WHERE status = 'active'"),
-      archivedCustomers: await one("SELECT COUNT(*) AS n FROM crm_customers WHERE status = 'archived'"),
-      quotationsGenerated: await one('SELECT COUNT(*) AS n FROM crm_quotations'),
-      quotationsSent: await one('SELECT COUNT(*) AS n FROM crm_quotations WHERE sent_at IS NOT NULL'),
-      sentThisMonth: await one('SELECT COUNT(*) AS n FROM crm_quotations WHERE sent_at >= $1', [month]),
-      failedEmails: await one("SELECT COUNT(*) AS n FROM crm_email_logs WHERE status IN ('failed','unconfirmed')"),
-      failedAwaitingRetry: await one("SELECT COUNT(*) AS n FROM crm_quotations WHERE status = 'failed'"),
-      drafts: await one("SELECT COUNT(*) AS n FROM crm_quotations WHERE status = 'draft'"),
+      totalCustomers: await cnt('c', "c.status = 'active'"),
+      archivedCustomers: await cnt('c', "c.status = 'archived'"),
+      quotationsGenerated: await cnt('q'),
+      quotationsSent: await cnt('q', 'q.sent_at IS NOT NULL'),
+      sentThisMonth: await cnt('q', q => `q.sent_at >= ${q.p(month)}`),
+      failedEmails: await cnt('e', "e.status IN ('failed','unconfirmed')"),
+      failedAwaitingRetry: await cnt('q', "q.status = 'failed'"),
+      drafts: await cnt('q', "q.status = 'draft'"),
       recentCustomers: recent.map(r => ({ id: r.id, name: r.name, lastQuotedAt: iso(r.last_at), quotations: Number(r.n), sent: Number(r.sent) })),
-      recentActivity: (await listActivity({ limit: 10 })).rows
+      recentActivity: (await listActivity({ limit: 10 }, me, ownerFilter)).rows
     };
   }
 
   const activityOut = r => ({ id: r.id, createdAt: iso(r.created_at), action: r.action, actor: { id: r.actor_id || '', name: r.actor_name || '' }, customerId: r.customer_id, customerName: r.customer_name, quotationId: r.quotation_id, summary: r.summary, details: r.details || {} });
-  async function listActivity(query) {
+  async function listActivity(query, me, ownerFilter) {
     const q = qb(); const w = [];
+    const asc = custCond(me, q, 'oc', ownerFilter);
+    if (asc) w.push(`customer_id IN (SELECT oc.id FROM crm_customers oc WHERE ${asc})`);
     if (query.customerId) w.push(`customer_id = ${q.p(oneLine(query.customerId, 40))}`);
     if (query.quotationId) w.push(`quotation_id = ${q.p(oneLine(query.quotationId, 40))}`);
     if (query.action) w.push(`action LIKE ${q.p(likeTerm(oneLine(query.action, 40)).replace(/^%|%$/g, '') + '%')}`);
@@ -845,10 +913,17 @@ function createCrm({ pool, siteProtected }) {
 
   /* ---------- routes ---------- */
   function register(app) {
-    const guard = fn => async (req, res) => {
+    // Order matters: first "is the database up / is this module ready" (the page retries those), then "who is this".
+    // Asking for identity only after the module is ready means a server that is still waking up never looks like a sign-out.
+    const guard = (fn, { open = false } = {}) => async (req, res) => {
       try {
         if (!pool) throw new HttpError(503, 'Customer features need the Neon database. Set DATABASE_URL first.', { code: 'no_database' });
         if (!ready) throw new HttpError(503, 'Customer module is still starting. Please retry in a few seconds.', { code: 'starting' });
+        if (!open) {
+          const me = typeof authenticate === 'function' ? authenticate(req) : null;
+          if (!me) throw new HttpError(401, 'Please sign in again to use customers and quotations.', { code: 'auth_required' });
+          req.me = me;
+        }
         await fn(req, res);
       } catch (e) {
         if (e instanceof HttpError) return res.status(e.status).json({ ok: false, error: e.message, ...e.extra });
@@ -862,22 +937,28 @@ function createCrm({ pool, siteProtected }) {
     app.get(R('/config'), guard(async (req, res) => {
       const cfg = emailConfig();
       res.json({ ok: true, customerTypes: CUSTOMER_TYPES, emailEnabled: cfg.enabled && !emailBlocked(cfg), emailBlockedReason: emailBlocked(cfg), provider: cfg.enabled ? cfg.provider : '', fromAddress: cfg.enabled ? cfg.fromAddress : '', bccConfigured: !!cfg.bcc, siteProtected: !!siteProtected, today: todayYmd() });
+    }, { open: true }));
+    // Admin only: who owns how many customers (feeds the "Owner" filter)
+    app.get(R('/owners'), guard(async (req, res) => {
+      if (!req.me.isAdmin) throw new HttpError(403, 'Only the Admin can see this.');
+      const r = await pool.query("SELECT owner_id, MAX(owner_name) AS name, COUNT(*) AS n, COUNT(*) FILTER (WHERE status = 'active') AS active_n FROM crm_customers GROUP BY owner_id ORDER BY LOWER(MAX(owner_name)), owner_id");
+      res.json({ ok: true, owners: r.rows.map(o => ({ ownerId: o.owner_id, ownerName: o.name || '', customers: Number(o.n), active: Number(o.active_n) })) });
     }));
-    app.get(R('/customers'), guard(async (req, res) => res.json({ ok: true, customers: await listCustomers(req.query) })));
-    app.post(R('/customers'), guard(async (req, res) => res.status(201).json({ ok: true, customer: await createCustomer(req.body || {}, req.ip) })));
+    app.get(R('/customers'), guard(async (req, res) => res.json({ ok: true, customers: await listCustomers(req.query, req.me) })));
+    app.post(R('/customers'), guard(async (req, res) => res.status(201).json({ ok: true, customer: await createCustomer(req.body || {}, req.ip, req.me) })));
     app.get(R('/customers/:id'), guard(async (req, res) => {
       const r = (await pool.query(CUSTOMER_SELECT + ' WHERE c.id = $1', [req.params.id])).rows[0];
-      if (!r) throw new HttpError(404, 'Customer not found.');
+      if (!r || !canSeeRow(req.me, r)) throw new HttpError(404, 'Customer not found.');
       res.json({ ok: true, customer: customerOut(r) });
     }));
-    app.patch(R('/customers/:id'), guard(async (req, res) => res.json({ ok: true, ...(await updateCustomer(req.params.id, req.body || {}, req.ip)) })));
-    app.post(R('/customers/:id/archive'), guard(async (req, res) => res.json({ ok: true, customer: await setCustomerStatus(req.params.id, 'archived', req.body || {}, req.ip) })));
-    app.post(R('/customers/:id/restore'), guard(async (req, res) => res.json({ ok: true, customer: await setCustomerStatus(req.params.id, 'active', req.body || {}, req.ip) })));
+    app.patch(R('/customers/:id'), guard(async (req, res) => res.json({ ok: true, ...(await updateCustomer(req.params.id, req.body || {}, req.ip, req.me)) })));
+    app.post(R('/customers/:id/archive'), guard(async (req, res) => res.json({ ok: true, customer: await setCustomerStatus(req.params.id, 'archived', req.body || {}, req.ip, req.me) })));
+    app.post(R('/customers/:id/restore'), guard(async (req, res) => res.json({ ok: true, customer: await setCustomerStatus(req.params.id, 'active', req.body || {}, req.ip, req.me) })));
 
     app.post(R('/email-preview'), guard(async (req, res) => {
-      const b = req.body || {}; const actor = actorOf(b);
+      const b = req.body || {}; const actor = actorOf(req.me);
       const cust = (await pool.query('SELECT * FROM crm_customers WHERE id = $1', [oneLine(b.customerId, 40)])).rows[0];
-      if (!cust) throw new HttpError(404, 'Pick a customer first.');
+      if (!cust || !canSeeRow(req.me, cust)) throw new HttpError(404, 'Pick a customer first.');
       const items = cleanItems(b.items).map(i => ({ ...i }));
       const q = { id: oneLine(b.quotationId, 40) || null, quotationDate: isYmd(b.quotationDate) ? b.quotationDate : todayYmd(), customerName: cust.name, subject: '', message: '' };
       const built = (() => {
@@ -888,30 +969,30 @@ function createCrm({ pool, siteProtected }) {
       res.json({ ok: true, subject: built.subject, html: built.html, text: built.text, to: { email: cust.email, name: cust.contact_person || cust.name }, emailValid: isEmail(cust.email) });
     }));
 
-    app.get(R('/quotations'), guard(async (req, res) => res.json({ ok: true, ...(await listQuotations(req.query)) })));
+    app.get(R('/quotations'), guard(async (req, res) => res.json({ ok: true, ...(await listQuotations(req.query, req.me)) })));
     app.post(R('/quotations'), guard(async (req, res) => {
-      const r = await createQuotation(req.body || {}, req.ip);
+      const r = await createQuotation(req.body || {}, req.ip, req.me);
       res.status(r.duplicate ? 200 : 201).json({ ok: true, ...r });
     }));
     app.get(R('/quotations/:id'), guard(async (req, res) => {
-      const qn = await getQuotation(pool, req.params.id);
+      const qn = await getQuotation(pool, req.params.id, req.me);
       if (!qn) throw new HttpError(404, 'Quotation not found.');
       res.json({ ok: true, quotation: qn });
     }));
-    app.patch(R('/quotations/:id'), guard(async (req, res) => res.json({ ok: true, ...(await patchQuotation(req.params.id, req.body || {}, req.ip)) })));
+    app.patch(R('/quotations/:id'), guard(async (req, res) => res.json({ ok: true, ...(await patchQuotation(req.params.id, req.body || {}, req.ip, req.me)) })));
     app.post(R('/quotations/:id/send'), guard(async (req, res) => {
-      const r = await sendQuotation(req.params.id, req.body || {}, req.ip);
+      const r = await sendQuotation(req.params.id, req.body || {}, req.ip, req.me);
       res.status(r.ok ? 200 : 502).json(r);
     }));
     app.get(R('/emails/:id'), guard(async (req, res) => {
-      const r = (await pool.query('SELECT * FROM crm_email_logs WHERE id = $1', [req.params.id])).rows[0];
-      if (!r) throw new HttpError(404, 'Email record not found.');
+      const r = (await pool.query('SELECT e.*, COALESCE(c.owner_id, \'\') AS owner_id FROM crm_email_logs e LEFT JOIN crm_quotations q ON q.id = e.quotation_id LEFT JOIN crm_customers c ON c.id = q.customer_id WHERE e.id = $1', [req.params.id])).rows[0];
+      if (!r || !canSeeRow(req.me, r)) throw new HttpError(404, 'Email record not found.');
       res.json({ ok: true, email: emailOut(r, true) });
     }));
-    app.get(R('/filters'), guard(async (req, res) => res.json({ ok: true, ...(await filterValues(oneLine(req.query.customerId, 40))) })));
-    app.get(R('/rates'), guard(async (req, res) => res.json({ ok: true, ...(await rateHistory(req.query)) })));
-    app.get(R('/stats'), guard(async (req, res) => res.json({ ok: true, ...(await stats()) })));
-    app.get(R('/activity'), guard(async (req, res) => res.json({ ok: true, ...(await listActivity(req.query)) })));
+    app.get(R('/filters'), guard(async (req, res) => res.json({ ok: true, ...(await filterValues(oneLine(req.query.customerId, 40), req.me, req.query.owner)) })));
+    app.get(R('/rates'), guard(async (req, res) => res.json({ ok: true, ...(await rateHistory(req.query, req.me)) })));
+    app.get(R('/stats'), guard(async (req, res) => res.json({ ok: true, ...(await stats(req.me, req.query.owner)) })));
+    app.get(R('/activity'), guard(async (req, res) => res.json({ ok: true, ...(await listActivity(req.query, req.me, req.query.owner)) })));
   }
 
   return { init, register, isReady: () => ready };

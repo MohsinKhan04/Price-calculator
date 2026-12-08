@@ -1,3 +1,17 @@
+# Version 3.6: separate Margin and Discount cards, Cash option for credit days, price editor grouped by product
+
+1. **Calculator: Margin and Discount are two separate cards** (5. Margin, 6. Customer Discount), each with its own title, box and "Optional / +₹… / −₹…" badge. The six cards sit three per row on a wide screen (two on a tablet, one on a phone), so nothing is cut off any more. Typing in one never touches the other. Both stay optional. The formula is unchanged: customer rate = our price + margin − discount + transport (+ credit cost).
+2. **Credit days: Cash option.** The box shows the default (30) as the placeholder, with a hint under it. A **Cash** button puts 0 days in the box (a cash sale: no credit cost); tap it again to go back to the default. Typing 0 does the same. The big result says "Cash sale (no credit cost)" instead of "0 days". Quotations already said "100% advance before dispatch" for 0 days.
+3. **Manual price entry (Master File → Refinery rates → New / Edit revision) is now grouped by product:** the product name once ("Furnace Oil (FO) MT · 10 refineries · 6 of 10 priced") and every refinery that sells it listed under it, with previous basic, new basic, change, refinery discount and our price. Search still finds a refinery or a product, "only lines without a price" still works, and the price boxes are wider.
+4. **Upload preview: newer saved revision warning.** If a saved revision is newer than the newest date in the file you are uploading (for example one left behind by an earlier upload of the same sheet made with the old version), the preview says so, because that newer revision keeps being the current price for the lines it contains.
+5. "N days old" now counts whole days (7 days 16 hours = 7 days old; it used to round up to 8).
+
+**Checked:** margin/discount/cash test (23 checks) and product-grouped editor test (15 checks) with real layout CSS; GEPL sheet test 32 checks; all earlier suites rerun and pass.
+
+**Deploy note.** Copy ALL files, commit and let Render redeploy. No database change.
+
+---
+
 # Version 3.5: sheets with several dates side by side, the newest date is the current price, old prices and dashes are flagged
 
 **What was wrong.** The upload reader of a sheet like *GEPL_Prices_Upload.xlsx* (one "Basic Price | Discount" pair per date: 16 Sep, 1 Oct, 16 Oct, 1 Nov, 16 Nov, 1 Dec) read only the **first** pair (16 Sep) and stamped it with today's date. So C9 was taken from September (80,000) while the 1 Dec column said 65,000. Separately, when a refinery had no price in the newest revision, the calculator quietly used the newest older price and never said so.

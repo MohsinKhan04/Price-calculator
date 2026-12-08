@@ -2642,7 +2642,7 @@ function staleOf(fp, usedCustomBasic, discOverridden) {
   const discDash = !!fp.discDash && !!fp.discCarried && (num(fp.entry && fp.entry.maxDiscount) || 0) > 0 && !discOverridden;   // a dash with nothing earlier to carry changes nothing, so it is not a warning
   if (!basicOld && !discDash) return null;
   const bDate = fp.basicCycle.effectiveDate || fp.basicCycle.id;
-  const days = Math.max(0, Math.round((Date.now() - Date.parse(bDate + "T00:00:00")) / 864e5));
+  const days = Math.max(0, Math.floor((Date.now() - Date.parse(bDate + "T00:00:00")) / 864e5));
   return {
     basicOld, severe: basicOld && Number.isFinite(days) && days >= 30, basicDate: bDate, newestDate: newest.effectiveDate || newest.id, days: Number.isFinite(days) ? days : null,
     discDash, discCarried: !!fp.discCarried, discDate: fp.discCycle ? (fp.discCycle.effectiveDate || fp.discCycle.id) : null,
@@ -3894,8 +3894,8 @@ function viewQuote() {
       </div>
     </div>
 
-    <!-- 5-Column Detailed Parameter Cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 pt-1">
+    <!-- Six parameter cards: 1 product, 2 town, 3 refinery, 4 quantity + credit, 5 margin, 6 discount -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pt-1">
       <!-- Card 1: Product Dropdown + Customer Name -->
       <div class="input-box-card p-3.5 rounded-2xl bg-gradient-to-b from-indigo-50/70 to-white border border-indigo-200/80 border-t-4 border-t-indigo-600 shadow-xs space-y-2">
         <label class="block text-[11px] font-extrabold text-indigo-950 uppercase tracking-wider" for="q-prod-select">1. Product &amp; Customer</label>
@@ -3934,26 +3934,39 @@ function viewQuote() {
           <span>${unit}</span>
         </div>
         <div class="unit-in">
-          <input type="number" id="q-days" min="0" step="1" value="${esc(q.days ?? "")}" placeholder="${esc(st.defaultCreditDays ?? 30)} (default)">
+          <input type="number" id="q-days" min="0" step="1" value="${esc(q.days ?? "")}" placeholder="${esc(st.defaultCreditDays ?? 30)}" aria-label="Credit days (empty = ${esc(st.defaultCreditDays ?? 30)}, 0 = cash)">
           <span>days credit</span>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-[11px] text-sky-800/80 font-medium" id="q-days-hint">${String(q.days ?? "").trim() !== "" && num(q.days) === 0 ? "Cash sale: no credit days, no credit cost." : `Empty = ${esc(st.defaultCreditDays ?? 30)} days. Cash sale: tap Cash (0 days).`}</p>
+          <button type="button" class="chip" id="q-cash" style="flex:none;white-space:nowrap" aria-pressed="${String(q.days ?? "").trim() !== "" && num(q.days) === 0}" title="Sold for cash: no credit days, so no credit cost is added">💵 Cash</button>
         </div>
       </div>
 
-      <!-- Card 5: Margin (added) and Discount (given to the customer). Both are typed by hand and both are optional. -->
+      <!-- Card 5: Margin (added on top of our price). Typed by hand, optional. -->
       <div class="input-box-card p-3.5 rounded-2xl bg-gradient-to-b from-amber-50/80 to-white border border-amber-200/90 border-t-4 border-t-amber-500 shadow-xs space-y-2">
         <div class="flex items-center justify-between">
-          <label class="block text-[11px] font-extrabold text-amber-950 uppercase tracking-wider" for="q-margin">5. Margin &amp; Discount</label>
-          <span class="text-[10px] text-amber-700 font-bold" id="q-md-badge">${(num(q.margin) ? `+₹${nf(num(q.margin))}` : "") + (num(q.custDisc) ? ` −₹${nf(num(q.custDisc))}` : "") || "Optional"}</span>
+          <label class="block text-[11px] font-extrabold text-amber-950 uppercase tracking-wider" for="q-margin">5. Margin</label>
+          <span class="text-[10px] text-amber-700 font-bold" id="q-margin-badge">${num(q.margin) ? `+₹${nf(num(q.margin))}` : "Optional"}</span>
         </div>
         <div class="unit-in" title="Added on top of our price">
-          <input type="number" id="q-margin" step="any" value="${esc(q.margin ?? "")}" placeholder="Margin to add" aria-label="Margin to add, rupees per ${esc(unit)}">
+          <input type="number" id="q-margin" step="any" value="${esc(q.margin ?? "")}" placeholder="0" aria-label="Margin to add, rupees per ${esc(unit)}">
           <span>+ ₹/${unit}</span>
         </div>
+        <p class="text-[11px] text-amber-800/80 font-medium">Your margin, <b>added</b> to our price (basic − refinery discount). Leave empty for none.</p>
+      </div>
+
+      <!-- Card 6: Discount (given to the customer, taken off our price). Typed by hand, optional. -->
+      <div class="input-box-card p-3.5 rounded-2xl bg-gradient-to-b from-violet-50/80 to-white border border-violet-200/90 border-t-4 border-t-violet-500 shadow-xs space-y-2">
+        <div class="flex items-center justify-between">
+          <label class="block text-[11px] font-extrabold text-violet-950 uppercase tracking-wider" for="q-custdisc">6. Customer Discount</label>
+          <span class="text-[10px] text-violet-700 font-bold" id="q-disc-badge">${num(q.custDisc) ? `−₹${nf(num(q.custDisc))}` : "Optional"}</span>
+        </div>
         <div class="unit-in" title="Taken off our price">
-          <input type="number" id="q-custdisc" min="0" step="any" value="${esc(q.custDisc ?? "")}" placeholder="Discount to give" aria-label="Discount to give the customer, rupees per ${esc(unit)}">
+          <input type="number" id="q-custdisc" min="0" step="any" value="${esc(q.custDisc ?? "")}" placeholder="0" aria-label="Discount to give the customer, rupees per ${esc(unit)}">
           <span>− ₹/${unit}</span>
         </div>
-        <p class="text-[11px] text-amber-800/80 font-medium">Type either, both or neither. They are added to / taken off <b>our price</b> (basic − refinery discount).</p>
+        <p class="text-[11px] text-violet-800/80 font-medium">Discount you give the customer, <b>taken off</b> our price. Leave empty for none.</p>
       </div>
     </div>
 
@@ -4023,8 +4036,25 @@ function viewQuote() {
   bind("#q-days", "days");
   bind("#q-margin", "margin");
   bind("#q-custdisc", "custDisc");
-  const mdBadge = () => { const b = $("#q-md-badge"); if (b) b.textContent = (num(q.margin) ? `+₹${nf(num(q.margin))}` : "") + (num(q.custDisc) ? ` −₹${nf(num(q.custDisc))}` : "") || "Optional"; };
+  const mdBadge = () => {
+    const m = $("#q-margin-badge"), d = $("#q-disc-badge");
+    if (m) m.textContent = num(q.margin) ? `+₹${nf(num(q.margin))}` : "Optional";
+    if (d) d.textContent = num(q.custDisc) ? `−₹${nf(num(q.custDisc))}` : "Optional";
+  };
   ["#q-margin", "#q-custdisc"].forEach(id => $(id)?.addEventListener("input", mdBadge));
+  // credit days: empty = the default from Settings, 0 = a cash sale (no credit cost)
+  const cashOn = () => String(q.days ?? "").trim() !== "" && num(q.days) === 0;
+  const daysUi = () => {
+    const c = $("#q-cash"), h = $("#q-days-hint");
+    if (c) c.setAttribute("aria-pressed", String(cashOn()));
+    if (h) h.textContent = cashOn() ? "Cash sale: no credit days, no credit cost." : `Empty = ${st.defaultCreditDays ?? 30} days. Cash sale: tap Cash (0 days).`;
+  };
+  $("#q-days")?.addEventListener("input", daysUi);
+  $("#q-cash")?.addEventListener("click", () => {
+    q.days = cashOn() ? "" : "0";
+    const di = $("#q-days"); if (di) di.value = q.days;
+    daysUi(); saveWorkspaceState(350); renderQuoteResults();
+  });
   bind("#q-cyc", "cycleId");
   crmEnhanceQuoteForm();
 
@@ -4138,7 +4168,7 @@ function renderQuoteResults() {
             <span>&bull;</span>
             <span>Suggested Transporter: <strong class="text-sky-300">${B.suggestedTransporter ? `${esc(B.suggestedTransporter.name)}${B.suggestedTransporter.phone ? ` · 📞 ${esc(B.suggestedTransporter.phone)}` : ""}` : esc(trName(B.route) || `${B.route?.loading || B.s.loading} → ${B.route?.delivery || q.loc}`)}</strong></span>
             <span>&bull;</span>
-            <span>Credit Terms: <strong class="text-amber-300">${R.days} days (${B.effDays} eff. days)</strong></span>
+            <span>Credit Terms: <strong class="text-amber-300">${R.days ? `${R.days} days (${B.effDays} eff. days)` : "Cash sale (no credit cost)"}</strong></span>
           </p>
         </div>
 
@@ -4713,38 +4743,41 @@ function viewEditor() {
     const src = SM[r.sourceId];
     return norm(`${src?.company || ""} ${src?.name || r.sourceId} ${src?.loading || ""} ${P[r.productId]?.name || r.productId}`).includes(fq);
   });
-  // Group lines by refinery so each refinery name appears ONCE, with its products listed under it
+  // Group lines by PRODUCT: the product name once, then every refinery that sells it listed under it (one product across all refineries is easier to update)
   const groups = [], gmap = new Map();
   vis.forEach(it => {
-    let g = gmap.get(it.r.sourceId);
-    if (!g) { g = { sid: it.r.sourceId, items: [] }; gmap.set(it.r.sourceId, g); groups.push(g); }
+    let g = gmap.get(it.r.productId);
+    if (!g) { g = { pid: it.r.productId, items: [] }; gmap.set(it.r.productId, g); groups.push(g); }
     g.items.push(it);
   });
-  groups.sort((x, y) =>
-    String(SM[x.sid]?.company || "").localeCompare(String(SM[y.sid]?.company || "")) ||
-    String(SM[x.sid]?.name || x.sid).localeCompare(String(SM[y.sid]?.name || y.sid)));
+  const srcName = r => SM[r.sourceId]?.name || r.sourceId;
+  groups.forEach(g => g.items.sort((x, y) =>
+    String(SM[x.r.sourceId]?.company || "").localeCompare(String(SM[y.r.sourceId]?.company || "")) ||
+    String(srcName(x.r)).localeCompare(String(srcName(y.r)))));
+  groups.sort((x, y) => String(P[x.pid]?.name || x.pid).localeCompare(String(P[y.pid]?.name || y.pid)));
   const totalLines = E.rows.length;
   const pricedLines = E.rows.filter(isPriced).length;
   const lines = groups.map(g => {
-    const src = SM[g.sid];
+    const pr = P[g.pid];
     const done = g.items.filter(({ r }) => isPriced(r)).length;
-    const head = `<tr><td colspan="8" style="background:rgba(100,116,139,.10);padding:9px 12px;border-top:2px solid rgba(100,116,139,.25)">
-      <span class="co" style="--co:${coVar(src?.company)}">${esc(src?.company || "")}</span><b>${esc(src?.name || g.sid)}</b>
-      <span class="tiny" style="margin-left:8px">${g.items.length} product${g.items.length === 1 ? "" : "s"} · ${done} of ${g.items.length} priced</span>
+    const head = `<tr class="ed-prod"><td colspan="7" style="background:rgba(100,116,139,.10);padding:9px 12px;border-top:2px solid rgba(100,116,139,.25)">
+      <b>${esc(pr?.name || g.pid)}</b> <span class="tiny">${esc(pr?.unit || "")}</span>
+      <span class="tiny" style="margin-left:8px">${g.items.length} refiner${g.items.length === 1 ? "y" : "ies"} · ${done} of ${g.items.length} priced</span>
     </td></tr>`;
     const body = g.items.map(({ r, i }) => {
+      const src = SM[r.sourceId];
       const d = num(r.basic) != null && r.old != null ? num(r.basic) - r.old : null;
       return `<tr>
-      <td style="padding-left:30px"><b>${esc(P[r.productId]?.name || r.productId)}</b>${r.variant ? ` <span class="tiny">${esc(r.variant)}</span>` : ""}</td><td class="tiny">${P[r.productId]?.unit || ""}</td>
+      <td style="padding-left:30px"><span class="co" style="--co:${coVar(src?.company)}">${esc(src?.company || "")}</span><b>${esc(src?.name || r.sourceId)}</b>${r.variant ? ` <span class="tiny">${esc(r.variant)}</span>` : ""}</td>
       <td class="n">${inr(r.old)}</td>
-      <td class="n"><input type="number" step="any" data-i="${i}" data-f="basic" value="${r.basic ?? ""}" placeholder="Enter price" aria-label="Basic price" ${S.canWrite ? "" : "disabled"}></td>
+      <td class="n"><input type="number" step="any" data-i="${i}" data-f="basic" value="${r.basic ?? ""}" placeholder="Enter price" aria-label="Basic price, ${esc(src?.name || r.sourceId)}" style="min-width:120px" ${S.canWrite ? "" : "disabled"}></td>
       <td class="n" id="d${i}">${d == null ? "—" : chgPill(d)}</td>
-      <td class="n"><input type="number" step="any" min="0" data-i="${i}" data-f="maxDiscount" value="${r.maxDiscount ?? ""}" placeholder="–" title="Leave empty (–) when the refinery gives no new discount: the last discount is used. Type 0 for no discount." aria-label="Refinery discount" ${S.canWrite ? "" : "disabled"}></td>
+      <td class="n"><input type="number" step="any" min="0" data-i="${i}" data-f="maxDiscount" value="${r.maxDiscount ?? ""}" placeholder="–" title="Leave empty (–) when the refinery gives no new discount: the last discount is used. Type 0 for no discount." aria-label="Refinery discount, ${esc(src?.name || r.sourceId)}" style="min-width:90px" ${S.canWrite ? "" : "disabled"}></td>
       <td class="n" id="ourp${i}"><b>${num(r.basic) > 0 ? inr(num(r.basic) - (num(r.maxDiscount) || 0)) : "—"}</b></td>
       <td class="n"><button class="btn small danger" data-rm="${i}" aria-label="Remove row" ${S.canWrite ? "" : "disabled"}>✕</button></td></tr>`;
     }).join("");
     return head + body;
-  }).join("") || `<tr><td colspan="8" class="empty">No lines match your filter.</td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="empty">No lines match your filter.</td></tr>`;
   V().innerHTML = `
    <div class="actions" style="justify-content:space-between;margin-bottom:12px"><div><h3>${E.id ? "Edit" : "New"} rate revision</h3><p class="sub" style="margin:0">Enter basic prices before GST. Leave a price blank if the refinery isn't offering the product this cycle.</p></div>
    <div class="actions"><button class="btn" id="ecancel">Back</button><button class="btn primary" id="esave" ${S.canWrite ? "" : "disabled"}>Save revision</button></div></div>
@@ -4752,11 +4785,11 @@ function viewEditor() {
      <div class="field"><label class="lbl" for="e-date">Effective from</label><input type="date" id="e-date" value="${E.effectiveDate}" ${S.canWrite ? "" : "disabled"}></div>
      <div class="field" style="max-width:none;flex:3 1 260px"><label class="lbl" for="e-note">Note</label><input type="text" id="e-note" value="${esc(E.note)}" placeholder="e.g. Circular received from IOCL/BPCL" ${S.canWrite ? "" : "disabled"}></div></div></div>
    <div class="panel pad" style="margin-bottom:12px"><div class="toolbar" style="margin:0;align-items:flex-end">
-     <div class="field" style="max-width:none;flex:2 1 240px"><label class="lbl" for="e-filter">Find refinery or product</label><input type="text" id="e-filter" value="${esc(F.text)}" placeholder="e.g. BPCL, Mumbai, MTO"></div>
+     <div class="field" style="max-width:none;flex:2 1 240px"><label class="lbl" for="e-filter">Find refinery or product</label><input type="text" id="e-filter" value="${esc(F.text)}" placeholder="e.g. FO, BPCL, Mumbai"></div>
      <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;padding-bottom:8px;cursor:pointer"><input type="checkbox" id="e-missing" ${F.missingOnly ? "checked" : ""}> Show only lines without a price</label>
-     <div class="tiny" style="padding-bottom:9px;margin-left:auto"><b>${pricedLines}</b> of <b>${totalLines}</b> lines priced · ${groups.length} refiner${groups.length === 1 ? "y" : "ies"} shown</div>
+     <div class="tiny" style="padding-bottom:9px;margin-left:auto"><b>${pricedLines}</b> of <b>${totalLines}</b> lines priced · ${groups.length} product${groups.length === 1 ? "" : "s"} shown</div>
    </div></div>
-   <div class="tw tbl-edit" data-live><table><thead><tr><th>Product</th><th>Unit</th><th class="n">Previous basic</th><th class="n">New basic (₹)</th><th class="n">Change</th><th class="n">Refinery discount (₹)</th><th class="n">Our price (₹)</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
+   <div class="tw tbl-edit" data-live><table><thead><tr><th>Refinery</th><th class="n">Previous basic</th><th class="n">New basic (₹)</th><th class="n">Change</th><th class="n">Refinery discount (₹)</th><th class="n">Our price (₹)</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
    <div class="panel pad" style="margin-top:12px"><div class="toolbar" style="margin:0"><h3 style="flex:1 1 100%">Add a refinery–product line</h3>
      <div class="field"><label class="lbl" for="a-src">Refinery</label><select id="a-src">${S.catalog.sources.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select></div>
      <div class="field"><label class="lbl" for="a-prod">Product</label><select id="a-prod">${S.catalog.products.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></div>
@@ -8577,7 +8610,12 @@ function renderSimpleRatesPreview(box, pv) {
   const maps = per.map(sh => { const m = new Map(); sh.extracted.rateRows.forEach(rr => m.set(lk(rr), rr)); return m; });
   const pIdx = new Map(per.map((sh, i) => [sh, i]));
   const discAt = (i, k) => { for (let j = i; j >= 0; j--) { const rr = maps[j].get(k); if (rr && !rr.discDash) return { v: num(rr.maxDiscount) || 0, date: per[j].period.date }; } return { v: 0, date: null }; };
-  const daysOld = d => Math.max(0, Math.round((Date.now() - Date.parse(d + "T00:00:00")) / 864e5));
+  const daysOld = d => Math.max(0, Math.floor((Date.now() - Date.parse(d + "T00:00:00")) / 864e5));
+  // A saved revision that is NEWER than everything in this file keeps winning for the lines it contains (e.g. left behind by an earlier upload of the same sheet)
+  const fileDates = pv.sheets.filter(x => x.extracted && x.extracted.kind === "rates").map(x => x.period ? x.period.date : (x.extracted.date || x.defaultDate || "")).filter(Boolean).sort();
+  const fileNewest = fileDates[fileDates.length - 1] || "";
+  const newerSaved = fileNewest ? asc.filter(c => c.effectiveDate > fileNewest && (c.prices || []).some(p => num(p.basic) > 0)) : [];
+  const newerBox = newerSaved.length ? `<div id="pv-newer" style="padding:9px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;color:#78350f;font-size:12.5px"><b>⚠ ${newerSaved.length === 1 ? "A saved revision is" : newerSaved.length + " saved revisions are"} newer than this file (${fmtDate(fileNewest)}):</b> ${newerSaved.map(c => `${fmtDate(c.effectiveDate)} (${c.prices.filter(p => num(p.basic) > 0).length} prices)`).join(", ")}. ${newerSaved.length === 1 ? "It stays" : "They stay"} the current price and will be used instead of this file for the lines ${newerSaved.length === 1 ? "it contains" : "they contain"}. If ${newerSaved.length === 1 ? "it was" : "they were"} saved by mistake (for example by an earlier upload of this same sheet), delete ${newerSaved.length === 1 ? "it" : "them"} under Master File → Refinery rates.</div>` : "";
   const nm = rr => `${esc(rr.refName)}${rr.locName ? ` (${esc(rr.locName)})` : ""} · ${esc(rr.prodName)}`;
   let banner = "";
   if (per.length >= 2) {
@@ -8631,7 +8669,7 @@ function renderSimpleRatesPreview(box, pv) {
     + (olderIdx.length ? `<details id="pv-older" class="panel pad" style="padding:10px 12px"><summary style="cursor:pointer;font-weight:700;font-size:12.5px">Older dates in this file (${olderIdx.length}) · saved as price history</summary><div class="stack" style="gap:10px;margin-top:10px">${olderIdx.map(i => cards[i]).join("")}</div></details>` : "");
   box.innerHTML = `<div class="panel pad stack" style="gap:12px;margin-bottom:14px;border:2px solid var(--accent)">
     <div class="sechead"><div><h3>Check these prices</h3><p class="tiny" style="margin:2px 0 0">From <b>${esc(pv.file)}</b>. If they look right, click “Save these rates”. Nothing is saved until you click.</p>${pv.note ? `<p class="tiny" style="margin:6px 0 0;padding:6px 9px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;color:#78350f">📄 ${esc(pv.note)}</p>` : ""}</div><button class="btn small" id="mpx" type="button">Cancel</button></div>
-    ${banner}
+    ${newerBox}${banner}
     <div class="stack" style="gap:10px">${cardsHtml}</div>
     <div class="actions" style="justify-content:space-between">
       <button class="btn primary" id="mpa" type="button" ${S.canWrite ? "" : "disabled"}>✅ Save these rates</button>

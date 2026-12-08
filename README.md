@@ -86,6 +86,7 @@ Master File → **Upload file** (or drag a file onto the rates box). Accepted: `
 - **The discount must be in the file**: a *Discount* column, or a *Net price* column (the app works out Basic − Net). If neither is found, the amber note says so and our price equals the basic price.
 - PDFs with real text (saved from Excel or Word) are read by layout. Scanned PDFs and pictures are read with text recognition (OCR); this needs an internet connection the first time (the reader is loaded from jsDelivr, or from `public/vendor/tesseract/tesseract.min.js` if you add it) and can misread digits, so compare the preview with the original.
 - The reader files for PDFs are in `public/vendor/pdfjs/`. Commit that folder to GitHub with the rest of the app.
+- **Several dates in one sheet** (a "Basic Price | Discount" pair under each date, e.g. 16 Sep … 1 Dec): every date is saved as its own revision and the **newest date is the current price**. If a refinery has no price in the newest date, its last price is still used, with a visible warning (*No new price in the 01 Dec revision. Using ₹… from 16 Sep*). A "–" in the Discount column means "no new discount": shown as "–", worked out with the last discount given. In the editor an empty discount box means "–", and 0 means no discount.
 - A price list written as a circular (a line saying *EFF. 16.11.2026*, then a table with refinery, product, basic, discount) is understood directly. Other layouts go through the advanced column mapper under **Show advanced options**.
 
 ## Each user's own customers (version 3.3)

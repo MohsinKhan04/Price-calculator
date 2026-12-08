@@ -1,3 +1,28 @@
+# Version 3.5: sheets with several dates side by side, the newest date is the current price, old prices and dashes are flagged
+
+**What was wrong.** The upload reader of a sheet like *GEPL_Prices_Upload.xlsx* (one "Basic Price | Discount" pair per date: 16 Sep, 1 Oct, 16 Oct, 1 Nov, 16 Nov, 1 Dec) read only the **first** pair (16 Sep) and stamped it with today's date. So C9 was taken from September (80,000) while the 1 Dec column said 65,000. Separately, when a refinery had no price in the newest revision, the calculator quietly used the newest older price and never said so.
+
+1. **Every date becomes its own revision.** A sheet that keeps several dates side by side is split into one revision per date (6 in your sheet). The newest date is the current price. Older dates are saved as price history. Dates are found in the row above the headers, or in the header text (*Basic 01-Dec-2026*, *16.11.26*, Excel date cells).
+2. **Old price warning.** When a refinery has no price in the newest revision, the last price it had is still used (as before) but the app now says so, in plain words: *No new price in the 01 Dec 2026 revision. Using ₹1,44,000 from 16 Sep 2026 (83 days old).* It shows on the refinery card, in the big result, in the breakdown, and in Master File → Current prices (amber row with the date). From 30 days old the warning is red. The warning is never written into the customer text, PDF or email.
+3. **A dash is a dash.** A "–" (or an empty cell, or an Excel zero that shows as "–") in the Discount column means "no new discount". It is shown as "–" everywhere, and the price is worked out with the **last discount that was given** (marked: *Discount shows "–" … Using the last discount, ₹31,000, from 16 Oct 2026*). If no earlier discount exists, the discount is simply none and nothing is flagged. A dash in the Basic column means the refinery has no price for that date, so the last price is used (point 2).
+4. **A real zero is different from a dash.** In the Master File editor, leave the discount box empty (shows "–") for "no new discount: use the last one", or type **0** for "no discount". Same on the refinery page. A discount you type in the calculator always wins and clears the warning.
+5. **Upload preview.** For a multi-date file it says how many dates it found, lists the lines the newest date does not price (with the old amount, its date and age) and the lines whose discount is a dash, shows the newest date first, and keeps the older dates in a closed block ("saved as price history"). Nothing is saved until you click Save.
+6. **Master File → Current prices** now shows the effective price of every refinery line (newest price, with carried ones highlighted) instead of only the lines that happen to be in the newest revision.
+7. **Saved quotations** keep an internal note (`priceNote`, `priceFromDate`) when they were built on an old price or a carried discount.
+8. **Fix (found by the new test):** a row that names only a brand (for example just *HPCL*) with its own location (*Vizag*) could be merged into another HPCL refinery through the alias *HPCL*. A bare brand now never matches by name or alias; the location decides.
+
+**Your sheet, checked:** 25 lines have a real 1 Dec price. **7 lines have no 1 Dec price and would use an older one:** BPCL Kochi MTO 144,000 (16 Sep), HPCL Visakhapatnam MTO 144,000 (16 Sep), IOCL Gujarat FO 73,876 (16 Sep), BPCL Hazira FO 88,762 (1 Nov), BPCL Hazira LSHS 93,356 (1 Nov), BPCL Mumbai Hexane 114,000 (16 Sep), HPCL Mumbai Hexane 114,000 (16 Sep). **1 line (BPCL Bina MTO)** has a "–" discount on 1 Dec and would use 31,000 from 16 Oct. Please check these with the refineries.
+
+**Deploy note.** Copy ALL files (`server.js`, `crm.js`, `auth.js`, `index.html`, `public/`), commit and let Render redeploy. No database change. Prices already saved are not changed; upload the sheet again to bring in all the dates (same-date revisions are merged, nothing is duplicated).
+
+**Checked:** 31 browser checks with the real GEPL sheet (all six dates, C9 = 65,000, the 7 carried lines, the dash lines, warnings on the calculator and Master File, clean customer text); all earlier suites rerun and pass (formula 42, pictures 24, upload and PDF 43, customers and roles 124 + 42 + 8 + 6 + 4, auth 34).
+
+**What this version does NOT do (please read):**
+- Whether a zero that Excel shows as "–" is read as a dash relies on the formatted text of the cell (SheetJS). It was tested with the exact cell formats of your file but **not with the real SheetJS library in a browser** (not available in the test environment). Check the preview after the first upload: C9 should show "–" under Refinery discount and 65,000 as Basic.
+- The app does not stop a quotation made on an old price; it warns. Decide your own limit (the warning turns red at 30 days).
+
+---
+
 # Version 3.4: "our price" after the refinery discount, separate margin and customer discount, rate with and without GST, uploads read the discount (Excel, CSV, PDF, pictures)
 
 **The formula the app now follows**

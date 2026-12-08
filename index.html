@@ -2634,6 +2634,58 @@ function vehicleFor(route, unit) {
   }
   return [...vs].sort((a, b) => num(b.capacity) - num(a.capacity))[0];
 }
+/* What the calculator must tell the user about a price that is not from the newest revision, or a discount shown as a dash. null = nothing to say. */
+function staleOf(fp, usedCustomBasic, discOverridden) {
+  if (!fp || !fp.isExact || !fp.basicCycle) return null;
+  const newest = fp.newestCycle || fp.basicCycle;
+  const basicOld = !usedCustomBasic && String(fp.basicCycle.effectiveDate || fp.basicCycle.id) < String(newest.effectiveDate || newest.id);
+  const discDash = !!fp.discDash && !!fp.discCarried && (num(fp.entry && fp.entry.maxDiscount) || 0) > 0 && !discOverridden;   // a dash with nothing earlier to carry changes nothing, so it is not a warning
+  if (!basicOld && !discDash) return null;
+  const bDate = fp.basicCycle.effectiveDate || fp.basicCycle.id;
+  const days = Math.max(0, Math.round((Date.now() - Date.parse(bDate + "T00:00:00")) / 864e5));
+  return {
+    basicOld, severe: basicOld && Number.isFinite(days) && days >= 30, basicDate: bDate, newestDate: newest.effectiveDate || newest.id, days: Number.isFinite(days) ? days : null,
+    discDash, discCarried: !!fp.discCarried, discDate: fp.discCycle ? (fp.discCycle.effectiveDate || fp.discCycle.id) : null,
+    discValue: num(fp.entry && fp.entry.maxDiscount) || 0, basicDateOfDash: bDate
+  };
+}
+/* one sentence per thing carried forward (plain words) */
+function staleLines(st, basic) {
+  if (!st) return [];
+  const out = [];
+  if (st.basicOld) out.push(`No new price in the ${fmtDate(st.newestDate)} revision. Using ${inr(basic)} from ${fmtDate(st.basicDate)}${st.days != null ? ` (${st.days} days old)` : ""}.`);
+  if (st.discDash) out.push(st.discCarried ? `Discount shows “–” in the ${fmtDate(st.basicDate)} prices. Using the last discount, ${inr(st.discValue)}, from ${fmtDate(st.discDate)}.` : `Discount shows “–” in the ${fmtDate(st.basicDate)} prices and no earlier discount was found, so none is applied.`);
+  return out;
+}
+function staleShort(st) {
+  if (!st) return "";
+  const p = [];
+  if (st.basicOld) p.push(`old price from ${fmtDate(st.basicDate)}`);
+  if (st.discDash) p.push(st.discCarried ? `discount from ${fmtDate(st.discDate)}` : "no discount found");
+  return p.join(" · ");
+}
+
+/* The price list as it applies today: for every refinery + product, the newest revision that has a real price.
+   A dash discount carries the last stated one. st = what staleOf says (null when the price is from the newest revision). */
+function effectivePriceRows() {
+  const cyc = cyclesAsc().reverse();
+  const out = { newest: cyc[0] || null, rows: [] };
+  if (!cyc.length) return out;
+  const P0 = prodMap(), SM0 = srcMap(), keys = new Set();
+  cyc.forEach(c => (c.prices || []).forEach(x => { if (num(x.basic) > 0 && SM0[x.sourceId] && P0[x.productId]) keys.add(x.sourceId + "|" + x.productId); }));
+  keys.forEach(k => {
+    const i = k.indexOf("|"), sid = k.slice(0, i), pid = k.slice(i + 1);
+    const fp = findLatestPriceEntryForSource(SM0[sid], pid, null);
+    if (!fp || !fp.isExact || !(num(fp.entry.basic) > 0)) return;
+    out.rows.push({
+      s: SM0[sid], p: P0[pid], basic: num(fp.entry.basic), disc: num(fp.entry.maxDiscount) || 0,
+      st: staleOf(fp, false, false), dash: !!fp.discDash,
+      discDate: fp.discCarried && fp.discCycle ? (fp.discCycle.effectiveDate || fp.discCycle.id) : null
+    });
+  });
+  return out;
+}
+
 function findLatestPriceEntryForSource(s, prodId, preferredCycle) {
   const SM = srcMap(), P = prodMap();
   const orderedCycles = preferredCycle
@@ -2660,10 +2712,25 @@ function findLatestPriceEntryForSource(s, prodId, preferredCycle) {
     return false;
   };
 
+  const noDisc = v => v === null || v === undefined || v === "";      // a dash: the revision gives no discount value
   for (const c of orderedCycles) {
     for (const prEntry of (c?.prices || [])) {
       if (doesProductMatch(prEntry.productId, prodId) && matchesSourceAndLoc(prEntry.sourceId) && num(prEntry.basic) > 0) {
-        return { entry: prEntry, cycle: c, isExact: true };
+        // The price comes from the newest revision that has one. When that revision shows a dash for the discount, the last revision
+        // before it that states a discount is used instead (0 counts as a stated discount).
+        let entry = prEntry, discDash = false, discCycle = c, discCarried = false;
+        if (noDisc(prEntry.maxDiscount)) {
+          discDash = true; discCycle = null;
+          const older = orderedCycles.filter(x => String(x.effectiveDate || x.id) < String(c.effectiveDate || c.id)).sort((a, b) => String(b.effectiveDate || b.id).localeCompare(String(a.effectiveDate || a.id)));
+          let found = null;
+          for (const oc of older) {
+            found = (oc.prices || []).find(e => doesProductMatch(e.productId, prodId) && matchesSourceAndLoc(e.sourceId) && num(e.basic) > 0 && !noDisc(e.maxDiscount));
+            if (found) { discCycle = oc; break; }
+          }
+          discCarried = !!found;
+          entry = { ...prEntry, maxDiscount: found ? (num(found.maxDiscount) || 0) : 0 };
+        }
+        return { entry, cycle: c, isExact: true, basicCycle: c, newestCycle: orderedCycles[0], discDash, discCycle, discCarried };
       }
     }
   }
@@ -2736,6 +2803,7 @@ function computeQuote(q) {
     const maxD = num(p.maxDiscount) || 0;
     const disc = q.discEdit[s.id] !== undefined && q.discEdit[s.id] !== "" ? Math.max(num(q.discEdit[s.id]) || 0, 0) : maxD;
     const net = basic - disc;
+    const stale = staleOf(foundPrice, mb > 0, q.discEdit[s.id] !== undefined && q.discEdit[s.id] !== "");
     const ro = routeOptions(s, q.product, q.loc, qty);
     const route = (q.routeSel && ro.list.find(x => x.id === q.routeSel[s.id])) || ro.list[0] || null;
     const fixedRate = route ? num(route.rate) : null;
@@ -2777,7 +2845,7 @@ function computeQuote(q) {
       veh = vs.find(v => !v.unit || v.unit === pr?.unit) || vs[0] || null;
       if (veh && qty > 0) trucks = Math.ceil(qty / num(veh.capacity));
     }
-    const r = { s, p, basic, isBenchmarkBasic, basicBadge, maxD, disc, net, ourPrice: net, custDisc, route, ro, fixedRate, isRoadEst, distKm, calibratedPerKm, matchingTransporters, suggestedTransporter, veh, trucks, billedQty, freight, freightSrc, prevBasic, chg: prevBasic > 0 ? basic - prevBasic : null };
+    const r = { s, p, basic, isBenchmarkBasic, basicBadge, stale, maxD, disc, net, ourPrice: net, custDisc, route, ro, fixedRate, isRoadEst, distKm, calibratedPerKm, matchingTransporters, suggestedTransporter, veh, trucks, billedQty, freight, freightSrc, prevBasic, chg: prevBasic > 0 ? basic - prevBasic : null };
     if (freight !== null) {
       const effDays = Math.max(0, days - (num(s.creditDays) || 0));
       const pre = net + freight;
@@ -4135,6 +4203,7 @@ function renderQuoteResults() {
           <span class="text-[10px] text-indigo-200">${R.qty ? `Order incl. GST: ${inr(B.orderValue)}` : `Incl. GST: ${inr(B.rateGst, 2)}`}</span>
         </div>
       </div>
+      ${B.stale ? `<div id="hero-stale" class="mt-3 px-3 py-2 rounded-lg ${B.stale.severe ? "bg-red-600 text-white" : "bg-amber-400 text-slate-950"} text-xs font-bold leading-snug">⚠ ${esc(B.s.name)}: ${staleLines(B.stale, B.basic).map(esc).join(" ")}<span class="font-semibold"> Check with the refinery before you quote.</span></div>` : ""}
       <div class="mt-3 text-[11px] text-slate-300 font-mono leading-relaxed" id="hero-formula">
         Our price = ${inr(B.basic)} − ${inr(B.disc)} = <b class="text-emerald-400">${inr(B.net)}</b>
         &nbsp;·&nbsp; Customer rate = ${inr(B.net)}${R.margin ? ` + ${inr(R.margin)} margin` : ""}${R.custDisc ? ` − ${inr(R.custDisc)} discount` : ""} + ${inr(B.freight)} transport${B.credit ? ` + ${inr(B.credit, 2)} credit cost` : ""} = <b class="text-amber-300">${inr(B.sell, B.sell % 1 ? 2 : 0)}</b>
@@ -4205,6 +4274,7 @@ function renderQuoteResults() {
       <span style="min-width:0">
         <span class="rname"><span class="co">${esc(r.s.company)}</span>${esc(r.s.name)}${i === 0 ? ' <span class="pill best">Suitable</span>' : ""}${q.specificSource === r.s.id ? ' <span class="pill warn">📌 Customer Choice</span>' : ""}${r.freightSrc === "estimated" ? ' <span class="pill warn">transport estimated</span>' : ""}${r.freightSrc === "manual" ? ' <span class="pill info">your transport rate</span>' : ""}</span>
         <span class="rparts"><span>Basic <b>${inr(r.basic)}</b> ${chgPill(r.chg)}</span><span>Discount <b>${r.disc ? "−" + nf(r.disc) : "0"}</b></span><span>Our price <b>${inr(r.net)}</b></span><span>Transport <b>+${nf(r.freight)}</b></span><span>Credit <b>+${nf(r.credit)}</b></span></span>
+        ${r.stale ? `<span class="tiny" style="display:block;margin-top:2px;color:${r.stale.severe ? "#b91c1c" : "#b45309"};font-weight:700" title="${esc(staleLines(r.stale, r.basic).join(" "))}">⚠ ${esc(staleShort(r.stale))}</span>` : ""}
         ${r === sel ? `<span class="tiny" style="display:block;margin-top:2px">🚚 ${transportLine(r)}${r.veh ? ` · ${esc(r.veh.category)} (${r.trucks ? r.trucks + " truck(s)" : r.veh.capacity + " " + unit})` : ""}</span>` : ""}
         <span class="tiny">${i === 0 ? "Lowest landed cost" : r.vsBest < 0.5 ? "Same landed cost as the suitable refinery" : `${inr(r.vsBest)} per ${unit} costlier`}</span>
       </span>
@@ -4372,8 +4442,9 @@ function breakdown(r, R) {
    </div>
    <div class="panel pad stack" data-live style="gap:12px">
      <div class="sechead"><h3>Working Breakdown · ${esc(r.s.name)}</h3><span class="tiny">₹ per ${u}</span></div>
+     ${r.stale ? `<div id="bd-stale" class="p-2 rounded-lg" style="background:${r.stale.severe ? "#fef2f2" : "#fffbeb"};border:1px solid ${r.stale.severe ? "#fca5a5" : "#fcd34d"};color:${r.stale.severe ? "#7f1d1d" : "#78350f"};font-size:12px;font-weight:700">⚠ ${staleLines(r.stale, r.basic).map(esc).join(" ")}</div>` : ""}
      <div class="bd">
-       <span><i class="sw" style="background:var(--t2i)"></i>Basic price (${fmtDate(R.cyc.effectiveDate)})</span><span class="font-mono font-bold">${inr(r.basic, 2)}</span>
+       <span><i class="sw" style="background:var(--t2i)"></i>Basic price (${fmtDate(r.stale && r.stale.basicOld ? r.stale.basicDate : R.cyc.effectiveDate)}${r.stale && r.stale.basicOld ? " · old price" : ""})</span><span class="font-mono font-bold">${inr(r.basic, 2)}</span>
        <span><i class="sw" style="background:var(--t4i)"></i>Less refinery discount <span class="tiny">(price list: ${nf(r.maxD)} · change it here if needed)</span></span><span><input type="number" id="bd-disc" min="0" step="any" value="${r.disc}" style="width:110px;text-align:right" aria-label="Refinery discount"></span>
        <span class="tot">Our price <span class="tiny" style="font-weight:400">(basic − discount)</span></span><span class="tot font-mono" id="bd-our">${inr(r.net, 2)}</span>
        <span><i class="sw" style="background:var(--lime)"></i>Add our margin <span class="tiny">(typed above)</span></span><span class="font-mono font-bold">${R.margin ? "+" : ""}${inr(R.margin, 2)}</span>
@@ -4404,6 +4475,7 @@ async function saveQuote(r, R) {
     route: r.route ? r.route.loading + " → " + r.route.delivery : "",
     credit: Math.round(r.credit * 100) / 100, landed: Math.round(r.landed * 100) / 100,
     margin: R.margin, custDiscount: R.custDisc, price: r.rate, priceGst: r.rateGst,
+    ...(r.stale ? { priceNote: staleLines(r.stale, r.basic).join(" "), ...(r.stale.basicOld ? { priceFromDate: r.stale.basicDate } : {}) } : {}),
     alternatives: R.priced.slice(0, 5).map(x => ({ source: x.s.name, landed: Math.round(x.landed) }))
   };
   try {
@@ -4502,10 +4574,9 @@ function viewCycles() {
   const cyc = cyclesAsc().reverse();
   const lc0 = cyc[0] || null;
   const P0 = prodMap(), SM0 = srcMap();
-  const curRows = lc0 ? (lc0.prices || [])
-    .filter(x => num(x.basic) > 0 && SM0[x.sourceId] && P0[x.productId])
-    .map(x => ({ s: SM0[x.sourceId], p: P0[x.productId], basic: num(x.basic), disc: num(x.maxDiscount) || 0 })) : [];
+  const curRows = lc0 ? effectivePriceRows().rows : [];          // the newest price of every line; lines the newest revision does not price keep their last price (flagged)
   curRows.sort((x, y) => String(x.p.name).localeCompare(String(y.p.name)) || String(x.s.name).localeCompare(String(y.s.name)));
+  const carriedN = curRows.filter(r => r.st && r.st.basicOld).length;
   const curGroups = [];
   curRows.forEach(r => {
     let g = curGroups[curGroups.length - 1];
@@ -4516,7 +4587,7 @@ function viewCycles() {
   V().innerHTML = `
    <div class="panel pad" style="margin-bottom:14px;border:2px solid var(--accent)">
      <h3 style="margin:0 0 4px">Update refinery rates</h3>
-     <p class="tiny" style="margin:0 0 12px">${lc0 ? `Current prices are effective <b>${fmtDate(lc0.effectiveDate)}</b> (${curRows.length} prices). Next revision is due around <b>${fmtDate(nextRevision(lc0.effectiveDate))}</b>.` : "No prices saved yet. Upload your first price list below."}</p>
+     <p class="tiny" style="margin:0 0 12px">${lc0 ? `Current prices are effective <b>${fmtDate(lc0.effectiveDate)}</b> (${curRows.length - carriedN} prices${carriedN ? `, ${carriedN} more carried from older revisions` : ""}). Next revision is due around <b>${fmtDate(nextRevision(lc0.effectiveDate))}</b>.` : "No prices saved yet. Upload your first price list below."}</p>
      <label for="xl" id="rates-drop" style="${ro}display:flex;flex-direction:column;align-items:center;gap:6px;padding:26px 16px;border:2px dashed var(--accent);border-radius:14px;cursor:pointer;text-align:center">
        <span style="font-size:30px">📄</span>
        <b style="font-size:15px">Click here to upload the refinery price list (Excel, CSV, PDF or a picture)</b>
@@ -4533,11 +4604,12 @@ function viewCycles() {
    ${curGroups.length ? `
    <div class="panel pad" style="margin-bottom:14px">
      <div class="sechead"><h3>Current prices · effective ${fmtDate(lc0.effectiveDate)}</h3><span class="tiny">${curRows.length} prices · our price = basic − refinery discount (before GST)</span></div>
+     ${carriedN ? `<div id="cur-stale" style="margin:0 0 10px;padding:9px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;color:#78350f;font-size:12.5px"><b>⚠ ${carriedN} price${carriedN === 1 ? " has" : "s have"} no new price in the ${fmtDate(lc0.effectiveDate)} revision.</b> The last price is used for ${carriedN === 1 ? "it" : "them"} (marked ⚠ below with its date). Check with the refinery before you quote.</div>` : ""}
      <div class="tw" style="max-height:440px;overflow:auto"><table>
        <thead><tr><th>Refinery</th><th class="n">Basic (₹)</th><th class="n">Refinery discount (₹)</th><th class="n">Our price (₹)</th></tr></thead>
        <tbody>${curGroups.map(g => `
          <tr><td colspan="4" style="background:rgba(100,116,139,.10);padding:8px 12px;border-top:2px solid rgba(100,116,139,.25)"><b>${esc(g.p.name)}</b> <span class="tiny" style="margin-left:6px">${esc(g.p.unit || "")} · ${g.items.length} refinery price${g.items.length === 1 ? "" : "s"}</span></td></tr>
-         ${g.items.map(r => `<tr><td style="padding-left:26px">${esc(r.s.name)}</td><td class="n">${inr(r.basic)}</td><td class="n">${r.disc ? inr(r.disc) : "—"}</td><td class="n"><b>${inr(r.basic - (r.disc || 0))}</b></td></tr>`).join("")}`).join("")}
+         ${g.items.map(r => { const st = r.st, oldp = !!(st && st.basicOld); return `<tr${oldp ? ' class="cur-old" style="background:rgba(245,158,11,.10)"' : ""}><td style="padding-left:26px">${esc(r.s.name)}</td><td class="n">${inr(r.basic)}${oldp ? `<div class="tiny" style="color:${st.severe ? "#b91c1c" : "#b45309"};font-weight:700">⚠ from ${fmtDate(st.basicDate)}${st.days != null ? ` · ${st.days} days old` : ""}</div>` : ""}</td><td class="n">${r.dash ? `<b class="cur-dash">–</b>${r.disc ? `<div class="tiny" style="color:#b45309;font-weight:700">using ${inr(r.disc)} from ${fmtDate(r.discDate)}</div>` : ""}` : (r.disc ? inr(r.disc) : "—")}</td><td class="n"><b>${inr(r.basic - (r.disc || 0))}</b></td></tr>`; }).join("")}`).join("")}
        </tbody></table></div>
    </div>` : ""}
 
@@ -4667,7 +4739,7 @@ function viewEditor() {
       <td class="n">${inr(r.old)}</td>
       <td class="n"><input type="number" step="any" data-i="${i}" data-f="basic" value="${r.basic ?? ""}" placeholder="Enter price" aria-label="Basic price" ${S.canWrite ? "" : "disabled"}></td>
       <td class="n" id="d${i}">${d == null ? "—" : chgPill(d)}</td>
-      <td class="n"><input type="number" step="any" min="0" data-i="${i}" data-f="maxDiscount" value="${r.maxDiscount ?? ""}" placeholder="0" aria-label="Refinery discount" ${S.canWrite ? "" : "disabled"}></td>
+      <td class="n"><input type="number" step="any" min="0" data-i="${i}" data-f="maxDiscount" value="${r.maxDiscount ?? ""}" placeholder="–" title="Leave empty (–) when the refinery gives no new discount: the last discount is used. Type 0 for no discount." aria-label="Refinery discount" ${S.canWrite ? "" : "disabled"}></td>
       <td class="n" id="ourp${i}"><b>${num(r.basic) > 0 ? inr(num(r.basic) - (num(r.maxDiscount) || 0)) : "—"}</b></td>
       <td class="n"><button class="btn small danger" data-rm="${i}" aria-label="Remove row" ${S.canWrite ? "" : "disabled"}>✕</button></td></tr>`;
     }).join("");
@@ -6555,7 +6627,7 @@ function viewRefineries(passedHost) {
                       </div>
                       <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1">
                         <span class="text-[11px] font-semibold text-slate-500" title="Discount the refinery gives us. Our price = basic − discount">Refinery discount ₹:</span>
-                        <input type="number" step="1" data-ref-disc-pid="${esc(pid)}" value="${prRow.maxDiscount ?? 0}" placeholder="0" class="input input-sm w-20 font-mono text-right bg-white" ${!canEdit ? "disabled" : ""} />
+                        <input type="number" step="1" data-ref-disc-pid="${esc(pid)}" value="${prRow.maxDiscount ?? ""}" placeholder="–" title="Leave empty (–) for no new discount: the last discount is used. Type 0 for no discount." class="input input-sm w-20 font-mono text-right bg-white" ${!canEdit ? "disabled" : ""} />
                       </div>
                     </div>
 
@@ -6957,7 +7029,7 @@ function viewRefineries(passedHost) {
           row = { sourceId: s.id, productId: pid, basic: null, maxDiscount: 0 };
           lc.prices.push(row);
         }
-        row.maxDiscount = Number(inp.value) || 0;
+        row.maxDiscount = inp.value.trim() === "" ? null : (Number(inp.value) || 0);
         saveDoc("cycles/" + lc.id, lc, 250);
         toast(`Saved ${P[pid]?.name || pid} discount at ${s.name}.`);
       });
@@ -7335,8 +7407,63 @@ function priceDiscount(basic, discRaw, netRaw, hasDiscCol) {
   return d > 0 && d < b ? d : 0;
 }
 
+/* A "dash" in a price sheet means "no new value": an empty cell, "-", "N/A", or (Excel) a zero that the cell format shows as a dash.
+   raw = the cell value, text = the cell as Excel displays it (when available). A plain 0 that is displayed as 0 is a real zero. */
+const DASH_RE = /^[\s _*?]*[-–—]+[\s _*?]*$/;
+function isDashCell(raw, text) {
+  if (raw === null || raw === undefined) return true;
+  if (typeof raw === "string") { const t = raw.trim(); return t === "" || DASH_RE.test(t) || /^(n\.?\/?a\.?|nil)$/i.test(t); }
+  if (typeof raw === "number" && raw === 0 && typeof text === "string" && DASH_RE.test(text)) return true;
+  return false;
+}
+const MONTH_NO = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
+function isoYMD(y, m, d) {
+  y = +y; m = +m; d = +d; if (y < 100) y += 2000;
+  if (!(y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null;
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+/* a date written in a cell or inside a header text: 2026-09-16, 16-09-2026, 16.09.26, 16 Sep 2026, Sep 16 2026, an Excel date number, a Date */
+function findDateIn(v) {
+  if (v == null || v === "") return null;
+  if (v instanceof Date) return isNaN(v) ? null : isoYMD(v.getFullYear(), v.getMonth() + 1, v.getDate());
+  if (typeof v === "number") return Number.isFinite(v) && v >= 40000 && v <= 60000 ? xDate(Math.floor(v)) : null;
+  const t = String(v).trim(); if (!t) return null;
+  if (/^\d{5}$/.test(t)) return findDateIn(Number(t));
+  let m = t.match(/(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return isoYMD(m[1], m[2], m[3]);
+  m = t.match(/(\d{1,2})[-./](\d{1,2})[-./](\d{4}|\d{2})(?!\d)/); if (m) return isoYMD(m[3], m[2], m[1]);
+  m = t.match(/(\d{1,2})(?:st|nd|rd|th)?[\s\-./']*([A-Za-z]{3})[A-Za-z]*[\s\-./,']*(\d{4}|\d{2})(?!\d)/); if (m && MONTH_NO[m[2].toUpperCase()]) return isoYMD(m[3], MONTH_NO[m[2].toUpperCase()], m[1]);
+  m = t.match(/([A-Za-z]{3})[A-Za-z]*[\s\-./]*(\d{1,2})(?:st|nd|rd|th)?,?[\s\-./']*(\d{4})(?!\d)/); if (m && MONTH_NO[m[1].toUpperCase()]) return isoYMD(m[3], MONTH_NO[m[1].toUpperCase()], m[2]);
+  return null;
+}
+/* A sheet that keeps several dates side by side ("Basic Price | Discount" repeated under 16 Sep, 1 Oct, 16 Oct ...) :
+   returns [{date, basicCol, discCol}] oldest first, or null when the sheet holds a single date. */
+function detectPricePeriods(rows, headerIdx) {
+  const header = rows[headerIdx] || [];
+  const above = [];
+  for (let k = 1; k <= 3 && headerIdx - k >= 0; k++) above.push(rows[headerIdx - k] || []);
+  const cols = [];
+  header.forEach((h, ci) => {
+    const t = key(h);
+    if (!t) return;
+    if (/GST|TOTAL|INCL|DIFF|CHANGE|OLD|PREV|NET|AFTER|OURPRICE|COST/.test(t)) return;
+    let kind = null;
+    if (/DISCOUNT|REBATE|SCHEME|^DISC/.test(t)) kind = "disc";
+    else if (/BASIC|PRICE|RATE/.test(t)) kind = "basic";
+    if (!kind) return;
+    let date = findDateIn(h);
+    for (let k = 0; !date && k < above.length; k++) date = findDateIn(above[k][ci]);
+    cols.push({ ci, kind, date });
+  });
+  cols.forEach((c, i) => { if (!c.date && i > 0) { const p = cols[i - 1]; if (p.date && p.kind !== c.kind && p.ci === c.ci - 1) c.date = p.date; } });   // a date written once over a Basic + Discount pair
+  const by = new Map();
+  cols.forEach(c => { if (!c.date) return; const g = by.get(c.date) || {}; if (g[c.kind] === undefined) g[c.kind] = c.ci; by.set(c.date, g); });
+  const periods = [...by.entries()].filter(([, g]) => g.basic !== undefined).map(([date, g]) => ({ date, basicCol: g.basic, discCol: g.disc === undefined ? null : g.disc })).sort((a, b) => a.date.localeCompare(b.date));
+  return periods.length >= 2 ? periods : null;
+}
+
 function extractSheetDataWithMapping(sheetRows, headerIdx, colMap, defaultDate) {
   const dataRows = sheetRows.slice(headerIdx + 1);
+  const textGrid = Array.isArray(sheetRows.__text) ? sheetRows.__text : null;      // the sheet as Excel displays it (used to see dashes)
   const idxOf = f => colMap.findIndex(m => m.field === f);
 
   const iRef = idxOf("refinery");
@@ -7381,7 +7508,9 @@ function extractSheetDataWithMapping(sheetRows, headerIdx, colMap, defaultDate) 
   let lastProdName = "";
   let lastTransName = "";
 
-  for (const r of dataRows) {
+  for (let ri = 0; ri < dataRows.length; ri++) {
+    const r = dataRows[ri];
+    const tr = textGrid && Array.isArray(textGrid[headerIdx + 1 + ri]) ? textGrid[headerIdx + 1 + ri] : null;
     if (!Array.isArray(r) || r.every(c => c === null || c === undefined || String(c).trim() === "")) continue;
     const firstCell = String(r[0] ?? "").trim();
     if (/^(total|grand total|sub total|average|note:|terms)/i.test(firstCell)) continue;
@@ -7394,6 +7523,7 @@ function extractSheetDataWithMapping(sheetRows, headerIdx, colMap, defaultDate) 
     const rawType = iType >= 0 ? String(r[iType] ?? "").trim() : "";
     const valBasic = iBasic >= 0 ? num(r[iBasic]) : null;
     const valDisc = priceDiscount(valBasic, iDisc >= 0 ? r[iDisc] : null, iNet >= 0 ? r[iNet] : null, iDisc >= 0);
+    const discDash = iDisc >= 0 && iNet < 0 && isDashCell(r[iDisc], tr ? tr[iDisc] : undefined);   // the discount cell shows "-" or is empty: "no new discount"
     const valFreight = iFreight >= 0 ? num(r[iFreight]) : null;
     const rawTrans = iTrans >= 0 ? String(r[iTrans] ?? "").trim() : "";
     const valMinQty = iMinQty >= 0 ? num(r[iMinQty]) : null;
@@ -7429,7 +7559,8 @@ function extractSheetDataWithMapping(sheetRows, headerIdx, colMap, defaultDate) 
           unit: inferProductUnit(pItem, rawUnit),
           cls: inferProductType(pItem, rawType),
           basic: valBasic,
-          maxDiscount: valDisc,
+          maxDiscount: discDash ? null : valDisc,
+          ...(discDash ? { discDash: true } : {}),
           note: rawNote
         });
       }
@@ -8193,6 +8324,14 @@ function rdSheetRows(wb, sn) {
   if (ws && ws.__aoa) return ws.__aoa;
   return XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
 }
+/* the sheet as Excel shows it ("-" for a zero in accounting format); null when not available */
+function rdSheetTextRows(wb, sn) {
+  const ws = wb.Sheets[sn];
+  if (!ws) return null;
+  if (ws.__text) return ws.__text;
+  if (ws.__aoa) return null;
+  try { return XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: null }); } catch (e) { return null; }
+}
 /* returns { wb, note } or { problem:{title,msg} } */
 async function rdReadUpload(file) {
   const info = await rdInspect(file);
@@ -8251,6 +8390,7 @@ async function uploadMaster(file, forcedStepMode = null) {
     if (/^(how to use|readme|instructions|rate history)$/i.test(sn.trim())) continue;
     const rows = rdSheetRows(wb, sn);
     if (!rows || rows.length < 2) continue;
+    try { const tx = rdSheetTextRows(wb, sn); if (tx) rows.__text = tx; } catch (e) { /* the raw values are enough */ }
 
     // Check if this sheet is a multi-block circular ("PRICE REVISED EFF. ON dd-mm-yyyy")
     const circularBlocks = [];
@@ -8369,6 +8509,21 @@ async function uploadMaster(file, forcedStepMode = null) {
       };
     });
 
+    // Several dates side by side (Basic Price | Discount under 16 Sep, 1 Oct ...): every date becomes its own revision, the newest is the current price
+    const periods = detectPricePeriods(rows, headerIdx);
+    if (periods) {
+      const base = colMap.map(m => (m.field === "basic" || m.field === "discount" || m.field === "net") ? { ...m, field: "ignore", reason: "dated column" } : { ...m });
+      periods.forEach((per, pi) => {
+        const cm = base.map(m => ({ ...m }));
+        cm[per.basicCol] = { ...cm[per.basicCol], field: "basic", confidence: 0.99, reason: "dated column" };
+        if (per.discCol !== null) cm[per.discCol] = { ...cm[per.discCol], field: "discount", confidence: 0.99, reason: "dated column" };
+        const ex = extractSheetDataWithMapping(rows, headerIdx, cm, per.date);
+        if (ex.kind !== "rates") return;
+        sheetsAnalysis.push({ sheetName: `${sn} · ${fmtDate(per.date)}`, rawRows: rows, headerIdx, colMap: cm, defaultDate: per.date, extracted: ex, on: ex.rateRows.length > 0, period: { date: per.date, index: pi, count: periods.length, latest: pi === periods.length - 1 } });
+      });
+      continue;
+    }
+
     const extracted = extractSheetDataWithMapping(rows, headerIdx, colMap, defaultDate);
     const hasData = extracted.rateRows.length + extracted.routeRows.length + extracted.transporters.length + extracted.newSources.length + extracted.newProducts.length > 0;
     sheetsAnalysis.push({
@@ -8416,29 +8571,68 @@ async function uploadMaster(file, forcedStepMode = null) {
 
 function renderSimpleRatesPreview(box, pv) {
   const asc = cyclesAsc();
+  const lk = rr => key(rr.refName) + "|" + key(rr.locName) + "|" + key(rr.prodName);
+  /* Several dates in one file (Basic | Discount under 16 Sep, 1 Oct ...), oldest first. They show what the newest date leaves unpriced and what a dash carries. */
+  const per = pv.sheets.filter(x => x.period && x.extracted && x.extracted.kind === "rates").sort((x, y) => x.period.date.localeCompare(y.period.date));
+  const maps = per.map(sh => { const m = new Map(); sh.extracted.rateRows.forEach(rr => m.set(lk(rr), rr)); return m; });
+  const pIdx = new Map(per.map((sh, i) => [sh, i]));
+  const discAt = (i, k) => { for (let j = i; j >= 0; j--) { const rr = maps[j].get(k); if (rr && !rr.discDash) return { v: num(rr.maxDiscount) || 0, date: per[j].period.date }; } return { v: 0, date: null }; };
+  const daysOld = d => Math.max(0, Math.round((Date.now() - Date.parse(d + "T00:00:00")) / 864e5));
+  const nm = rr => `${esc(rr.refName)}${rr.locName ? ` (${esc(rr.locName)})` : ""} · ${esc(rr.prodName)}`;
+  let banner = "";
+  if (per.length >= 2) {
+    const last = per.length - 1, newestDate = per[last].period.date;
+    const carriedP = [], seen = new Set(maps[last].keys());
+    for (let j = last - 1; j >= 0; j--) maps[j].forEach((rr, k) => { if (seen.has(k)) return; seen.add(k); carriedP.push({ rr, date: per[j].period.date }); });
+    const carriedD = [];
+    maps[last].forEach((rr, k) => { if (!rr.discDash) return; const d = discAt(last, k); if (d.v > 0) carriedD.push({ rr, v: d.v, date: d.date }); });
+    const list = (items, open) => `<details ${open ? "open" : ""} style="margin-top:6px"><summary style="cursor:pointer;font-weight:700">Show the ${items.length} line${items.length === 1 ? "" : "s"}</summary><ul style="margin:6px 0 0 18px;padding:0">${items.join("")}</ul></details>`;
+    banner = `<div id="pv-periods" style="padding:9px 12px;border-radius:10px;background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;font-size:12.5px"><b>This file holds ${per.length} price dates:</b> ${per.map(x => fmtDate(x.period.date)).join(", ")}. Each date is saved as its own revision. The newest, <b>${fmtDate(newestDate)}</b>, is the current price.</div>`
+      + (carriedP.length ? `<div id="pv-carried" style="padding:9px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;color:#78350f;font-size:12.5px"><b>⚠ ${carriedP.length} line${carriedP.length === 1 ? " has" : "s have"} no price in the ${fmtDate(newestDate)} column.</b> The calculator keeps using the last price for ${carriedP.length === 1 ? "it" : "them"} and shows a warning.${list(carriedP.map(x => `<li>${nm(x.rr)}: ${inr(x.rr.basic)} from ${fmtDate(x.date)} (${daysOld(x.date)} days old)</li>`), carriedP.length <= 8)}</div>` : "")
+      + (carriedD.length ? `<div id="pv-dash" style="padding:9px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;color:#78350f;font-size:12.5px"><b>${carriedD.length} line${carriedD.length === 1 ? " shows" : "s show"} “–” for the discount on ${fmtDate(newestDate)}.</b> The last discount given is used for ${carriedD.length === 1 ? "it" : "them"}.${list(carriedD.map(x => `<li>${nm(x.rr)}: ${inr(x.v)} from ${fmtDate(x.date)}</li>`), carriedD.length <= 8)}</div>` : "");
+  }
   const cards = pv.sheets.map((sh, si) => {
     const ex = sh.extracted;
     const date = ex.date || sh.defaultDate || todayISO();
+    const pI = pIdx.has(sh) ? pIdx.get(sh) : -1;
     const base = [...asc].reverse().find(c => c.effectiveDate < date) || null;
     const pi = priceIndex(base);
-    let newCount = 0, withDisc = 0;
+    let newCount = 0, withDisc = 0, dashN = 0;
     const lines = ex.rateRows.map(rr => {
-      let s = null, p = null, old = null;
-      try { s = matchSource(rr.refName); p = matchProduct(rr.prodName); if (s && p) { const oe = pi[s.id + "|" + p.id]; if (num(oe?.basic) > 0) old = num(oe.basic) - (num(oe.maxDiscount) || 0); } } catch (_) {}
+      let s = null, p = null, old = null, dnote = "";
+      const k = lk(rr);
+      try { s = matchSource(rr.refName); p = matchProduct(rr.prodName); } catch (_) {}
+      let dsc;
+      if (rr.discDash) {
+        dashN++;
+        const d = pI >= 0 ? discAt(pI, k) : { v: 0, date: null };
+        dsc = d.v;
+        if (d.v > 0) dnote = `<div class="tiny" style="color:#b45309;font-weight:700">uses ${inr(d.v)} from ${fmtDate(d.date)}</div>`;
+      } else dsc = num(rr.maxDiscount) || 0;
+      const our = rr.basic - dsc;
+      for (let j = pI - 1; j >= 0 && old == null; j--) { const pr = maps[j].get(k); if (pr) old = pr.basic - discAt(j, k).v; }      // previous date in this file
+      if (old == null && s && p) { const oe = pi[s.id + "|" + p.id]; if (num(oe?.basic) > 0) old = num(oe.basic) - (num(oe.maxDiscount) || 0); }   // last saved revision
       if (!s || !p) newCount++;
-      const dsc = num(rr.maxDiscount) || 0, our = rr.basic - dsc;
       if (dsc > 0) withDisc++;
-      return `<tr><td><b>${esc(rr.refName)}</b>${!s ? ' <span class="pill warn">new</span>' : ""}</td><td>${esc(rr.prodName)}${!p ? ' <span class="pill warn">new</span>' : ""}</td><td class="n">${inr(rr.basic)}</td><td class="n">${dsc ? "−" + inr(dsc) : '<span class="tiny">—</span>'}</td><td class="n"><b>${inr(our)}</b></td><td class="n">${old == null ? '<span class="tiny">—</span>' : chgPill(our - old)}</td></tr>`;
+      return `<tr><td><b>${esc(rr.refName)}</b>${!s ? ' <span class="pill warn">new</span>' : ""}</td><td>${esc(rr.prodName)}${!p ? ' <span class="pill warn">new</span>' : ""}</td><td class="n">${inr(rr.basic)}</td><td class="n">${rr.discDash ? "<b>–</b>" + dnote : (dsc ? "−" + inr(dsc) : '<span class="tiny">—</span>')}</td><td class="n"><b>${inr(our)}</b></td><td class="n">${old == null ? '<span class="tiny">—</span>' : chgPill(our - old)}</td></tr>`;
     }).join("");
+    const tag = sh.period ? (sh.period.latest ? ' <span class="pill best">current</span>' : ' <span class="pill info">history</span>') : "";
     return `<div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-      <label class="actions text-xs font-bold"><input type="checkbox" data-sh-on="${si}" ${sh.on ? "checked" : ""}><span>Prices effective <b>${fmtDate(date)}</b> · ${ex.rateRows.length} prices${newCount ? ` · <span class="pill warn">${newCount} new refinery / product will be added</span>` : ""}</span></label>
+      <label class="actions text-xs font-bold"><input type="checkbox" data-sh-on="${si}" ${sh.on ? "checked" : ""}><span>Prices effective <b>${fmtDate(date)}</b>${tag} · ${ex.rateRows.length} prices${newCount ? ` · <span class="pill warn">${newCount} new refinery / product will be added</span>` : ""}</span></label>
       <div class="tw" style="max-height:340px;overflow:auto"><table><thead><tr><th>Refinery</th><th>Product</th><th class="n">Basic</th><th class="n">Refinery discount</th><th class="n">Our price</th><th class="n">Our price vs previous</th></tr></thead><tbody>${lines}</tbody></table></div>
-      <p class="tiny" style="margin:2px 0 0"><b>Our price = Basic − Refinery discount.</b> Quotations are built from our price.${ex.rateRows.length && !withDisc ? ' <span style="color:#b45309;font-weight:700">No discount was found in this file, so our price equals the basic price. If the refinery gives you a discount, add a “Discount” column to the file, or open “Show advanced options” and choose the discount column.</span>' : ` ${withDisc} of ${ex.rateRows.length} lines have a discount.`}</p>
+      <p class="tiny" style="margin:2px 0 0"><b>Our price = Basic − Refinery discount.</b> Quotations are built from our price.${ex.rateRows.length && !withDisc && !dashN ? ' <span style="color:#b45309;font-weight:700">No discount was found in this file, so our price equals the basic price. If the refinery gives you a discount, add a “Discount” column to the file, or open “Show advanced options” and choose the discount column.</span>' : ` ${withDisc} of ${ex.rateRows.length} lines have a discount.${dashN ? ` ${dashN} show “–” (no new discount): the last discount given earlier is used.` : ""}`}</p>
     </div>`;
-  }).join("");
+  });
+  const dateOf = sh => sh.period ? sh.period.date : (sh.extracted.date || sh.defaultDate || "");
+  const order = pv.sheets.map((_, i) => i).sort((x, y) => dateOf(pv.sheets[y]).localeCompare(dateOf(pv.sheets[x])));      // newest first
+  const isOlder = i => !!(pv.sheets[i].period && !pv.sheets[i].period.latest);
+  const olderIdx = order.filter(isOlder);
+  const cardsHtml = order.filter(i => !isOlder(i)).map(i => cards[i]).join("")
+    + (olderIdx.length ? `<details id="pv-older" class="panel pad" style="padding:10px 12px"><summary style="cursor:pointer;font-weight:700;font-size:12.5px">Older dates in this file (${olderIdx.length}) · saved as price history</summary><div class="stack" style="gap:10px;margin-top:10px">${olderIdx.map(i => cards[i]).join("")}</div></details>` : "");
   box.innerHTML = `<div class="panel pad stack" style="gap:12px;margin-bottom:14px;border:2px solid var(--accent)">
     <div class="sechead"><div><h3>Check these prices</h3><p class="tiny" style="margin:2px 0 0">From <b>${esc(pv.file)}</b>. If they look right, click “Save these rates”. Nothing is saved until you click.</p>${pv.note ? `<p class="tiny" style="margin:6px 0 0;padding:6px 9px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;color:#78350f">📄 ${esc(pv.note)}</p>` : ""}</div><button class="btn small" id="mpx" type="button">Cancel</button></div>
-    <div class="stack" style="gap:10px">${cards}</div>
+    ${banner}
+    <div class="stack" style="gap:10px">${cardsHtml}</div>
     <div class="actions" style="justify-content:space-between">
       <button class="btn primary" id="mpa" type="button" ${S.canWrite ? "" : "disabled"}>✅ Save these rates</button>
       <button class="btn small" id="mp-adv" type="button">Show advanced options</button>
@@ -8614,8 +8808,9 @@ function ensureSourceInCatalog(C, refName, locName, prodId) {
       (cleanLoc && norm(getSourceBrandName(x)) === norm(brand) && norm(x.loading) === norm(cleanLoc)) ||
       norm(x.name) === norm(fullName) ||
       (!cleanLoc && norm(x.name) === norm(cleanRef))
-    ) || (locList.length === 1 && C.sources.find(x =>
-      // the file uses the refinery's exact name, id or a saved alias (e.g. "IOCL Koyali") — that is the same refinery, not a new one
+    ) || (locList.length === 1 && key(cleanRef) !== key(brand) && C.sources.find(x =>
+      // the file uses the refinery's exact name, id or a saved alias (e.g. "IOCL Koyali") — that is the same refinery, not a new one.
+      // A bare brand ("HPCL") names no refinery (every HPCL source carries it as an alias), so it never matches this way: the location decides.
       key(x.name) === key(cleanRef) || key(x.id) === key(cleanRef) || (x.aliases || []).some(a => key(a) === key(cleanRef))
     ));
     if (!s) {
@@ -8700,7 +8895,7 @@ async function applyMaster() {
     );
 
     for (const sh of orderedSheets) {
-      (sh.colMap || []).forEach(cm => {
+      (sh.period ? [] : (sh.colMap || [])).forEach(cm => {
         if (cm.header && cm.field) {
           S.mlMappings = S.mlMappings || {};
           S.mlMappings[norm(cm.header)] = cm.field;
@@ -8752,7 +8947,7 @@ async function applyMaster() {
           const s = ensureSourceInCatalog(C, dec.refHint || rr.refName, dec.locHint || rr.locName, p?.id);
           catalogChanged = true;
           if (!s || !p) continue;
-          const line = { sourceId: s.id, productId: p.id, basic: rr.basic, maxDiscount: rr.maxDiscount || 0, ...(rr.note ? { note: rr.note } : {}) };
+          const line = { sourceId: s.id, productId: p.id, basic: rr.basic, maxDiscount: rr.discDash ? null : (rr.maxDiscount || 0), ...(rr.note ? { note: rr.note } : {}) };
           const idx = prices.findIndex(x => x.sourceId === s.id && x.productId === p.id);
           if (idx >= 0) prices[idx] = line;
           else prices.push(line);

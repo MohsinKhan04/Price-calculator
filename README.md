@@ -97,6 +97,14 @@ Sales users see only the customers they created, and the quotations, emails and 
 
 How it works: sign-in returns a signed ticket (`auth.js`); the page sends it in the `X-Session-Token` header; the server checks it on every request. Everyone signs in once more after deploying this version. Deploy **all** files, including the new `auth.js`.
 
+## Refineries and duplicates (version 3.7)
+
+A refinery is one company in one city. A sheet cell like "Mumbai, Maharashtra" makes **one** refinery (Mumbai); the state is only a note. RIL / Reliance Industries, HPC / HPCL and Vizag / Visakhapatnam count as the same.
+
+If your list already has repeats (HPCL (Mumbai) twice, a refinery named after a state, the same company spelled two ways), open **Master File -> Refineries -> Fix duplicate refineries**, check the suggested merges and press the button. All saved prices move to the refinery you keep. You can undo right after.
+
+Every product shows a small vial in its real liquid colour (amber LDO, straw HSD, clear solvents, black furnace oil and bitumen). It moves gently and stays still if your device is set to reduce motion.
+
 ## Optional settings (added in the security update)
 
 Add these under **Environment Variables** in Render. None of them is required; the app works as before without them.

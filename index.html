@@ -87,6 +87,23 @@
     .chip:hover { border-color: var(--accent); }
     .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: 0 2px 6px rgba(79,70,229,0.25); }
     .chip .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+    /* ===== Liquid vial icons (v3.7) ===== */
+    .liq { --lq: #eab308; --lq2: #fde047; --spd: 6s; --lvl: 62%; --w: 15px; --h: 20px; position: relative; display: inline-block; flex: none; width: var(--w); height: var(--h); border: 1.5px solid rgba(71,85,105,.55); border-top-width: 2px; border-radius: 3px 3px 8px 8px; overflow: hidden; background: rgba(255,255,255,.6); vertical-align: -5px; isolation: isolate; transform-origin: 50% 90%; }
+    .liq.lg { --w: 22px; --h: 29px; border-radius: 4px 4px 11px 11px; margin-right: 6px; vertical-align: -9px; }
+    .liq i { position: absolute; left: -80%; width: 260%; aspect-ratio: 1; top: calc(100% - var(--lvl)); border-radius: 44%; animation: liqwave var(--spd) linear infinite; }
+    .liq i.w1 { background: var(--lq); }
+    .liq i.w2 { background: var(--lq2); opacity: .8; border-radius: 47%; top: calc(100% - var(--lvl) - 1px); animation-duration: calc(var(--spd) * 1.35); animation-direction: reverse; }
+    .liq::after { content: ""; position: absolute; z-index: 3; left: 2px; top: 2px; bottom: 3px; width: 2px; border-radius: 2px; background: rgba(255,255,255,.75); }
+    .liq .bub { position: absolute; z-index: 2; bottom: 2px; left: var(--x); width: 3px; height: 3px; border-radius: 50%; background: rgba(255,255,255,.9); box-shadow: 0 0 0 .5px rgba(100,116,139,.35); opacity: 0; animation: liqrise 2.6s ease-in infinite; animation-delay: var(--d); }
+    .liq.thick i.w2 { opacity: .4; }
+    .liq.thick::before { content: ""; position: absolute; z-index: 3; top: -30%; left: -70%; width: 40%; height: 160%; background: linear-gradient(90deg, transparent, rgba(255,255,255,.6), transparent); transform: rotate(20deg); animation: liqshine 4.5s ease-in-out infinite; }
+    .chip:hover .liq i { animation-duration: calc(var(--spd) / 2.4); }
+    .chip[aria-pressed="true"] .liq { border-color: rgba(255,255,255,.92); background: rgba(255,255,255,.3); animation: liqslosh .8s ease-out; }
+    @keyframes liqwave { to { transform: rotate(360deg); } }
+    @keyframes liqrise { 0% { transform: translateY(0) scale(.6); opacity: 0; } 15% { opacity: .95; } 80% { opacity: .8; } 100% { transform: translateY(calc(var(--h) * -.6)) scale(1); opacity: 0; } }
+    @keyframes liqshine { 0%, 55% { left: -70%; } 100% { left: 130%; } }
+    @keyframes liqslosh { 0% { transform: rotate(0); } 25% { transform: rotate(-14deg); } 55% { transform: rotate(9deg); } 80% { transform: rotate(-4deg); } 100% { transform: rotate(0); } }
+    @media (prefers-reduced-motion: reduce) { .liq, .liq i, .liq .bub, .liq::before { animation: none !important; } .liq .bub { display: none; } }
     .seg { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
     .seg button { flex: 1; border: 0; background: var(--sunk); padding: 7px 10px; cursor: pointer; font-size: 12.5px; font-weight: 600; }
     .seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
@@ -3528,6 +3545,37 @@ function clsDotColor(cls) {
   return CLS_DOT[cls] || "#6366f1";
 }
 
+/* ===== Liquid icons (v3.7): every product shows its real liquid colour in a small vial, with a gentle animation =====
+   thin = clear/straw liquids (bubbles rise), mid = oils, thick = furnace oil / bitumen (slow wave and a glossy shine) */
+const LIQ_RULES = [
+  [/bitumen|\bvg[\s-]*\d+|asphalt|crmb|pmb|80\/100|60\/70/i, { c: "#141414", c2: "#383838", kind: "thick", spd: 22, lvl: 56, bub: 0, label: "black, glossy and very thick" }],
+  [/slop|slope|lshs|\blsfo\b|\blshs\b|cbfs|furnace|\bfo\b|bunker|\bmho\b|heavy|380\s*cst|180\s*cst/i, { c: "#2b1c12", c2: "#4d3727", kind: "thick", spd: 14, lvl: 58, bub: 0, label: "dark brown-black and thick" }],
+  [/\bldo\b|light\s*diesel/i, { c: "#cf7f1a", c2: "#efb24c", kind: "mid", spd: 8, lvl: 62, bub: 2, label: "deep amber" }],
+  [/\bhsd\b|high\s*speed|diesel/i, { c: "#e2bf2a", c2: "#f6e07a", kind: "thin", spd: 5.5, lvl: 64, bub: 3, label: "straw yellow" }],
+  [/base\s*oil|\bsn[\s-]*\d+|lube|lubricant|group\s*[12]/i, { c: "#dfa93a", c2: "#f3d68c", kind: "mid", spd: 9, lvl: 60, bub: 2, label: "golden amber" }],
+  [/sulph?ur/i, { c: "#f2cf0e", c2: "#fbec74", kind: "mid", spd: 7, lvl: 62, bub: 2, label: "bright yellow" }],
+  [/\bc[\s-]*9\b|raffinate|solvent/i, { c: "rgba(232,220,140,.85)", c2: "rgba(250,244,196,.9)", kind: "clear", spd: 4.8, lvl: 64, bub: 3, label: "pale straw, almost clear" }],
+  [/\bsko\b|kerosene|naphtha/i, { c: "rgba(244,240,190,.8)", c2: "rgba(252,250,222,.9)", kind: "clear", spd: 4.6, lvl: 64, bub: 3, label: "water-white to pale straw" }],
+  [/mto|turpentine|hexane|toluene|benzene|xylene|xyleen|\bpe\b/i, { c: "rgba(116,190,226,.6)", c2: "rgba(196,232,248,.75)", kind: "clear", spd: 4.4, lvl: 64, bub: 3, label: "clear, colourless" }]
+];
+function liquidOf(p) {
+  const name = String((p && (p.name || p.id)) || "");
+  const text = name + " " + String((p && p.id) || "");
+  const hit = LIQ_RULES.find(([rx]) => rx.test(text));
+  if (hit) return hit[1];
+  const cls = inferProductType(name, p && (p.cls || p.cat));
+  if (/bitumen/i.test(cls)) return LIQ_RULES[0][1];
+  if (/black/i.test(cls)) return LIQ_RULES[1][1];
+  if (/yellow/i.test(cls)) return { c: "#eab308", c2: "#fde047", kind: "mid", spd: 6.5, lvl: 62, bub: 2, label: "yellow" };
+  return LIQ_RULES[LIQ_RULES.length - 1][1];
+}
+function liquidIcon(p, size = "") {
+  const L = liquidOf(p || {});
+  const xs = ["24%", "52%", "74%"], ds = ["0s", ".9s", "1.7s"];
+  const bub = Array.from({ length: L.bub || 0 }, (_, i) => `<b class="bub" style="--x:${xs[i]};--d:${ds[i]}"></b>`).join("");
+  return `<span class="liq ${L.kind}${size ? " " + size : ""}" aria-hidden="true" style="--lq:${L.c};--lq2:${L.c2};--spd:${L.spd}s;--lvl:${L.lvl}%"><i class="w2"></i><i class="w1"></i>${bub}</span>`;
+}
+
 function inferProductType(prodName, rawType = "") {
   const rt = String(rawType || "").trim();
   if (rt && !/^(white|white liquid)$/i.test(rt)) {
@@ -3650,6 +3698,384 @@ function repairDuplicateProductIds() {
   return true;
 }
 
+/* ===== Refinery identity (v3.7): one refinery = one company + one city =====
+   A price sheet writes "Mumbai, Maharashtra" in one cell. The old reader made a refinery for EVERY word between the commas
+   (a city one and a state one) and put the price on the last, so HPCL showed up as "HPCL (Mumbai)" and "HPCL (Maharashtra)".
+   Now the state is only a note on the refinery, brackets are ignored, and RIL / Reliance, HPC / HPCL, Vizag / Visakhapatnam are the same. */
+const STATE_ALIASES = {
+  "Gujarat": ["gujarat", "gj", "guj"], "Maharashtra": ["maharashtra", "mh", "maha"], "Madhya Pradesh": ["madhya pradesh", "madhyapradesh", "mp"],
+  "Chhattisgarh": ["chhattisgarh", "chattisgarh", "chhatisgarh", "cg"], "Kerala": ["kerala", "kl"], "Tamil Nadu": ["tamil nadu", "tamilnadu", "tn"],
+  "Andhra Pradesh": ["andhra pradesh", "andhra", "ap"], "Telangana": ["telangana", "ts", "tg"], "Karnataka": ["karnataka"], "West Bengal": ["west bengal", "wb", "bengal"],
+  "Odisha": ["odisha", "orissa"], "Assam": ["assam"], "Bihar": ["bihar", "br"], "Jharkhand": ["jharkhand", "jh"], "Uttar Pradesh": ["uttar pradesh", "up"],
+  "Uttarakhand": ["uttarakhand"], "Rajasthan": ["rajasthan", "rj"], "Punjab": ["punjab", "pb"], "Haryana": ["haryana", "hr"],
+  "Himachal Pradesh": ["himachal pradesh", "himachal"], "Jammu and Kashmir": ["jammu and kashmir", "j&k", "jk"]
+};
+const STATE_LOOKUP = (() => { const m = {}; for (const [st, al] of Object.entries(STATE_ALIASES)) al.forEach(a => { m[a.replace(/[^a-z0-9]/g, "")] = st; }); return m; })();
+const stateOfToken = t => STATE_LOOKUP[String(t || "").toLowerCase().replace(/[^a-z0-9]/g, "")] || "";
+const stripBrackets = v => String(v ?? "").replace(/[()\[\]{}]/g, " ").replace(/\s+/g, " ").trim();
+function prettyCity(t) {
+  const s = stripBrackets(t);
+  if (!s) return "";
+  if (s !== s.toLowerCase() && s !== s.toUpperCase()) return s;
+  if (s === s.toUpperCase() && s.length <= 4) return s;
+  return s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
+}
+// "Mumbai, Maharashtra" -> { cities: ["Mumbai"], state: "Maharashtra" };  "(hazira)" -> ["Hazira"];  "Maharashtra" alone -> stateOnly
+function splitLocationCities(raw) {
+  const out = { cities: [], state: "", stateOnly: false };
+  const t = stripBrackets(raw);
+  if (!t) return out;
+  const parts = t.split(/\s*[,;/|]\s*|\s+-\s+/).map(x => x.trim()).filter(Boolean);
+  const states = [];
+  for (const p of parts) {
+    const st = stateOfToken(p);
+    if (st) states.push(st);
+    else { const c = prettyCity(p); if (c && !out.cities.some(x => x.toLowerCase() === c.toLowerCase())) out.cities.push(c); }
+  }
+  out.state = states[0] || "";
+  if (!out.cities.length && parts.length) { out.cities.push(prettyCity(parts[0])); out.stateOnly = true; out.state = stateOfToken(parts[0]); }
+  return out;
+}
+const CITY_SYN = {
+  vizag: "visakhapatnam", visakh: "visakhapatnam", vishakhapatnam: "visakhapatnam", visakhapatanam: "visakhapatnam", vishakapatnam: "visakhapatnam",
+  bhatinda: "bathinda", cochin: "kochi", bombay: "mumbai", madras: "chennai", mangaluru: "mangalore", baroda: "vadodara", paradeep: "paradip",
+  hajira: "hazira", calcutta: "kolkata", bangalore: "bengaluru", gurgaon: "gurugram"
+};
+function canonCityKey(city) {
+  const k = (cleanLocTokens(city) || norm(city).replace(/[^a-z0-9\s]/g, " ")).replace(/\s+/g, " ").trim();
+  return CITY_SYN[k] || k;
+}
+const BRAND_KEYS = [
+  ["hmel", ["hmel", "hpcl mittal", "mittal energy"]],
+  ["bpcl", ["bpcl", "bpc", "bharat petroleum", "borl", "bharat oman"]],
+  ["hpcl", ["hpcl", "hpc", "hindustan petroleum"]],
+  ["iocl", ["iocl", "ioc", "indian oil", "indianoil"]],
+  ["ril", ["ril", "reliance", "reliance industries", "rptl"]],
+  ["nayara", ["nayara", "nayara energy", "essar", "essar oil"]],
+  ["cpcl", ["cpcl", "chennai petroleum"]],
+  ["mrpl", ["mrpl", "mangalore refinery"]],
+  ["nrl", ["nrl", "numaligarh refinery"]],
+  ["ongc", ["ongc"]]
+];
+const BRAND_CANON = new Set(["BPCL", "HPCL", "IOCL", "RIL", "HMEL", "CPCL", "MRPL", "NRL", "ONGC", "NAYARA", "NAYARA ENERGY"]);
+function brandKeyOf(str) {
+  const t = " " + String(str || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
+  for (const [k, al] of BRAND_KEYS) if (al.some(a => t.includes(" " + a + " "))) return k;
+  return t.trim();
+}
+const BRAND_SHORT = { hpc: "HPCL", bpc: "BPCL", ioc: "IOCL", reliance: "RIL", "reliance industries": "RIL", "reliance industries ltd": "RIL", "hindustan petroleum": "HPCL", "bharat petroleum": "BPCL", "indian oil": "IOCL" };
+const shortBrand = b => BRAND_SHORT[String(b || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()] || String(b || "").trim();
+const LEGACY_CITY_RX = /^(kochi|mumbai|bina|vadinar|jamnagar|koyali|vadodara|mathura|haldia|visakh|vizag|chennai|manali|raipur|bathinda|bhatinda|panipat|mangalore|numaligarh|barauni|hazira)$/i;
+function parseSupplyPoint(refName, locName) {
+  const cleanRef = String(refName || "").replace(/\s+/g, " ").trim();
+  const rawLoc = cleanRef ? extractCleanCityFromRefineryName(cleanRef, locName) : "";
+  const sp = splitLocationCities(rawLoc);
+  const city = sp.cities[0] || "";
+  const cityWords = new Set();
+  sp.cities.forEach(c => c.toLowerCase().split(/[^a-z0-9]+/).forEach(w => { if (w.length >= 3) cityWords.add(w); }));
+  const refTxt = stripBrackets(cleanRef).replace(/\b(madhya pradesh|tamil nadu|andhra pradesh|west bengal|uttar pradesh|himachal pradesh)\b/gi, " ");
+  const words = refTxt.split(/[\s,/-]+/).filter(Boolean).filter(w => !cityWords.has(w.toLowerCase()) && !stateOfToken(w) && !LEGACY_CITY_RX.test(w));
+  const brand = shortBrand(words.join(" ").trim() || stripBrackets(cleanRef));
+  return { cleanRef, brand, bkey: brandKeyOf(brand), city, ckey: city ? canonCityKey(city) : "", state: sp.state, stateOnly: sp.stateOnly, refHasPlace: words.length < refTxt.split(/[\s,/-]+/).filter(Boolean).length };
+}
+const srcCityOf = s => splitLocationCities((s && (s.loading || (s.locations && s.locations[0]))) || "");
+const srcBrandOf = s => String(getSourceBrandName(s) || (s && s.company) || "");
+// a saved refinery whose city is written inside brackets ("HPCL ((mumbai))") is cleaned the next time it is used
+function tidySource(s) {
+  if (!s) return false;
+  const loc = String(s.loading || (s.locations && s.locations[0]) || "");
+  if (!/[()\[\]]/.test(loc) && !/\(\(|\)\)|\[\[|\]\]/.test(String(s.name || ""))) return false;
+  const city = srcCityOf(s).cities[0] || "";
+  const brand = stripBrackets(srcBrandOf(s));
+  const oldName = s.name;
+  s.brandName = brand;
+  s.loading = city;
+  s.locations = city ? [city] : [];
+  s.name = formatSupplyPointDisplayName(brand, city);
+  s.aliases = [...new Set([...(s.aliases || []), String(oldName || "").toUpperCase()].filter(Boolean))];
+  return true;
+}
+function ensureSourceInCatalog(C, refName, locName, prodId) {
+  const sp = parseSupplyPoint(refName, locName);
+  if (!sp.cleanRef) return null;
+  const { cleanRef, brand, bkey, city, ckey } = sp;
+  const real = (C.sources || []).filter(x => !x._companyPlaceholder);
+  const fullName = formatSupplyPointDisplayName(brand, city);
+  let s = null;
+  if (ckey) {
+    // the same company in the same city is the same refinery, whatever the spelling (RIL / Reliance, Vizag / Visakhapatnam) or brackets
+    const hits = real.filter(x => brandKeyOf(srcBrandOf(x)) === bkey && canonCityKey(srcCityOf(x).cities[0] || "") === ckey);
+    s = hits.find(x => !/[()\[\]]/.test(String(x.loading || ""))) || hits[0] || null;
+  } else {
+    s = real.find(x => norm(x.name) === norm(cleanRef)) || null;
+  }
+  if (!s && sp.refHasPlace) {
+    // the file uses the refinery's exact name, id or a saved alias (e.g. "IOCL Koyali") — that is the same refinery, not a new one.
+    // A bare brand ("HPCL") names no refinery (every HPCL source carries it as an alias), so it never matches this way: the city decides.
+    s = real.find(x => brandKeyOf(srcBrandOf(x)) === bkey && (key(x.name) === key(cleanRef) || key(x.id) === key(cleanRef) || (x.aliases || []).some(a => key(a) === key(cleanRef)))) || null;
+  }
+  if (!s) {
+    s = {
+      id: sourceIdFor(`${brand}-${city || uid().slice(0, 4)}`),
+      brandName: brand,
+      company: brand.split(/\s+/)[0] || "Refinery",
+      name: fullName,
+      loading: city,
+      locations: city ? [city] : [],
+      state: inferStateForCity(city, sp.state),
+      creditDays: 0,
+      active: true,
+      products: prodId ? [prodId] : [],
+      aliases: [fullName.toUpperCase(), cleanRef.toUpperCase()]
+    };
+    C.sources.push(s);
+  } else {
+    tidySource(s);
+    if (prodId) {
+      s.products = Array.isArray(s.products) ? s.products : [];
+      if (!s.products.includes(prodId)) s.products.push(prodId);
+    }
+  }
+  return s;
+}
+
+/* ===== Merge duplicate refineries (v3.7) ===== */
+// Move every price saved under one refinery id onto another, inside a list of price rows (a cycle's prices or the open editor's rows).
+function repointRows(rows, fromId, intoId) {
+  const st = { moved: 0, clashes: 0, changed: false };
+  if (!Array.isArray(rows)) return st;
+  const kk = r => r.productId + "|" + (r.variant || "");
+  const keep = [];
+  for (const r of rows) {
+    if (r.sourceId !== fromId) { keep.push(r); continue; }
+    st.changed = true;
+    const tgt = rows.find(x => x.sourceId === intoId && kk(x) === kk(r));
+    if (!tgt) { r.sourceId = intoId; st.moved++; keep.push(r); continue; }
+    if (num(tgt.basic) > 0 && num(r.basic) > 0) st.clashes++;
+    if (!(num(tgt.basic) > 0) && num(r.basic) > 0) { tgt.basic = r.basic; tgt.maxDiscount = r.maxDiscount; st.moved++; }
+    else if (tgt.maxDiscount == null && r.maxDiscount != null && num(r.basic) > 0) tgt.maxDiscount = r.maxDiscount;
+  }
+  if (st.changed) { rows.length = 0; keep.forEach(r => rows.push(r)); }
+  return st;
+}
+function repointSourceId(fromId, intoId) {
+  const tot = { moved: 0, clashes: 0, touched: [] };
+  (S.cycles || []).forEach(c => {
+    const r = repointRows(c.prices, fromId, intoId);
+    if (r.changed) { tot.moved += r.moved; tot.clashes += r.clashes; tot.touched.push(c); }
+  });
+  return tot;
+}
+const pricedCountOf = id => { let n = 0; (S.cycles || []).forEach(c => (c.prices || []).forEach(p => { if (p.sourceId === id && num(p.basic) > 0) n++; })); return n; };
+function sourceQuality(s) {
+  const loc = String(s.loading || "");
+  const sp = splitLocationCities(loc);
+  return pricedCountOf(s.id) * 1000 + (/[()\[\]]/.test(loc) || /\(\(|\)\)/.test(String(s.name || "")) ? -500 : 0) + (sp.stateOnly ? -400 : 0) +
+    (BRAND_CANON.has(srcBrandOf(s).toUpperCase()) ? 60 : 0) + (Array.isArray(s.products) ? Math.min(s.products.length, 20) : 0) - String(s.name || "").length / 100;
+}
+const bestSource = list => list.slice().sort((a, b) => sourceQuality(b) - sourceQuality(a))[0];
+function refineryIdentity(s) {
+  const sp = srcCityOf(s);
+  const city = sp.cities[0] || "";
+  const bkey = brandKeyOf(srcBrandOf(s));
+  const state = sp.stateOnly ? sp.state : (stateOfToken(s.state) || sp.state || stateOfToken(inferStateForCity(city)));
+  return { s, bkey, city, ckey: city ? canonCityKey(city) : "", stateOnly: sp.stateOnly, state };
+}
+function findRefineryDuplicates() {
+  const res = { groups: [], brands: [] };
+  const real = ((S.catalog && S.catalog.sources) || []).filter(s => !s._companyPlaceholder);
+  const ids = real.map(refineryIdentity);
+  const buckets = new Map();
+  ids.forEach(x => {
+    const k = x.bkey + "|" + (x.stateOnly ? "~" + x.state : x.ckey);
+    if (!buckets.has(k)) buckets.set(k, []);
+    buckets.get(k).push(x);
+  });
+  const cityBuckets = {};
+  for (const arr of buckets.values()) if (!arr[0].stateOnly && arr[0].ckey) (cityBuckets[arr[0].bkey] = cityBuckets[arr[0].bkey] || []).push(arr);
+  let n = 0;
+  const company = arr => (BRAND_KEYS.some(([k]) => k === arr[0].bkey) ? ({ nayara: "Nayara" }[arr[0].bkey] || arr[0].bkey.toUpperCase()) : srcBrandOf(arr[0].s));
+  for (const arr of buckets.values()) {
+    const f = arr[0];
+    if (f.stateOnly) {
+      const cands = (cityBuckets[f.bkey] || []).filter(b => f.state && b[0].state === f.state).map(b => bestSource(b.map(x => x.s)));
+      if (cands.length) {
+        const bestT = bestSource(cands);
+        res.groups.push({ gid: "g" + (n++), kind: "state", title: `${company(arr)}: prices saved under the state name "${f.city}"`,
+          reason: `"${f.city}" is a state, not a refinery. Its prices belong to one of the ${f.state} refineries on the right.`, members: arr.map(x => x.s.id), targets: cands.map(c => c.id), target: bestT.id });
+        continue;
+      }
+    }
+    if (arr.length > 1) {
+      const bestT = bestSource(arr.map(x => x.s));
+      res.groups.push({ gid: "g" + (n++), kind: "same", title: `${company(arr)} — ${f.city || "(no city)"}`,
+        reason: `${arr.length} entries for the same refinery`, members: arr.map(x => x.s.id), targets: arr.map(x => x.s.id), target: bestT.id });
+    }
+  }
+  // the same company written in different ways (RIL / Reliance Industries / RIL MH HAZIRA) shows as separate companies
+  const byBk = new Map();
+  real.forEach(s => {
+    const b = srcBrandOf(s).trim();
+    const bk = brandKeyOf(b);
+    if (!b) return;
+    if (!byBk.has(bk)) byBk.set(bk, new Map());
+    const m = byBk.get(bk);
+    m.set(b, (m.get(b) || 0) + 1);
+  });
+  for (const [bk, m] of byBk) {
+    if (m.size < 2) continue;
+    const variants = [...m.keys()];
+    const pick = variants.slice().sort((a, b) => (BRAND_CANON.has(b.toUpperCase()) ? 1 : 0) - (BRAND_CANON.has(a.toUpperCase()) ? 1 : 0) || m.get(b) - m.get(a) || a.length - b.length)[0];
+    res.brands.push({ bk, variants, count: Object.fromEntries(m), target: pick });
+  }
+  return res;
+}
+// how many refineries are listed twice (or, when none are, how many companies are spelled in more than one way)
+function refineryDupCount() { try { const d = findRefineryDuplicates(); return d.groups.length || d.brands.length; } catch (e) { return 0; } }
+function mergeSourceInto(fromId, intoId) {
+  const srcs = S.catalog.sources;
+  const from = srcs.find(x => x.id === fromId), into = srcs.find(x => x.id === intoId);
+  const out = { moved: 0, clashes: 0, touched: [], done: false };
+  if (!from || !into || from === into) return out;
+  const r = repointSourceId(fromId, intoId);
+  out.moved = r.moved; out.clashes = r.clashes; out.touched = r.touched;
+  if (UI.editor && Array.isArray(UI.editor.rows)) repointRows(UI.editor.rows, fromId, intoId);
+  into.products = [...new Set([...(into.products || []), ...(from.products || [])])];
+  if (from.productStatus && typeof from.productStatus === "object") {
+    into.productStatus = into.productStatus || {};
+    for (const [pid, v] of Object.entries(from.productStatus)) if (!(pid in into.productStatus)) into.productStatus[pid] = v;
+  }
+  const skip = new Set([key(srcBrandOf(into)), key(into.name), key(into.id)]);
+  const al = new Set(into.aliases || []);
+  [from.name, from.id, ...(from.aliases || [])].forEach(a => { if (a && !skip.has(key(a))) al.add(String(a).toUpperCase()); });
+  into.aliases = [...al];
+  if (!into.creditDays && from.creditDays) into.creditDays = from.creditDays;
+  if (!into.state && from.state) into.state = from.state;
+  S.catalog.sources = srcs.filter(x => x !== from);
+  tidySource(into);
+  out.done = true;
+  return out;
+}
+function renameRefineryBrand(bk, target) {
+  let n = 0;
+  (S.catalog.sources || []).forEach(s => {
+    if (s._companyPlaceholder) return;
+    const b = srcBrandOf(s).trim();
+    if (brandKeyOf(b) !== bk || b === target) return;
+    const city = srcCityOf(s).cities[0] || String(s.loading || "");
+    s.aliases = [...new Set([...(s.aliases || []), String(s.name || "").toUpperCase()].filter(Boolean))];
+    s.brandName = target;
+    s.company = target.split(/\s+/)[0] || target;
+    if (city) { s.loading = city; s.locations = [city]; }
+    s.name = formatSupplyPointDisplayName(target, city);
+    n++;
+  });
+  return n;
+}
+function persistCatalogAndCycles(touched) {
+  saveLocal("catalog", S.catalog);
+  saveLocal("cycles", S.cycles);
+  saveDoc("master/catalog", S.catalog, 0);
+  // saving writes the whole list of revisions, so one saved revision is enough to send them all
+  const c = (touched || []).find(x => x && x.id);
+  if (c) saveDoc("cycles/" + c.id, c, 0);
+}
+function openRefineryMerge(opts = {}) {
+  if (!S.canWrite) { toast("Only an editor can merge refineries."); return; }
+  const found = findRefineryDuplicates();
+  const st = { off: new Set(), target: {}, brandOff: new Set(), brandPick: {}, manualA: "", manualB: "", result: null };
+  found.groups.forEach(g => { st.target[g.gid] = g.target; });
+  found.brands.forEach(b => { st.brandPick[b.bk] = b.target; });
+  const SM = () => Object.fromEntries((S.catalog.sources || []).map(s => [s.id, s]));
+  const countSel = () => found.groups.reduce((n, g) => n + g.members.filter(id => id !== st.target[g.gid] && !st.off.has(g.gid + "|" + id)).length, 0);
+  const lines = id => { const s = SM()[id]; const p = pricedCountOf(id); return `${p} saved price${p === 1 ? "" : "s"} · ${(s && s.products ? s.products.length : 0)} product${s && s.products && s.products.length === 1 ? "" : "s"}`; };
+  const paintBody = () => {
+    if (st.result) {
+      const r = st.result;
+      return `<div class="panel pad" style="border-color:#86efac;background:rgba(34,197,94,.08)"><b>✅ Done.</b> ${r.merged ? `${r.merged} duplicate refinery entr${r.merged === 1 ? "y was" : "ies were"} merged, ${r.moved} saved price${r.moved === 1 ? "" : "s"} moved.` : ""} ${r.renamed ? `${r.renamed} refinery name${r.renamed === 1 ? "" : "s"} now use one company spelling.` : ""} ${r.clashes ? `<br><span class="tiny">${r.clashes} price${r.clashes === 1 ? "" : "s"} existed under both names for the same date and product; the price on the refinery you kept was used.</span>` : ""}</div>
+        <p class="tiny">Old quotations are not changed — they keep the refinery name they were made with. Not what you wanted? Press Undo now (it only works until you reload the page).</p>`;
+    }
+    const SMm = SM();
+    const brandHtml = found.brands.length ? `<div class="panel pad"><h3 style="margin:0 0 6px">Same company, written in different ways</h3>
+      ${found.brands.map(b => `<label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:5px 0"><input type="checkbox" data-br="${esc(b.bk)}" ${st.brandOff.has(b.bk) ? "" : "checked"}>
+        <span style="flex:1 1 220px">${b.variants.map(v => `<b>${esc(v)}</b> <span class="tiny">(${b.count[v]})</span>`).join(" · ")}</span>
+        <span class="tiny">write all as</span><select data-brpick="${esc(b.bk)}" style="width:auto">${b.variants.map(v => `<option value="${esc(v)}" ${st.brandPick[b.bk] === v ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}</div>` : "";
+    const groupHtml = found.groups.map(g => {
+      const tgt = st.target[g.gid];
+      return `<div class="panel pad" data-g="${g.gid}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${esc(g.title)}</b></div><p class="tiny" style="margin:2px 0 8px">${esc(g.reason)}</p>
+        ${g.members.map(id => { const s = SMm[id]; if (!s) return ""; const isT = id === tgt; return `<label style="display:flex;gap:8px;align-items:center;padding:3px 0"><input type="checkbox" data-mem="${g.gid}|${id}" ${isT ? "disabled" : (st.off.has(g.gid + "|" + id) ? "" : "checked")}>
+          <span style="flex:1 1 200px"><b>${esc(s.name)}</b>${isT ? ' <span class="pill info">kept</span>' : ""}</span><span class="tiny">${esc(lines(id))}</span></label>`; }).join("")}
+        <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap"><span class="tiny">${g.kind === "state" ? "Move the prices to" : "Keep this one"}</span>
+        <select data-tgt="${g.gid}" style="width:auto;min-width:200px">${g.targets.map(id => SMm[id] ? `<option value="${id}" ${id === tgt ? "selected" : ""}>${esc(SMm[id].name)} (${esc(lines(id))})</option>` : "").join("")}</select></div></div>`;
+    }).join("");
+    const opts = Object.values(SMm).filter(s => !s._companyPlaceholder).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const optHtml = sel => `<option value="">— choose —</option>` + opts.map(s => `<option value="${s.id}" ${sel === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("");
+    const manual = `<div class="panel pad"><h3 style="margin:0 0 6px">Merge two refineries yourself</h3><p class="tiny" style="margin:0 0 8px">Pick the entry to remove and the entry to keep. All its prices move to the one you keep.</p>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select data-ma style="width:auto;min-width:200px">${optHtml(st.manualA)}</select><span>→ into</span><select data-mb style="width:auto;min-width:200px">${optHtml(st.manualB)}</select>
+      <button type="button" class="btn small" data-manual ${st.manualA && st.manualB && st.manualA !== st.manualB ? "" : "disabled"}>Merge these two</button></div></div>`;
+    const none = !found.groups.length && !found.brands.length ? `<div class="panel pad" style="border-color:#86efac;background:rgba(34,197,94,.08)"><b>✅ No duplicate refineries found.</b> <span class="tiny">Every company + city appears once.</span></div>` : `<p class="tiny" style="margin:0">Merging moves every saved price onto the refinery you keep and removes the other entry. Nothing is changed until you press the button at the bottom, and you can undo right after.</p>`;
+    return none + brandHtml + groupHtml + manual;
+  };
+  const m = crmModal({ title: "🧹 Fix duplicate refineries", body: paintBody(), narrow: false, onClose: opts.onClose,
+    footer: `<button type="button" class="btn" data-cancel>Close</button><button type="button" class="btn" data-undo hidden>↩ Undo</button><button type="button" class="btn primary" data-apply></button>` });
+  const apply = m.q("[data-apply]"), undo = m.q("[data-undo]");
+  const repaint = () => {
+    m.q(".crm-mb").innerHTML = paintBody();
+    const nBr = found.brands.filter(b => !st.brandOff.has(b.bk)).length;
+    const n = countSel();
+    apply.hidden = !!st.result || (!n && !nBr);
+    apply.textContent = n ? `Merge ${n} duplicate${n === 1 ? "" : "s"}${nBr ? ` + fix ${nBr} company name${nBr === 1 ? "" : "s"}` : ""}` : `Fix ${nBr} company name${nBr === 1 ? "" : "s"}`;
+    undo.hidden = !(st.result && UI.lastMerge);
+  };
+  const finish = (res, touched) => {
+    persistCatalogAndCycles(touched);
+    st.result = res;
+    toast(`🧹 ${res.merged || 0} merged, ${res.renamed || 0} renamed`);
+    if (UI.editor) { try { if (typeof viewCycles === "function") viewCycles(); } catch (e) { /* editor view refresh is best effort */ } }
+    else if (typeof render === "function") { try { render(); } catch (e) { /* the page behind the dialog refreshes on the next click */ } }
+    repaint();
+  };
+  m.q(".crm-mb").addEventListener("change", e => {
+    const t = e.target;
+    if (t.dataset.mem) { const [gid, id] = t.dataset.mem.split("|"); if (t.checked) st.off.delete(gid + "|" + id); else st.off.add(gid + "|" + id); repaint(); }
+    else if (t.dataset.tgt) { st.target[t.dataset.tgt] = t.value; repaint(); }
+    else if (t.dataset.br) { if (t.checked) st.brandOff.delete(t.dataset.br); else st.brandOff.add(t.dataset.br); repaint(); }
+    else if (t.dataset.brpick) { st.brandPick[t.dataset.brpick] = t.value; }
+    else if ("ma" in t.dataset) { st.manualA = t.value; repaint(); }
+    else if ("mb" in t.dataset) { st.manualB = t.value; repaint(); }
+  });
+  m.q(".crm-mb").addEventListener("click", e => {
+    if (!e.target.closest("[data-manual]")) return;
+    UI.lastMerge = { catalog: JSON.parse(JSON.stringify(S.catalog)), cycles: JSON.parse(JSON.stringify(S.cycles || [])) };
+    const r = mergeSourceInto(st.manualA, st.manualB);
+    if (!r.done) { UI.lastMerge = null; toast("Pick two different refineries."); return; }
+    finish({ merged: 1, moved: r.moved, clashes: r.clashes, renamed: 0 }, r.touched);
+  });
+  apply.onclick = () => {
+    UI.lastMerge = { catalog: JSON.parse(JSON.stringify(S.catalog)), cycles: JSON.parse(JSON.stringify(S.cycles || [])) };
+    const res = { merged: 0, moved: 0, clashes: 0, renamed: 0 }; const touched = [];
+    found.brands.forEach(b => { if (!st.brandOff.has(b.bk)) res.renamed += renameRefineryBrand(b.bk, st.brandPick[b.bk] || b.target); });
+    found.groups.forEach(g => g.members.forEach(id => {
+      if (id === st.target[g.gid] || st.off.has(g.gid + "|" + id)) return;
+      const r = mergeSourceInto(id, st.target[g.gid]);
+      if (r.done) { res.merged++; res.moved += r.moved; res.clashes += r.clashes; touched.push(...r.touched); }
+    }));
+    finish(res, touched);
+  };
+  undo.onclick = () => {
+    const snap = UI.lastMerge;
+    if (!snap) return;
+    S.catalog = snap.catalog; S.cycles = snap.cycles; UI.lastMerge = null; UI.editor = null; UI.edFilter = null;
+    persistCatalogAndCycles(S.cycles);
+    toast("↩ Merge undone");
+    m.close();
+    if (typeof render === "function") { try { render(); } catch (e) { /* refreshes on next click */ } }
+  };
+  m.q("[data-cancel]").onclick = m.close;
+  repaint();
+  return m;
+}
+
 function autoHealCatalogAndRoutes() {
   let changed = false;
   S.catalog = S.catalog || { sources: [], products: [] };
@@ -3724,7 +4150,8 @@ function autoHealCatalogAndRoutes() {
     const expanded = [];
     for (const s of S.catalog.sources) {
       const brand = getSourceBrandName(s);
-      const rawLocs = getRefineryLocations(s).map(l => norm(l) === norm(s.name) ? extractCleanCityFromRefineryName(s.name, l) : l).filter(Boolean);
+      let rawLocs = getRefineryLocations(s).map(l => norm(l) === norm(s.name) ? extractCleanCityFromRefineryName(s.name, l) : l).map(stripBrackets).filter(Boolean);
+      { const nonState = rawLocs.filter(l => !stateOfToken(l)); if (nonState.length && nonState.length < rawLocs.length) rawLocs = nonState; }
 
       if (rawLocs.length > 1) {
         // Split into 1 record per location under the same brandName
@@ -3776,6 +4203,12 @@ function autoHealCatalogAndRoutes() {
         const existing = byBrandLoc.get(keyStr);
         const mergedProds = [...new Set([...(existing.products || []), ...(s.products || [])])];
         existing.products = mergedProds;
+        if (existing.id !== s.id) {
+          // the removed entry's saved prices move to the one that stays (they used to be left pointing at a refinery that no longer exists)
+          const rp = repointSourceId(s.id, existing.id);
+          if (rp.touched.length) S._cyclesRepaired = true;
+          existing.aliases = [...new Set([...(existing.aliases || []), String(s.name || "").toUpperCase()].filter(Boolean))];
+        }
         changed = true;
       } else {
         byBrandLoc.set(keyStr, s);
@@ -3880,7 +4313,7 @@ function viewQuote() {
           Quick Select Product
         </span>
         <div class="chips" role="group" aria-label="Product">
-          ${prods.map(p => `<button type="button" class="chip" data-prod="${p.id}" aria-pressed="${p.id === q.product}" title="${esc(p.name)}"><span class="dot" style="background:${clsDotColor(p.cls)}"></span>${esc(shortName(p))} <span class="opacity-70 text-[10px]">(${p.unit})</span></button>`).join("")}
+          ${prods.map(p => `<button type="button" class="chip" data-prod="${p.id}" aria-pressed="${p.id === q.product}" title="${esc(p.name)}">${liquidIcon(p)}${esc(shortName(p))} <span class="opacity-70 text-[10px]">(${p.unit})</span></button>`).join("")}
         </div>
       </div>
       <div class="space-y-1.5">
@@ -4638,7 +5071,7 @@ function viewCycles() {
      <div class="tw" style="max-height:440px;overflow:auto"><table>
        <thead><tr><th>Refinery</th><th class="n">Basic (₹)</th><th class="n">Refinery discount (₹)</th><th class="n">Our price (₹)</th></tr></thead>
        <tbody>${curGroups.map(g => `
-         <tr><td colspan="4" style="background:rgba(100,116,139,.10);padding:8px 12px;border-top:2px solid rgba(100,116,139,.25)"><b>${esc(g.p.name)}</b> <span class="tiny" style="margin-left:6px">${esc(g.p.unit || "")} · ${g.items.length} refinery price${g.items.length === 1 ? "" : "s"}</span></td></tr>
+         <tr><td colspan="4" style="background:rgba(100,116,139,.10);padding:8px 12px;border-top:2px solid rgba(100,116,139,.25)">${liquidIcon(g.p, "lg")}<b>${esc(g.p.name)}</b> <span class="tiny" style="margin-left:6px">${esc(g.p.unit || "")} · ${g.items.length} refinery price${g.items.length === 1 ? "" : "s"}</span></td></tr>
          ${g.items.map(r => { const st = r.st, oldp = !!(st && st.basicOld); return `<tr${oldp ? ' class="cur-old" style="background:rgba(245,158,11,.10)"' : ""}><td style="padding-left:26px">${esc(r.s.name)}</td><td class="n">${inr(r.basic)}${oldp ? `<div class="tiny" style="color:${st.severe ? "#b91c1c" : "#b45309"};font-weight:700">⚠ from ${fmtDate(st.basicDate)}${st.days != null ? ` · ${st.days} days old` : ""}</div>` : ""}</td><td class="n">${r.dash ? `<b class="cur-dash">–</b>${r.disc ? `<div class="tiny" style="color:#b45309;font-weight:700">using ${inr(r.disc)} from ${fmtDate(r.discDate)}</div>` : ""}` : (r.disc ? inr(r.disc) : "—")}</td><td class="n"><b>${inr(r.basic - (r.disc || 0))}</b></td></tr>`; }).join("")}`).join("")}
        </tbody></table></div>
    </div>` : ""}
@@ -4761,7 +5194,7 @@ function viewEditor() {
     const pr = P[g.pid];
     const done = g.items.filter(({ r }) => isPriced(r)).length;
     const head = `<tr class="ed-prod"><td colspan="7" style="background:rgba(100,116,139,.10);padding:9px 12px;border-top:2px solid rgba(100,116,139,.25)">
-      <b>${esc(pr?.name || g.pid)}</b> <span class="tiny">${esc(pr?.unit || "")}</span>
+      ${liquidIcon(pr || { name: g.pid, id: g.pid }, "lg")}<b>${esc(pr?.name || g.pid)}</b> <span class="tiny">${esc(pr?.unit || "")}</span>
       <span class="tiny" style="margin-left:8px">${g.items.length} refiner${g.items.length === 1 ? "y" : "ies"} · ${done} of ${g.items.length} priced</span>
     </td></tr>`;
     const body = g.items.map(({ r, i }) => {
@@ -4778,12 +5211,15 @@ function viewEditor() {
     }).join("");
     return head + body;
   }).join("") || `<tr><td colspan="7" class="empty">No lines match your filter.</td></tr>`;
+  const dupD = S.canWrite ? findRefineryDuplicates() : { groups: [], brands: [] };
+  const dupN = dupD.groups.length;
   V().innerHTML = `
    <div class="actions" style="justify-content:space-between;margin-bottom:12px"><div><h3>${E.id ? "Edit" : "New"} rate revision</h3><p class="sub" style="margin:0">Enter basic prices before GST. Leave a price blank if the refinery isn't offering the product this cycle.</p></div>
    <div class="actions"><button class="btn" id="ecancel">Back</button><button class="btn primary" id="esave" ${S.canWrite ? "" : "disabled"}>Save revision</button></div></div>
    <div class="panel pad" style="margin-bottom:12px"><div class="toolbar" style="margin:0">
      <div class="field"><label class="lbl" for="e-date">Effective from</label><input type="date" id="e-date" value="${E.effectiveDate}" ${S.canWrite ? "" : "disabled"}></div>
      <div class="field" style="max-width:none;flex:3 1 260px"><label class="lbl" for="e-note">Note</label><input type="text" id="e-note" value="${esc(E.note)}" placeholder="e.g. Circular received from IOCL/BPCL" ${S.canWrite ? "" : "disabled"}></div></div></div>
+   ${dupN || dupD.brands.length ? `<div id="e-dupes" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;color:#78350f;font-size:12.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 260px">${dupN ? `<b>⚠ ${dupN} refiner${dupN === 1 ? "y appears" : "ies appear"} more than once</b> (for example the same city written two ways). The extra entries show up here as empty lines.` : `<b>⚠ ${dupD.brands.length} compan${dupD.brands.length === 1 ? "y is" : "ies are"} written in more than one way</b> (for example RIL and Reliance Industries), so they are listed as separate companies.`}</span><button type="button" class="btn small" id="e-fixdupes">🧹 Review &amp; merge</button></div>` : ""}
    <div class="panel pad" style="margin-bottom:12px"><div class="toolbar" style="margin:0;align-items:flex-end">
      <div class="field" style="max-width:none;flex:2 1 240px"><label class="lbl" for="e-filter">Find refinery or product</label><input type="text" id="e-filter" value="${esc(F.text)}" placeholder="e.g. FO, BPCL, Mumbai"></div>
      <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;padding-bottom:8px;cursor:pointer"><input type="checkbox" id="e-missing" ${F.missingOnly ? "checked" : ""}> Show only lines without a price</label>
@@ -4829,6 +5265,7 @@ function viewEditor() {
     E.rows.push({ sourceId: s, productId: p, basic: null, maxDiscount: 0, old: null }); autoSaveCycle(100); viewEditor();
   };
   $("#ecancel").onclick = () => { UI.editor = null; UI.edFilter = null; viewCycles(); };
+  const efd = $("#e-fixdupes"); if (efd) efd.onclick = () => openRefineryMerge({ onClose: () => { if (UI.editor) viewCycles(); } });
   $("#esave").onclick = async () => {
     if (!S.canWrite) return;
     if (!/^\d{4}-\d\d-\d\d$/.test(E.effectiveDate)) { toast("Enter the effective date"); return; }
@@ -6033,7 +6470,10 @@ function inferStateForCity(cityStr, existingState = "") {
     "barauni": "Bihar",
     "bathinda": "Punjab", "bhatinda": "Punjab",
     "guwahati": "Assam", "digboi": "Assam", "bongaigaon": "Assam", "numaligarh": "Assam",
-    "delhi": "Delhi NCR", "barmer": "Rajasthan", "jodhpur": "Rajasthan"
+    "delhi": "Delhi NCR", "barmer": "Rajasthan", "jodhpur": "Rajasthan",
+    "raipur": "Chhattisgarh", "bhilai": "Chhattisgarh", "durg": "Chhattisgarh", "korba": "Chhattisgarh", "bilaspur": "Chhattisgarh",
+    "patalganga": "Maharashtra", "nashik": "Maharashtra", "aurangabad": "Maharashtra", "thane": "Maharashtra",
+    "hyderabad": "Telangana", "secunderabad": "Telangana", "ranchi": "Jharkhand"
   };
   if (map[c]) return map[c];
   for (const [k, st] of Object.entries(map)) {
@@ -6204,6 +6644,7 @@ function viewRefineries(passedHost) {
       return s.productStatus[pid] !== false;
     };
 
+    const dupN = canEdit ? refineryDupCount() : 0;
     const topToolbarHtml = `
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
@@ -6212,6 +6653,7 @@ function viewRefineries(passedHost) {
         </div>
         ${canEdit ? `
         <div class="flex flex-wrap gap-2">
+          ${canEdit && brandGroups.length > 0 ? `<button type="button" id="btn-fix-dupes" class="btn btn-sm ${dupN ? "" : "btn-ghost"}" ${dupN ? 'style="background:#fffbeb;border-color:#fcd34d;color:#78350f;font-weight:700"' : ""}>🧹 ${dupN ? `Fix duplicate refineries (${dupN})` : "Check for duplicates"}</button>` : ""}
           ${brandGroups.length > 0 ? `<button type="button" id="btn-delete-all-sources" class="btn btn-sm btn-ghost text-rose-600 border-rose-200 hover:bg-rose-50">🗑️ Delete All Refineries (${brandGroups.length})</button>` : ""}
           <button type="button" id="btn-upload-refineries-step2" class="btn btn-sm btn-ghost">⬆ Upload Refineries (.xlsx)</button>
           <button type="button" id="btn-toggle-catalog-drawer" class="btn btn-sm ${rm.showCatalogDrawer ? 'btn-primary' : 'btn-ghost'}">
@@ -6699,6 +7141,7 @@ function viewRefineries(passedHost) {
     $("#btn-upload-refineries-step2")?.addEventListener("click", () => {
       if (typeof triggerStepExcelUpload === "function") triggerStepExcelUpload("refineries");
     });
+    $("#btn-fix-dupes")?.addEventListener("click", () => openRefineryMerge({ onClose: () => viewRefineries() }));
     $("#btn-delete-all-sources")?.addEventListener("click", async () => {
       if (!confirm("Are you sure you want to delete ALL Refineries and Supply Points?")) return;
       S.catalog.sources = [];
@@ -8828,50 +9271,6 @@ function matchOrDecomposeProduct(C, rawProdStr, rawRefStr = "", rawLocStr = "") 
   }
 
   return { prodName: clean, refHint: rawRefStr, locHint: rawLocStr };
-}
-
-function ensureSourceInCatalog(C, refName, locName, prodId) {
-  const cleanRef = String(refName || "").trim();
-  if (!cleanRef) return null;
-  const resolvedLoc = extractCleanCityFromRefineryName(cleanRef, locName);
-  const locList = resolvedLoc ? resolvedLoc.split(",").map(x => x.trim()).filter(Boolean) : [""];
-  const brand = cleanRef.replace(/\b(kochi|mumbai|bina|vadinar|jamnagar|koyali|vadodara|mathura|haldia|visakh|vizag|chennai|manali|raipur|bathinda|bhatinda|panipat|mangalore|numaligarh|barauni)\b/gi, "").replace(/[()-]+/g, " ").trim() || cleanRef;
-  const firstWord = brand.split(/\s+/)[0] || "Refinery";
-
-  let lastMatched = null;
-  for (const singleLoc of locList) {
-    const cleanLoc = singleLoc ? (singleLoc.charAt(0).toUpperCase() + singleLoc.slice(1)) : "";
-    const fullName = formatSupplyPointDisplayName(brand, cleanLoc);
-    let s = C.sources.find(x =>
-      (cleanLoc && norm(getSourceBrandName(x)) === norm(brand) && norm(x.loading) === norm(cleanLoc)) ||
-      norm(x.name) === norm(fullName) ||
-      (!cleanLoc && norm(x.name) === norm(cleanRef))
-    ) || (locList.length === 1 && key(cleanRef) !== key(brand) && C.sources.find(x =>
-      // the file uses the refinery's exact name, id or a saved alias (e.g. "IOCL Koyali") — that is the same refinery, not a new one.
-      // A bare brand ("HPCL") names no refinery (every HPCL source carries it as an alias), so it never matches this way: the location decides.
-      key(x.name) === key(cleanRef) || key(x.id) === key(cleanRef) || (x.aliases || []).some(a => key(a) === key(cleanRef))
-    ));
-    if (!s) {
-      s = {
-        id: sourceIdFor(`${brand}-${cleanLoc || uid().slice(0, 4)}`),
-        brandName: brand,
-        company: firstWord,
-        name: fullName,
-        loading: cleanLoc,
-        locations: cleanLoc ? [cleanLoc] : [],
-        creditDays: 0,
-        active: true,
-        products: prodId ? [prodId] : [],
-        aliases: [fullName.toUpperCase(), cleanRef.toUpperCase()]
-      };
-      C.sources.push(s);
-    } else if (prodId) {
-      s.products = Array.isArray(s.products) ? s.products : [];
-      if (!s.products.includes(prodId)) s.products.push(prodId);
-    }
-    lastMatched = s;
-  }
-  return lastMatched;
 }
 
 function ensureProductInCatalog(C, prodName, unit = "MT", cls = "") {

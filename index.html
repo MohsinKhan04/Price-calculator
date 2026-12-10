@@ -3713,9 +3713,11 @@ const STATE_ALIASES = {
 const STATE_LOOKUP = (() => { const m = {}; for (const [st, al] of Object.entries(STATE_ALIASES)) al.forEach(a => { m[a.replace(/[^a-z0-9]/g, "")] = st; }); return m; })();
 const stateOfToken = t => STATE_LOOKUP[String(t || "").toLowerCase().replace(/[^a-z0-9]/g, "")] || "";
 const stripBrackets = v => String(v ?? "").replace(/[()\[\]{}]/g, " ").replace(/\s+/g, " ").trim();
+const CITY_EXPAND = { jam: "Jamnagar" };
 function prettyCity(t) {
-  const s = stripBrackets(t);
+  const s = stripBrackets(t).replace(/^[\s\-\u2013\u2014:.,]+|[\s\-\u2013\u2014:.,]+$/g, "");   // a PDF can leave "- Jam" or "Hazira ."
   if (!s) return "";
+  if (CITY_EXPAND[s.toLowerCase()]) return CITY_EXPAND[s.toLowerCase()];   // "JAM" in a circular means Jamnagar
   if (s !== s.toLowerCase() && s !== s.toUpperCase()) return s;
   if (s === s.toUpperCase() && s.length <= 4) return s;
   return s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
@@ -3729,8 +3731,15 @@ function splitLocationCities(raw) {
   const states = [];
   for (const p of parts) {
     const st = stateOfToken(p);
-    if (st) states.push(st);
-    else { const c = prettyCity(p); if (c && !out.cities.some(x => x.toLowerCase() === c.toLowerCase())) out.cities.push(c); }
+    if (st) { states.push(st); continue; }
+    let words = p.split(/\s+/);
+    if (words.length > 1) {
+      // "MH HAZIRA": a short state code written in front of / behind the city is a note, not part of the city
+      const codes = words.filter(w => w.length <= 3 && stateOfToken(w));
+      if (codes.length && codes.length < words.length) { codes.forEach(w => states.push(stateOfToken(w))); words = words.filter(w => !codes.includes(w)); }
+    }
+    const c = prettyCity(words.join(" "));
+    if (c && !out.cities.some(x => x.toLowerCase() === c.toLowerCase())) out.cities.push(c);
   }
   out.state = states[0] || "";
   if (!out.cities.length && parts.length) { out.cities.push(prettyCity(parts[0])); out.stateOnly = true; out.state = stateOfToken(parts[0]); }
@@ -3739,7 +3748,7 @@ function splitLocationCities(raw) {
 const CITY_SYN = {
   vizag: "visakhapatnam", visakh: "visakhapatnam", vishakhapatnam: "visakhapatnam", visakhapatanam: "visakhapatnam", vishakapatnam: "visakhapatnam",
   bhatinda: "bathinda", cochin: "kochi", bombay: "mumbai", madras: "chennai", mangaluru: "mangalore", baroda: "vadodara", paradeep: "paradip",
-  hajira: "hazira", calcutta: "kolkata", bangalore: "bengaluru", gurgaon: "gurugram"
+  hajira: "hazira", calcutta: "kolkata", bangalore: "bengaluru", gurgaon: "gurugram", jam: "jamnagar"
 };
 function canonCityKey(city) {
   const k = (cleanLocTokens(city) || norm(city).replace(/[^a-z0-9\s]/g, " ")).replace(/\s+/g, " ").trim();
@@ -3757,13 +3766,14 @@ const BRAND_KEYS = [
   ["nrl", ["nrl", "numaligarh refinery"]],
   ["ongc", ["ongc"]]
 ];
+const BRAND_DISPLAY = { bpcl: "BPCL", hpcl: "HPCL", iocl: "IOCL", ril: "RIL", hmel: "HMEL", cpcl: "CPCL", mrpl: "MRPL", nrl: "NRL", ongc: "ONGC" };
 const BRAND_CANON = new Set(["BPCL", "HPCL", "IOCL", "RIL", "HMEL", "CPCL", "MRPL", "NRL", "ONGC", "NAYARA", "NAYARA ENERGY"]);
 function brandKeyOf(str) {
   const t = " " + String(str || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
   for (const [k, al] of BRAND_KEYS) if (al.some(a => t.includes(" " + a + " "))) return k;
   return t.trim();
 }
-const BRAND_SHORT = { hpc: "HPCL", bpc: "BPCL", ioc: "IOCL", reliance: "RIL", "reliance industries": "RIL", "reliance industries ltd": "RIL", "hindustan petroleum": "HPCL", "bharat petroleum": "BPCL", "indian oil": "IOCL" };
+const BRAND_SHORT = { hpc: "HPCL", bpc: "BPCL", ioc: "IOCL", reliance: "RIL", "reliance industries": "RIL", "reliance industries ltd": "RIL", "hindustan petroleum": "HPCL", "bharat petroleum": "BPCL", "indian oil": "IOCL", nayara: "Nayara" };
 const shortBrand = b => BRAND_SHORT[String(b || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()] || String(b || "").trim();
 const LEGACY_CITY_RX = /^(kochi|mumbai|bina|vadinar|jamnagar|koyali|vadodara|mathura|haldia|visakh|vizag|chennai|manali|raipur|bathinda|bhatinda|panipat|mangalore|numaligarh|barauni|hazira)$/i;
 function parseSupplyPoint(refName, locName) {
@@ -3778,7 +3788,16 @@ function parseSupplyPoint(refName, locName) {
   const brand = shortBrand(words.join(" ").trim() || stripBrackets(cleanRef));
   return { cleanRef, brand, bkey: brandKeyOf(brand), city, ckey: city ? canonCityKey(city) : "", state: sp.state, stateOnly: sp.stateOnly, refHasPlace: words.length < refTxt.split(/[\s,/-]+/).filter(Boolean).length };
 }
-const srcCityOf = s => splitLocationCities((s && (s.loading || (s.locations && s.locations[0]))) || "");
+const srcCityOf = s => {
+  const loc = s && (s.loading || (s.locations && s.locations[0]));
+  if (loc) return splitLocationCities(loc);
+  const nm = String((s && s.name) || "").trim();
+  if (!nm) return splitLocationCities("");
+  const paren = nm.match(/\(([^()]+)\)\s*$/);   // "RIL (Hazira)" -> Hazira
+  if (paren) return splitLocationCities(paren[1]);
+  const c = extractCleanCityFromRefineryName(nm, "");
+  return norm(c) === norm(nm) ? splitLocationCities("") : splitLocationCities(c);
+};
 const srcBrandOf = s => String(getSourceBrandName(s) || (s && s.company) || "");
 // a saved refinery whose city is written inside brackets ("HPCL ((mumbai))") is cleaned the next time it is used
 function tidySource(s) {
@@ -3878,8 +3897,10 @@ function refineryIdentity(s) {
   const sp = srcCityOf(s);
   const city = sp.cities[0] || "";
   const bkey = brandKeyOf(srcBrandOf(s));
-  const state = sp.stateOnly ? sp.state : (stateOfToken(s.state) || sp.state || stateOfToken(inferStateForCity(city)));
-  return { s, bkey, city, ckey: city ? canonCityKey(city) : "", stateOnly: sp.stateOnly, state };
+  const inferred = city && !sp.stateOnly ? stateOfToken(inferStateForCity(city)) : "";
+  const state = sp.stateOnly ? sp.state : (inferred || stateOfToken(s.state) || sp.state);
+  const states = [...new Set([state, stateOfToken(s.state), sp.state].filter(Boolean))];
+  return { s, bkey, city, ckey: city ? canonCityKey(city) : "", stateOnly: sp.stateOnly, state, states };
 }
 function findRefineryDuplicates() {
   const res = { groups: [], brands: [] };
@@ -3898,18 +3919,18 @@ function findRefineryDuplicates() {
   for (const arr of buckets.values()) {
     const f = arr[0];
     if (f.stateOnly) {
-      const cands = (cityBuckets[f.bkey] || []).filter(b => f.state && b[0].state === f.state).map(b => bestSource(b.map(x => x.s)));
+      const cands = (cityBuckets[f.bkey] || []).filter(b => f.state && b.some(x => x.states.includes(f.state))).map(b => bestSource(b.map(x => x.s)));
       if (cands.length) {
         const bestT = bestSource(cands);
         res.groups.push({ gid: "g" + (n++), kind: "state", title: `${company(arr)}: prices saved under the state name "${f.city}"`,
-          reason: `"${f.city}" is a state, not a refinery. Its prices belong to one of the ${f.state} refineries on the right.`, members: arr.map(x => x.s.id), targets: cands.map(c => c.id), target: bestT.id });
+          reason: `"${f.city}" is a state, not a refinery. Its prices belong to one of the ${f.state} refineries below.`, members: arr.map(x => x.s.id), targets: cands.map(c => c.id), target: bestT.id, safe: cands.length === 1 });
         continue;
       }
     }
     if (arr.length > 1) {
       const bestT = bestSource(arr.map(x => x.s));
       res.groups.push({ gid: "g" + (n++), kind: "same", title: `${company(arr)} — ${f.city || "(no city)"}`,
-        reason: `${arr.length} entries for the same refinery`, members: arr.map(x => x.s.id), targets: arr.map(x => x.s.id), target: bestT.id });
+        reason: `${arr.length} entries for the same refinery`, members: arr.map(x => x.s.id), targets: arr.map(x => x.s.id), target: bestT.id, safe: true });
     }
   }
   // the same company written in different ways (RIL / Reliance Industries / RIL MH HAZIRA) shows as separate companies
@@ -3925,8 +3946,8 @@ function findRefineryDuplicates() {
   for (const [bk, m] of byBk) {
     if (m.size < 2) continue;
     const variants = [...m.keys()];
-    const pick = variants.slice().sort((a, b) => (BRAND_CANON.has(b.toUpperCase()) ? 1 : 0) - (BRAND_CANON.has(a.toUpperCase()) ? 1 : 0) || m.get(b) - m.get(a) || a.length - b.length)[0];
-    res.brands.push({ bk, variants, count: Object.fromEntries(m), target: pick });
+    const pick = BRAND_DISPLAY[bk] || variants.slice().sort((a, b) => (BRAND_CANON.has(b.toUpperCase()) ? 1 : 0) - (BRAND_CANON.has(a.toUpperCase()) ? 1 : 0) || m.get(b) - m.get(a) || a.length - b.length)[0];
+    res.brands.push({ bk, variants: variants.includes(pick) ? variants : [pick, ...variants], count: { [pick]: 0, ...Object.fromEntries(m) }, target: pick });
   }
   return res;
 }
@@ -3956,12 +3977,12 @@ function mergeSourceInto(fromId, intoId) {
   out.done = true;
   return out;
 }
-function renameRefineryBrand(bk, target) {
+function renameRefineryBrand(bk, target, onlyIf) {
   let n = 0;
   (S.catalog.sources || []).forEach(s => {
     if (s._companyPlaceholder) return;
     const b = srcBrandOf(s).trim();
-    if (brandKeyOf(b) !== bk || b === target) return;
+    if (brandKeyOf(b) !== bk || b === target || (onlyIf && !onlyIf(b))) return;
     const city = srcCityOf(s).cities[0] || String(s.loading || "");
     s.aliases = [...new Set([...(s.aliases || []), String(s.name || "").toUpperCase()].filter(Boolean))];
     s.brandName = target;
@@ -4046,13 +4067,13 @@ function openRefineryMerge(opts = {}) {
   });
   m.q(".crm-mb").addEventListener("click", e => {
     if (!e.target.closest("[data-manual]")) return;
-    UI.lastMerge = { catalog: JSON.parse(JSON.stringify(S.catalog)), cycles: JSON.parse(JSON.stringify(S.cycles || [])) };
+    UI.lastMerge = { catalog: JSON.parse(JSON.stringify(S.catalog)), cycles: JSON.parse(JSON.stringify(S.cycles || [])) }; UI.autoMerged = null;
     const r = mergeSourceInto(st.manualA, st.manualB);
     if (!r.done) { UI.lastMerge = null; toast("Pick two different refineries."); return; }
     finish({ merged: 1, moved: r.moved, clashes: r.clashes, renamed: 0 }, r.touched);
   });
   apply.onclick = () => {
-    UI.lastMerge = { catalog: JSON.parse(JSON.stringify(S.catalog)), cycles: JSON.parse(JSON.stringify(S.cycles || [])) };
+    UI.lastMerge = { catalog: JSON.parse(JSON.stringify(S.catalog)), cycles: JSON.parse(JSON.stringify(S.cycles || [])) }; UI.autoMerged = null;
     const res = { merged: 0, moved: 0, clashes: 0, renamed: 0 }; const touched = [];
     found.brands.forEach(b => { if (!st.brandOff.has(b.bk)) res.renamed += renameRefineryBrand(b.bk, st.brandPick[b.bk] || b.target); });
     found.groups.forEach(g => g.members.forEach(id => {
@@ -4063,10 +4084,7 @@ function openRefineryMerge(opts = {}) {
     finish(res, touched);
   };
   undo.onclick = () => {
-    const snap = UI.lastMerge;
-    if (!snap) return;
-    S.catalog = snap.catalog; S.cycles = snap.cycles; UI.lastMerge = null; UI.editor = null; UI.edFilter = null;
-    persistCatalogAndCycles(S.cycles);
+    if (!undoLastMerge()) return;
     toast("↩ Merge undone");
     m.close();
     if (typeof render === "function") { try { render(); } catch (e) { /* refreshes on next click */ } }
@@ -4074,6 +4092,56 @@ function openRefineryMerge(opts = {}) {
   m.q("[data-cancel]").onclick = m.close;
   repaint();
   return m;
+}
+
+// Repeats that cannot be anything else are cleaned up by themselves (only when an editor has the app open):
+// the same company in the same city, an entry named after a state when exactly one refinery of that company is in that state,
+// and company names written with the city in them or in a long form (RIL Hazira, Reliance Industries, HPC). Anything that needs a choice stays for the dialog.
+const isJunkBrand = v => { const p = parseSupplyPoint(v, ""); return key(p.brand) !== key(v); };
+function autoMergeSafeRefineries() {
+  if (!S.canWrite || S._noAutoMerge || S._autoMerging || !S.catalog || !Array.isArray(S.catalog.sources)) return false;
+  let d;
+  try { d = findRefineryDuplicates(); } catch (e) { return false; }
+  const groups = d.groups.filter(g => g.safe);
+  const brands = d.brands.filter(b => BRAND_DISPLAY[b.bk] && b.variants.some(v => v !== BRAND_DISPLAY[b.bk] && isJunkBrand(v)));
+  if (!groups.length && !brands.length) return false;
+  S._autoMerging = true;
+  try {
+    const snap = { catalog: JSON.parse(JSON.stringify(S.catalog)), cycles: JSON.parse(JSON.stringify(S.cycles || [])) };
+    const res = { merged: 0, moved: 0, clashes: 0, renamed: 0 }; const touched = [];
+    brands.forEach(b => { res.renamed += renameRefineryBrand(b.bk, BRAND_DISPLAY[b.bk], isJunkBrand); });
+    groups.forEach(g => g.members.forEach(id => {
+      if (id === g.target) return;
+      const r = mergeSourceInto(id, g.target);
+      if (r.done) { res.merged++; res.moved += r.moved; res.clashes += r.clashes; touched.push(...r.touched); }
+    }));
+    if (!res.merged && !res.renamed) return false;
+    UI.lastMerge = snap; UI.autoMerged = res;
+    if (touched.length) S._cyclesRepaired = true;
+    persistCatalogAndCycles(touched);
+    return true;
+  } finally { S._autoMerging = false; }
+}
+function undoLastMerge() {
+  const snap = UI.lastMerge;
+  if (!snap) return false;
+  S.catalog = snap.catalog; S.cycles = snap.cycles; UI.lastMerge = null; UI.autoMerged = null; UI.editor = null; UI.edFilter = null;
+  S._noAutoMerge = true; // an undo sticks: the cleanup does not run again until the page is reloaded
+  persistCatalogAndCycles(S.cycles);
+  return true;
+}
+function autoMergeNoticeHtml() {
+  const r = UI.autoMerged;
+  if (!r || !S.canWrite) return "";
+  const parts = [];
+  if (r.merged) parts.push(`${r.merged} repeated refiner${r.merged === 1 ? "y was" : "ies were"} merged (${r.moved} saved price${r.moved === 1 ? "" : "s"} moved)`);
+  if (r.renamed) parts.push(`${r.renamed} name${r.renamed === 1 ? "" : "s"} now use one company spelling`);
+  return `<div id="am-note" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;background:#f0fdf4;border:1px solid #86efac;color:#14532d;font-size:12.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 260px"><b>🧹 Cleaned automatically:</b> ${parts.join("; ")}. Old names still work in uploads; saved quotations are unchanged.</span>${UI.lastMerge ? '<button type="button" class="btn small" id="am-undo">↩ Undo</button>' : ""}<button type="button" class="btn small btn-ghost" id="am-ok">OK</button></div>`;
+}
+function bindAutoMergeNotice(refresh) {
+  const u = $("#am-undo"), o = $("#am-ok");
+  if (u) u.onclick = () => { if (undoLastMerge()) { toast("↩ Cleanup undone"); refresh(); } };
+  if (o) o.onclick = () => { UI.autoMerged = null; refresh(); };
 }
 
 function autoHealCatalogAndRoutes() {
@@ -4232,6 +4300,7 @@ function autoHealCatalogAndRoutes() {
     });
   }
 
+  if (autoMergeSafeRefineries()) changed = true;
   return changed;
 }
 function displayTypeLabel(cls) {
@@ -5219,6 +5288,7 @@ function viewEditor() {
    <div class="panel pad" style="margin-bottom:12px"><div class="toolbar" style="margin:0">
      <div class="field"><label class="lbl" for="e-date">Effective from</label><input type="date" id="e-date" value="${E.effectiveDate}" ${S.canWrite ? "" : "disabled"}></div>
      <div class="field" style="max-width:none;flex:3 1 260px"><label class="lbl" for="e-note">Note</label><input type="text" id="e-note" value="${esc(E.note)}" placeholder="e.g. Circular received from IOCL/BPCL" ${S.canWrite ? "" : "disabled"}></div></div></div>
+   ${autoMergeNoticeHtml()}
    ${dupN || dupD.brands.length ? `<div id="e-dupes" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;color:#78350f;font-size:12.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 260px">${dupN ? `<b>⚠ ${dupN} refiner${dupN === 1 ? "y appears" : "ies appear"} more than once</b> (for example the same city written two ways). The extra entries show up here as empty lines.` : `<b>⚠ ${dupD.brands.length} compan${dupD.brands.length === 1 ? "y is" : "ies are"} written in more than one way</b> (for example RIL and Reliance Industries), so they are listed as separate companies.`}</span><button type="button" class="btn small" id="e-fixdupes">🧹 Review &amp; merge</button></div>` : ""}
    <div class="panel pad" style="margin-bottom:12px"><div class="toolbar" style="margin:0;align-items:flex-end">
      <div class="field" style="max-width:none;flex:2 1 240px"><label class="lbl" for="e-filter">Find refinery or product</label><input type="text" id="e-filter" value="${esc(F.text)}" placeholder="e.g. FO, BPCL, Mumbai"></div>
@@ -5265,6 +5335,7 @@ function viewEditor() {
     E.rows.push({ sourceId: s, productId: p, basic: null, maxDiscount: 0, old: null }); autoSaveCycle(100); viewEditor();
   };
   $("#ecancel").onclick = () => { UI.editor = null; UI.edFilter = null; viewCycles(); };
+  bindAutoMergeNotice(() => viewCycles());
   const efd = $("#e-fixdupes"); if (efd) efd.onclick = () => openRefineryMerge({ onClose: () => { if (UI.editor) viewCycles(); } });
   $("#esave").onclick = async () => {
     if (!S.canWrite) return;
@@ -6645,7 +6716,7 @@ function viewRefineries(passedHost) {
     };
 
     const dupN = canEdit ? refineryDupCount() : 0;
-    const topToolbarHtml = `
+    const topToolbarHtml = `${autoMergeNoticeHtml()}
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
           <div class="font-bold text-base text-slate-900">Step 2 · Refineries & Supply Points (Company → City/State → Products)</div>
@@ -7142,6 +7213,7 @@ function viewRefineries(passedHost) {
       if (typeof triggerStepExcelUpload === "function") triggerStepExcelUpload("refineries");
     });
     $("#btn-fix-dupes")?.addEventListener("click", () => openRefineryMerge({ onClose: () => viewRefineries() }));
+    bindAutoMergeNotice(() => viewRefineries());
     $("#btn-delete-all-sources")?.addEventListener("click", async () => {
       if (!confirm("Are you sure you want to delete ALL Refineries and Supply Points?")) return;
       S.catalog.sources = [];

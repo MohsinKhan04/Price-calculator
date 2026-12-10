@@ -101,7 +101,7 @@ How it works: sign-in returns a signed ticket (`auth.js`); the page sends it in 
 
 A refinery is one company in one city. A sheet cell like "Mumbai, Maharashtra" makes **one** refinery (Mumbai); the state is only a note. RIL / Reliance Industries, HPC / HPCL and Vizag / Visakhapatnam count as the same.
 
-If your list already has repeats (HPCL (Mumbai) twice, a refinery named after a state, the same company spelled two ways), open **Master File -> Refineries -> Fix duplicate refineries**, check the suggested merges and press the button. All saved prices move to the refinery you keep. You can undo right after.
+Existing repeats that are clearly the same refinery (same company and city, a state-named entry when the company has only one city there, odd spellings of a company name) are **merged automatically** when an editor or admin opens the app, with a green "Cleaned automatically" banner and an **Undo** button (version 3.7.1). Unclear ones (for example HPCL (Maharashtra) when HPCL has both Mumbai and Pune) stay for **Master File -> Refineries -> Fix duplicate refineries**: check the suggested merges and press the button. All saved prices move to the refinery you keep. You can undo right after.
 
 Every product shows a small vial in its real liquid colour (amber LDO, straw HSD, clear solvents, black furnace oil and bitumen). It moves gently and stays still if your device is set to reduce motion.
 

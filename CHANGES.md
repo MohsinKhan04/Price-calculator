@@ -1,3 +1,22 @@
+# Version 3.7.1: repeated refineries are now cleaned up by themselves (with Undo)
+
+**What was wrong.** After 3.7 your list still showed "Reliance Industries (Gujarat)" with a price and three empty copies ("Reliance Industries (Hazira)", "RIL Hazira", "RIL MH HAZIRA"). Two reasons:
+1. 3.7 only merged repeats when someone pressed **Fix duplicate refineries**. Repeats that already existed were not merged on their own.
+2. The finder had four blind spots, all visible in your screenshot: (a) it would pick "Reliance Industries" as the name to keep when no entry was literally called "RIL"; (b) a state-named entry (Gujarat) found no home when the Hazira entries had a wrong state saved ("Maharashtra"); (c) "RIL MH HAZIRA" was read as the city "mh hazira"; (d) entries with no location at all had no city to compare.
+
+**What is changed**
+1. **Safe repeats are merged automatically** the first time an editor/admin opens the app (or the Refineries page). Safe means: the same company in the same city, written in different ways; a state-named entry ("Reliance Industries (Gujarat)", "BPCL (Gujarat)") when that company has exactly **one** city in that state; and company names written in long or odd forms (Reliance Industries, RIL MH HAZIRA, HPC) renamed to one short name (RIL, HPCL, BPCL, IOCL, HMEL, CPCL, MRPL, NRL, ONGC). All saved prices (every date) move to the refinery that is kept; if both had a price for the same product and date, the price on the kept refinery wins. Old names stay as aliases, so uploads that still use them find the right refinery. Saved quotations are not touched.
+2. **A green banner tells you what was done** ("Cleaned automatically: 3 repeated refineries were merged (1 saved price moved) ...") with **Undo** and **OK**, on Master File -> Refineries and on top of the manual price editor. Undo puts everything back and the auto-merge stays off until the page is reloaded.
+3. **Unclear cases are left for you.** "HPCL (Maharashtra)" when HPCL has both Mumbai and Pune, or two different companies in one city, or one company in two cities are never merged by themselves; they stay under **Fix duplicate refineries (N)** where you choose. Users who can only view prices never change anything.
+4. **Finder fixes** for (a)-(d) above. The state is now taken from the city (Hazira = Gujarat) before the saved state, "MH HAZIRA" reads as Hazira, an entry with no location takes its city from its name ("Reliance Industries (Hazira)" -> Hazira), and the short name to keep defaults to RIL / HPCL / ... even when no entry uses it yet.
+5. **PDF price lists:** locations like "RIL -MH (JAM)", "RIL -CG (JAM)", "NAYARA- (JAM)" no longer create junk refineries such as "RIL MH JAM (-MH (JAM))". "Jam" is read as Jamnagar, so these join the existing RIL (Jamnagar) / Nayara (Jamnagar). The two identical RIL furnace-oil lines in one PDF (MH and CG, both 74,190) are therefore stored once.
+
+**Checked:** duplicate test now 60 checks, including four different data shapes of your screenshot (plain, wrong stored state, no location, no company short name) all ending in ONE "RIL (Hazira)" with the 72,475 price, the banner, Undo that stays undone, the HPCL Maharashtra case left alone, different companies untouched and a viewer account unchanged. Every earlier suite rerun and passes (calculator 42, cards 23, editor 15, images 24, GEPL 32, bitumen 11, upload 43, liquid 20 / 16 reduced motion, isolation 124, UI isolation 42, login 6, role 8, live 4, auth 34). Server files are unchanged.
+
+**Deploy note.** Copy ALL files, commit and let Render redeploy. No database change. Sign in as Admin/Editor once and open Master File -> Refineries: the cleanup runs and saves by itself and shows the green banner. If you saved a revision dated after 1 Dec from an earlier wrong upload, delete it in Master File -> Refinery rates.
+
+---
+
 # Version 3.7: refineries no longer repeat, "Fix duplicate refineries" tool, liquid-colour product icons
 
 **Why refineries were repeating (HPCL (Mumbai), HPCL ((mumbai)), HPCL (Maharashtra), HPC (Mumbai), BPCL (Gujarat), Reliance Industries (Gujarat) ...).**

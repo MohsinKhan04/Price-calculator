@@ -103,6 +103,8 @@ A refinery is one company in one city. A sheet cell like "Mumbai, Maharashtra" m
 
 Existing repeats that are clearly the same refinery (same company and city, a state-named entry when the company has only one city there, odd spellings of a company name) are **merged automatically** when an editor or admin opens the app, with a green "Cleaned automatically" banner and an **Undo** button (version 3.7.1). Unclear ones (for example HPCL (Maharashtra) when HPCL has both Mumbai and Pune) stay for **Master File -> Refineries -> Fix duplicate refineries**: check the suggested merges and press the button. All saved prices move to the refinery you keep. You can undo right after.
 
+A refinery is always named after its **town**, never a state. A price that is left on a refinery that no longer exists (it used to show in small letters in the price editor, e.g. *bpcl-gujarat*) is moved to the right refinery automatically (version 3.7.2); if the app cannot tell, it shows the refinery name with an amber "not in refinery list" mark and **Fix duplicate refineries** lets you choose.
+
 Every product shows a small vial in its real liquid colour (amber LDO, straw HSD, clear solvents, black furnace oil and bitumen). It moves gently and stays still if your device is set to reduce motion.
 
 ## Optional settings (added in the security update)

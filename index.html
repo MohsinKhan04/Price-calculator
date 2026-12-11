@@ -3768,6 +3768,15 @@ const BRAND_KEYS = [
 ];
 const BRAND_DISPLAY = { bpcl: "BPCL", hpcl: "HPCL", iocl: "IOCL", ril: "RIL", hmel: "HMEL", cpcl: "CPCL", mrpl: "MRPL", nrl: "NRL", ongc: "ONGC" };
 const BRAND_CANON = new Set(["BPCL", "HPCL", "IOCL", "RIL", "HMEL", "CPCL", "MRPL", "NRL", "ONGC", "NAYARA", "NAYARA ENERGY"]);
+// Where a company's refinery / loading point really is, per state. Used only when something is named after a STATE ("HPCL (Maharashtra)",
+// "bpcl-gujarat") so it can be put on the real town. Only states with exactly ONE such town are listed (RIL in Gujarat has two, so it is left out).
+const REFINERY_TOWN = {
+  iocl: { "Gujarat": "Koyali", "Uttar Pradesh": "Mathura", "Haryana": "Panipat", "West Bengal": "Haldia", "Bihar": "Barauni", "Odisha": "Paradip", "Chhattisgarh": "Raipur" },
+  bpcl: { "Maharashtra": "Mumbai", "Kerala": "Kochi", "Madhya Pradesh": "Bina" },
+  hpcl: { "Maharashtra": "Mumbai", "Andhra Pradesh": "Visakhapatnam", "Rajasthan": "Barmer", "Chhattisgarh": "Raipur" },
+  nayara: { "Gujarat": "Vadinar" }, mrpl: { "Karnataka": "Mangalore" }, nrl: { "Assam": "Numaligarh" }, hmel: { "Punjab": "Bathinda" }
+};
+const knownTown = (bk, state) => (REFINERY_TOWN[bk] && REFINERY_TOWN[bk][state]) || "";
 function brandKeyOf(str) {
   const t = " " + String(str || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
   for (const [k, al] of BRAND_KEYS) if (al.some(a => t.includes(" " + a + " "))) return k;
@@ -3903,7 +3912,7 @@ function refineryIdentity(s) {
   return { s, bkey, city, ckey: city ? canonCityKey(city) : "", stateOnly: sp.stateOnly, state, states };
 }
 function findRefineryDuplicates() {
-  const res = { groups: [], brands: [] };
+  const res = { groups: [], brands: [], renames: [] };
   const real = ((S.catalog && S.catalog.sources) || []).filter(s => !s._companyPlaceholder);
   const ids = real.map(refineryIdentity);
   const buckets = new Map();
@@ -3921,11 +3930,19 @@ function findRefineryDuplicates() {
     if (f.stateOnly) {
       const cands = (cityBuckets[f.bkey] || []).filter(b => f.state && b.some(x => x.states.includes(f.state))).map(b => bestSource(b.map(x => x.s)));
       if (cands.length) {
-        const bestT = bestSource(cands);
+        let bestT = bestSource(cands), safe = cands.length === 1;
+        if (!safe) {
+          // several towns of this company in the state: the company's real refinery town is the one the state name stands for (HPCL + Maharashtra = Mumbai)
+          const town = knownTown(f.bkey, f.state);
+          const hit = town ? cands.filter(c => canonCityKey(srcCityOf(c).cities[0] || "") === canonCityKey(town)) : [];
+          if (hit.length === 1) { bestT = hit[0]; safe = true; }
+        }
         res.groups.push({ gid: "g" + (n++), kind: "state", title: `${company(arr)}: prices saved under the state name "${f.city}"`,
-          reason: `"${f.city}" is a state, not a refinery. Its prices belong to one of the ${f.state} refineries below.`, members: arr.map(x => x.s.id), targets: cands.map(c => c.id), target: bestT.id, safe: cands.length === 1 });
+          reason: `"${f.city}" is a state, not a refinery. Its prices belong to one of the ${f.state} refineries below.`, members: arr.map(x => x.s.id), targets: cands.map(c => c.id), target: bestT.id, safe });
         continue;
       }
+      const town = knownTown(f.bkey, f.state);
+      if (town && arr.length === 1) { res.renames.push({ id: arr[0].s.id, bk: f.bkey, state: f.state, city: town, from: arr[0].s.name }); continue; }
     }
     if (arr.length > 1) {
       const bestT = bestSource(arr.map(x => x.s));
@@ -3952,7 +3969,105 @@ function findRefineryDuplicates() {
   return res;
 }
 // how many refineries are listed twice (or, when none are, how many companies are spelled in more than one way)
-function refineryDupCount() { try { const d = findRefineryDuplicates(); return d.groups.length || d.brands.length; } catch (e) { return 0; } }
+function refineryDupCount() { try { const d = findRefineryDuplicates(); return (d.groups.length + d.renames.length + findOrphanPrices().length) || d.brands.length; } catch (e) { return 0; } }
+
+/* ===== Saved prices whose refinery is no longer in the list (v3.7.2) =====
+   An older repair or merge could remove a refinery entry and leave its prices behind. The price editor then showed the raw internal id in small
+   letters ("bpcl-gujarat", "hpcl-cg") and the calculator could not use the price. These are found, and moved to the real refinery. */
+const ID_NOISE = new Set(["industries", "industry", "ltd", "limited", "pvt", "energy", "petroleum", "refinery", "refineries", "corp", "corporation", "co", "oil", "india"]);
+function parseOrphanId(id) {
+  const toks = String(id || "").split(/[-_\s]+/).filter(Boolean);
+  const isBrand = k => BRAND_KEYS.some(([b]) => b === k);
+  let bkey = "", rest = [];
+  for (let i = 0; i < toks.length && !bkey; i++) {
+    const one = brandKeyOf(toks[i]);
+    const two = i + 1 < toks.length ? brandKeyOf(toks[i] + " " + toks[i + 1]) : "";
+    if (isBrand(two) && two !== one) { bkey = two; rest = toks.slice(i + 2); break; }   // "hpcl mittal" = HMEL, "bharat petroleum" = BPCL
+    if (isBrand(one)) { bkey = one; rest = toks.slice(i + 1); break; }
+  }
+  rest = rest.filter(t => !ID_NOISE.has(t.toLowerCase()));
+  while (rest.length && /^\d+$/.test(rest[rest.length - 1])) rest.pop();   // "bpcl-gujarat-2" (a second entry with the same name)
+  const place = rest.join(" ");
+  const sp = splitLocationCities(place);
+  return { bkey, place, city: sp.stateOnly ? "" : (sp.cities[0] || ""), state: sp.state, stateOnly: sp.stateOnly };
+}
+const _orphanNames = new Map();
+function orphanInfo(id) {
+  if (_orphanNames.has(id)) return _orphanNames.get(id);
+  const p = parseOrphanId(id);
+  const company = p.bkey ? (BRAND_DISPLAY[p.bkey] || ({ nayara: "Nayara" }[p.bkey] || "")) : "";
+  const place = p.stateOnly ? (p.state || prettyCity(p.place)) : prettyCity(p.city || p.place);
+  const name = company ? formatSupplyPointDisplayName(company, place) : String(id || "").replace(/[-_]+/g, " ").replace(/\b[a-z]/g, c => c.toUpperCase());
+  const o = { company, name, place };
+  if (_orphanNames.size > 500) _orphanNames.clear();
+  _orphanNames.set(id, o);
+  return o;
+}
+// every refinery id used by a saved price that is not in the refinery list
+function orphanPriceIds() {
+  const have = new Set(((S.catalog && S.catalog.sources) || []).map(x => x.id));
+  const m = new Map();
+  (S.cycles || []).forEach(c => (c.prices || []).forEach(p => {
+    if (!p || !p.sourceId || have.has(p.sourceId)) return;
+    const o = m.get(p.sourceId) || { id: p.sourceId, n: 0, rows: 0 };
+    o.rows++; if (num(p.basic) > 0) o.n++;
+    m.set(p.sourceId, o);
+  }));
+  return [...m.values()];
+}
+// who does an orphan belong to? { target: source } (already in the list), { create: {...} } (the company is listed, its refinery town is not), or {}
+function resolveOrphan(o) {
+  const srcs = ((S.catalog && S.catalog.sources) || []).filter(x => !x._companyPlaceholder);
+  const alias = srcs.find(x => (x.aliases || []).some(a => key(a) === key(o.id)));   // an old id/name kept as an alias when entries were merged
+  if (alias) return { target: alias };
+  const p = parseOrphanId(o.id);
+  if (!p.bkey) return {};
+  const mine = srcs.filter(x => brandKeyOf(srcBrandOf(x)) === p.bkey);
+  if (!mine.length) return {};   // that company is not in the list at all (for example after "Delete all refineries"): do not bring it back
+  const ids = mine.map(refineryIdentity);
+  if (p.city) { const hit = ids.find(x => !x.stateOnly && x.ckey === canonCityKey(p.city)); return hit ? { target: hit.s } : {}; }
+  if (!p.state) return {};
+  const byCity = new Map();
+  ids.filter(x => !x.stateOnly && x.ckey && x.states.includes(p.state)).forEach(x => { if (!byCity.has(x.ckey)) byCity.set(x.ckey, []); byCity.get(x.ckey).push(x.s); });
+  const cands = [...byCity.values()].map(bestSource);
+  const town = knownTown(p.bkey, p.state);
+  if (cands.length === 1) return { target: cands[0] };
+  if (cands.length > 1) { const hit = town ? cands.filter(c => canonCityKey(srcCityOf(c).cities[0] || "") === canonCityKey(town)) : []; return hit.length === 1 ? { target: hit[0] } : {}; }
+  return town ? { create: { bk: p.bkey, city: town, state: p.state } } : {};
+}
+function findOrphanPrices() {
+  return orphanPriceIds().map(o => {
+    const r = resolveOrphan(o);
+    return { id: o.id, n: o.n, rows: o.rows, info: orphanInfo(o.id), target: r.target ? r.target.id : "", create: r.create || null };
+  });
+}
+function moveOrphanPrices(orphId, tgt, touched, res) {
+  const pids = new Set();
+  (S.cycles || []).forEach(c => (c.prices || []).forEach(p => { if (p.sourceId === orphId) pids.add(p.productId); }));
+  const r = repointSourceId(orphId, tgt.id);
+  if (UI.editor && Array.isArray(UI.editor.rows)) repointRows(UI.editor.rows, orphId, tgt.id);
+  tgt.products = [...new Set([...(tgt.products || []), ...pids])];
+  res.orphans += r.moved; res.clashes += r.clashes; touched.push(...r.touched);
+  return r;
+}
+function createTownSource(c) {
+  const s = ensureSourceInCatalog(S.catalog, BRAND_DISPLAY[c.bk] || ({ nayara: "Nayara" }[c.bk] || c.bk.toUpperCase()), c.city, "");
+  if (s && !s.state) s.state = c.state;
+  return s;
+}
+// "HPCL (Maharashtra)" -> "HPCL (Mumbai)": the entry stays (with its prices), only its name and place change
+function renameStateEntry(id, city) {
+  const s = (S.catalog.sources || []).find(x => x.id === id);
+  if (!s || !city) return false;
+  const bk = brandKeyOf(srcBrandOf(s));
+  const brand = BRAND_DISPLAY[bk] || ({ nayara: "Nayara" }[bk] || stripBrackets(srcBrandOf(s)));
+  s.aliases = [...new Set([...(s.aliases || []), String(s.name || "").toUpperCase()].filter(Boolean))];
+  s.brandName = brand; s.company = brand.split(/\s+/)[0] || brand;
+  s.loading = city; s.locations = [city];
+  s.name = formatSupplyPointDisplayName(brand, city);
+  s.state = inferStateForCity(city) || s.state;
+  return true;
+}
 function mergeSourceInto(fromId, intoId) {
   const srcs = S.catalog.sources;
   const from = srcs.find(x => x.id === fromId), into = srcs.find(x => x.id === intoId);
@@ -4004,7 +4119,9 @@ function persistCatalogAndCycles(touched) {
 function openRefineryMerge(opts = {}) {
   if (!S.canWrite) { toast("Only an editor can merge refineries."); return; }
   const found = findRefineryDuplicates();
-  const st = { off: new Set(), target: {}, brandOff: new Set(), brandPick: {}, manualA: "", manualB: "", result: null };
+  found.orphans = findOrphanPrices();
+  const st = { off: new Set(), target: {}, brandOff: new Set(), brandPick: {}, manualA: "", manualB: "", result: null, renOff: new Set(), orph: {} };
+  found.orphans.forEach(o => { st.orph[o.id] = o.target || (o.create ? "__create" : ""); });
   found.groups.forEach(g => { st.target[g.gid] = g.target; });
   found.brands.forEach(b => { st.brandPick[b.bk] = b.target; });
   const SM = () => Object.fromEntries((S.catalog.sources || []).map(s => [s.id, s]));
@@ -4013,10 +4130,16 @@ function openRefineryMerge(opts = {}) {
   const paintBody = () => {
     if (st.result) {
       const r = st.result;
-      return `<div class="panel pad" style="border-color:#86efac;background:rgba(34,197,94,.08)"><b>✅ Done.</b> ${r.merged ? `${r.merged} duplicate refinery entr${r.merged === 1 ? "y was" : "ies were"} merged, ${r.moved} saved price${r.moved === 1 ? "" : "s"} moved.` : ""} ${r.renamed ? `${r.renamed} refinery name${r.renamed === 1 ? "" : "s"} now use one company spelling.` : ""} ${r.clashes ? `<br><span class="tiny">${r.clashes} price${r.clashes === 1 ? "" : "s"} existed under both names for the same date and product; the price on the refinery you kept was used.</span>` : ""}</div>
+      return `<div class="panel pad" style="border-color:#86efac;background:rgba(34,197,94,.08)"><b>✅ Done.</b> ${r.merged ? `${r.merged} duplicate refinery entr${r.merged === 1 ? "y was" : "ies were"} merged, ${r.moved} saved price${r.moved === 1 ? "" : "s"} moved.` : ""} ${r.renamed ? `${r.renamed} refinery name${r.renamed === 1 ? "" : "s"} now use one company spelling.` : ""} ${r.towns ? `${r.towns} state-named refiner${r.towns === 1 ? "y" : "ies"} renamed to the real town.` : ""} ${r.orphans ? `${r.orphans} saved price${r.orphans === 1 ? "" : "s"} of removed refineries moved to their refinery.` : ""} ${r.clashes ? `<br><span class="tiny">${r.clashes} price${r.clashes === 1 ? "" : "s"} existed under both names for the same date and product; the price on the refinery you kept was used.</span>` : ""}</div>
         <p class="tiny">Old quotations are not changed — they keep the refinery name they were made with. Not what you wanted? Press Undo now (it only works until you reload the page).</p>`;
     }
     const SMm = SM();
+    const opts = Object.values(SMm).filter(s => !s._companyPlaceholder).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const renHtml = found.renames.length ? `<div class="panel pad"><h3 style="margin:0 0 6px">Named after a state, not a place</h3><p class="tiny" style="margin:0 0 6px">A refinery should carry the name of the town it is in. These are renamed (their prices stay with them).</p>
+      ${found.renames.map(x => `<label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:3px 0"><input type="checkbox" data-rn="${esc(x.id)}" ${st.renOff.has(x.id) ? "" : "checked"}><span style="flex:1 1 260px"><b>${esc(x.from)}</b> → <b>${esc(formatSupplyPointDisplayName(BRAND_DISPLAY[x.bk] || ({ nayara: "Nayara" }[x.bk] || x.bk.toUpperCase()), x.city))}</b></span><span class="tiny">${esc(lines(x.id))}</span></label>`).join("")}</div>` : "";
+    const orphHtml = found.orphans.length ? `<div class="panel pad"><h3 style="margin:0 0 6px">Saved prices whose refinery is missing</h3><p class="tiny" style="margin:0 0 6px">These prices were left behind when a refinery entry was removed, so the calculator cannot use them. Choose where each belongs.</p>
+      ${found.orphans.map(o => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:4px 0"><span style="flex:1 1 220px"><b>${esc(o.info.name)}</b> <span class="tiny">${o.n} saved price${o.n === 1 ? "" : "s"}</span></span><span class="tiny">move to</span>
+        <select data-orph="${esc(o.id)}" style="width:auto;min-width:200px"><option value="">— leave as is —</option>${o.create ? `<option value="__create" ${st.orph[o.id] === "__create" ? "selected" : ""}>New: ${esc(formatSupplyPointDisplayName(BRAND_DISPLAY[o.create.bk] || ({ nayara: "Nayara" }[o.create.bk] || o.create.bk.toUpperCase()), o.create.city))}</option>` : ""}${opts.map(x => `<option value="${esc(x.id)}" ${st.orph[o.id] === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>`).join("")}</div>` : "";
     const brandHtml = found.brands.length ? `<div class="panel pad"><h3 style="margin:0 0 6px">Same company, written in different ways</h3>
       ${found.brands.map(b => `<label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:5px 0"><input type="checkbox" data-br="${esc(b.bk)}" ${st.brandOff.has(b.bk) ? "" : "checked"}>
         <span style="flex:1 1 220px">${b.variants.map(v => `<b>${esc(v)}</b> <span class="tiny">(${b.count[v]})</span>`).join(" · ")}</span>
@@ -4029,13 +4152,12 @@ function openRefineryMerge(opts = {}) {
         <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap"><span class="tiny">${g.kind === "state" ? "Move the prices to" : "Keep this one"}</span>
         <select data-tgt="${g.gid}" style="width:auto;min-width:200px">${g.targets.map(id => SMm[id] ? `<option value="${id}" ${id === tgt ? "selected" : ""}>${esc(SMm[id].name)} (${esc(lines(id))})</option>` : "").join("")}</select></div></div>`;
     }).join("");
-    const opts = Object.values(SMm).filter(s => !s._companyPlaceholder).sort((a, b) => String(a.name).localeCompare(String(b.name)));
     const optHtml = sel => `<option value="">— choose —</option>` + opts.map(s => `<option value="${s.id}" ${sel === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("");
     const manual = `<div class="panel pad"><h3 style="margin:0 0 6px">Merge two refineries yourself</h3><p class="tiny" style="margin:0 0 8px">Pick the entry to remove and the entry to keep. All its prices move to the one you keep.</p>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select data-ma style="width:auto;min-width:200px">${optHtml(st.manualA)}</select><span>→ into</span><select data-mb style="width:auto;min-width:200px">${optHtml(st.manualB)}</select>
       <button type="button" class="btn small" data-manual ${st.manualA && st.manualB && st.manualA !== st.manualB ? "" : "disabled"}>Merge these two</button></div></div>`;
-    const none = !found.groups.length && !found.brands.length ? `<div class="panel pad" style="border-color:#86efac;background:rgba(34,197,94,.08)"><b>✅ No duplicate refineries found.</b> <span class="tiny">Every company + city appears once.</span></div>` : `<p class="tiny" style="margin:0">Merging moves every saved price onto the refinery you keep and removes the other entry. Nothing is changed until you press the button at the bottom, and you can undo right after.</p>`;
-    return none + brandHtml + groupHtml + manual;
+    const none = !found.groups.length && !found.brands.length && !found.renames.length && !found.orphans.length ? `<div class="panel pad" style="border-color:#86efac;background:rgba(34,197,94,.08)"><b>✅ No duplicate refineries found.</b> <span class="tiny">Every company + city appears once.</span></div>` : `<p class="tiny" style="margin:0">Merging moves every saved price onto the refinery you keep and removes the other entry. Nothing is changed until you press the button at the bottom, and you can undo right after.</p>`;
+    return none + brandHtml + renHtml + groupHtml + orphHtml + manual;
   };
   const m = crmModal({ title: "🧹 Fix duplicate refineries", body: paintBody(), narrow: false, onClose: opts.onClose,
     footer: `<button type="button" class="btn" data-cancel>Close</button><button type="button" class="btn" data-undo hidden>↩ Undo</button><button type="button" class="btn primary" data-apply></button>` });
@@ -4044,14 +4166,22 @@ function openRefineryMerge(opts = {}) {
     m.q(".crm-mb").innerHTML = paintBody();
     const nBr = found.brands.filter(b => !st.brandOff.has(b.bk)).length;
     const n = countSel();
-    apply.hidden = !!st.result || (!n && !nBr);
-    apply.textContent = n ? `Merge ${n} duplicate${n === 1 ? "" : "s"}${nBr ? ` + fix ${nBr} company name${nBr === 1 ? "" : "s"}` : ""}` : `Fix ${nBr} company name${nBr === 1 ? "" : "s"}`;
+    const nRn = found.renames.filter(x => !st.renOff.has(x.id)).length;
+    const nOr = found.orphans.filter(o => st.orph[o.id]).length;
+    apply.hidden = !!st.result || (!n && !nBr && !nRn && !nOr);
+    const parts = [];
+    if (n) parts.push(`Merge ${n} duplicate${n === 1 ? "" : "s"}`);
+    if (nBr) parts.push(`fix ${nBr} company name${nBr === 1 ? "" : "s"}`);
+    if (nRn) parts.push(`rename ${nRn} state-named refiner${nRn === 1 ? "y" : "ies"}`);
+    if (nOr) parts.push(`move saved prices of ${nOr} missing refiner${nOr === 1 ? "y" : "ies"}`);
+    const txt = parts.join(" + ");
+    apply.textContent = txt.charAt(0).toUpperCase() + txt.slice(1);
     undo.hidden = !(st.result && UI.lastMerge);
   };
   const finish = (res, touched) => {
     persistCatalogAndCycles(touched);
     st.result = res;
-    toast(`🧹 ${res.merged || 0} merged, ${res.renamed || 0} renamed`);
+    toast(`🧹 ${res.merged || 0} merged, ${(res.renamed || 0) + (res.towns || 0)} renamed${res.orphans ? `, ${res.orphans} saved price${res.orphans === 1 ? "" : "s"} re-attached` : ""}`);
     if (UI.editor) { try { if (typeof viewCycles === "function") viewCycles(); } catch (e) { /* editor view refresh is best effort */ } }
     else if (typeof render === "function") { try { render(); } catch (e) { /* the page behind the dialog refreshes on the next click */ } }
     repaint();
@@ -4062,6 +4192,8 @@ function openRefineryMerge(opts = {}) {
     else if (t.dataset.tgt) { st.target[t.dataset.tgt] = t.value; repaint(); }
     else if (t.dataset.br) { if (t.checked) st.brandOff.delete(t.dataset.br); else st.brandOff.add(t.dataset.br); repaint(); }
     else if (t.dataset.brpick) { st.brandPick[t.dataset.brpick] = t.value; }
+    else if (t.dataset.rn) { if (t.checked) st.renOff.delete(t.dataset.rn); else st.renOff.add(t.dataset.rn); repaint(); }
+    else if ("orph" in t.dataset) { st.orph[t.dataset.orph] = t.value; repaint(); }
     else if ("ma" in t.dataset) { st.manualA = t.value; repaint(); }
     else if ("mb" in t.dataset) { st.manualB = t.value; repaint(); }
   });
@@ -4074,13 +4206,19 @@ function openRefineryMerge(opts = {}) {
   });
   apply.onclick = () => {
     UI.lastMerge = { catalog: JSON.parse(JSON.stringify(S.catalog)), cycles: JSON.parse(JSON.stringify(S.cycles || [])) }; UI.autoMerged = null;
-    const res = { merged: 0, moved: 0, clashes: 0, renamed: 0 }; const touched = [];
+    const res = { merged: 0, moved: 0, clashes: 0, renamed: 0, towns: 0, orphans: 0 }; const touched = [];
     found.brands.forEach(b => { if (!st.brandOff.has(b.bk)) res.renamed += renameRefineryBrand(b.bk, st.brandPick[b.bk] || b.target); });
+    found.renames.forEach(x => { if (!st.renOff.has(x.id) && renameStateEntry(x.id, x.city)) res.towns++; });
     found.groups.forEach(g => g.members.forEach(id => {
       if (id === st.target[g.gid] || st.off.has(g.gid + "|" + id)) return;
       const r = mergeSourceInto(id, st.target[g.gid]);
       if (r.done) { res.merged++; res.moved += r.moved; res.clashes += r.clashes; touched.push(...r.touched); }
     }));
+    found.orphans.forEach(o => {
+      const pick = st.orph[o.id]; if (!pick) return;
+      const tgt = pick === "__create" ? (o.create ? createTownSource(o.create) : null) : (S.catalog.sources || []).find(x => x.id === pick);
+      if (tgt) moveOrphanPrices(o.id, tgt, touched, res);
+    });
     finish(res, touched);
   };
   undo.onclick = () => {
@@ -4100,22 +4238,33 @@ function openRefineryMerge(opts = {}) {
 const isJunkBrand = v => { const p = parseSupplyPoint(v, ""); return key(p.brand) !== key(v); };
 function autoMergeSafeRefineries() {
   if (!S.canWrite || S._noAutoMerge || S._autoMerging || !S.catalog || !Array.isArray(S.catalog.sources)) return false;
-  let d;
-  try { d = findRefineryDuplicates(); } catch (e) { return false; }
-  const groups = d.groups.filter(g => g.safe);
-  const brands = d.brands.filter(b => BRAND_DISPLAY[b.bk] && b.variants.some(v => v !== BRAND_DISPLAY[b.bk] && isJunkBrand(v)));
-  if (!groups.length && !brands.length) return false;
+  let d, orph;
+  try { d = findRefineryDuplicates(); orph = findOrphanPrices(); } catch (e) { return false; }
+  const junk = dd => dd.brands.filter(b => BRAND_DISPLAY[b.bk] && b.variants.some(v => v !== BRAND_DISPLAY[b.bk] && isJunkBrand(v)));
+  if (!d.groups.some(g => g.safe) && !d.renames.length && !junk(d).length && !orph.some(o => o.target || o.create)) return false;
   S._autoMerging = true;
   try {
     const snap = { catalog: JSON.parse(JSON.stringify(S.catalog)), cycles: JSON.parse(JSON.stringify(S.cycles || [])) };
-    const res = { merged: 0, moved: 0, clashes: 0, renamed: 0 }; const touched = [];
-    brands.forEach(b => { res.renamed += renameRefineryBrand(b.bk, BRAND_DISPLAY[b.bk], isJunkBrand); });
-    groups.forEach(g => g.members.forEach(id => {
-      if (id === g.target) return;
-      const r = mergeSourceInto(id, g.target);
-      if (r.done) { res.merged++; res.moved += r.moved; res.clashes += r.clashes; touched.push(...r.touched); }
-    }));
-    if (!res.merged && !res.renamed) return false;
+    const res = { merged: 0, moved: 0, clashes: 0, renamed: 0, towns: 0, orphans: 0, created: 0 }; const touched = [];
+    for (let pass = 0; pass < 3; pass++) {
+      const dd = pass ? findRefineryDuplicates() : d;
+      let did = 0;
+      junk(dd).forEach(b => { const k = renameRefineryBrand(b.bk, BRAND_DISPLAY[b.bk], isJunkBrand); res.renamed += k; did += k; });
+      dd.renames.forEach(x => { if (renameStateEntry(x.id, x.city)) { res.towns++; did++; } });
+      dd.groups.filter(g => g.safe).forEach(g => g.members.forEach(id => {
+        if (id === g.target) return;
+        const r = mergeSourceInto(id, g.target);
+        if (r.done) { res.merged++; res.moved += r.moved; res.clashes += r.clashes; touched.push(...r.touched); did++; }
+      }));
+      if (!did) break;
+    }
+    // prices left on removed refineries go last, against the cleaned list
+    findOrphanPrices().forEach(o => {
+      let tgt = o.target ? S.catalog.sources.find(x => x.id === o.target) : null;
+      if (!tgt && o.create) { tgt = createTownSource(o.create); if (tgt) res.created++; }
+      if (tgt) moveOrphanPrices(o.id, tgt, touched, res);
+    });
+    if (!res.merged && !res.renamed && !res.towns && !res.orphans) return false;
     UI.lastMerge = snap; UI.autoMerged = res;
     if (touched.length) S._cyclesRepaired = true;
     persistCatalogAndCycles(touched);
@@ -4136,6 +4285,8 @@ function autoMergeNoticeHtml() {
   const parts = [];
   if (r.merged) parts.push(`${r.merged} repeated refiner${r.merged === 1 ? "y was" : "ies were"} merged (${r.moved} saved price${r.moved === 1 ? "" : "s"} moved)`);
   if (r.renamed) parts.push(`${r.renamed} name${r.renamed === 1 ? "" : "s"} now use one company spelling`);
+  if (r.towns) parts.push(`${r.towns} refiner${r.towns === 1 ? "y" : "ies"} named after a state renamed to the real town`);
+  if (r.orphans) parts.push(`${r.orphans} saved price${r.orphans === 1 ? "" : "s"} left behind by removed refineries moved back to their refinery${r.created ? ` (${r.created} refinery added)` : ""}`);
   return `<div id="am-note" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;background:#f0fdf4;border:1px solid #86efac;color:#14532d;font-size:12.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 260px"><b>🧹 Cleaned automatically:</b> ${parts.join("; ")}. Old names still work in uploads; saved quotations are unchanged.</span>${UI.lastMerge ? '<button type="button" class="btn small" id="am-undo">↩ Undo</button>' : ""}<button type="button" class="btn small btn-ghost" id="am-ok">OK</button></div>`;
 }
 function bindAutoMergeNotice(refresh) {
@@ -5063,7 +5214,7 @@ function viewTrends() {
         <div class="field"><label class="lbl" for="h-a">From Cycle</label><select id="h-a">${opts(h.a)}</select></div>
         <div class="field"><label class="lbl" for="h-b">To Cycle</label><select id="h-b">${opts(h.b)}</select></div></div>
       <div class="tw"><table><thead><tr><th>Product</th><th>Refinery</th><th class="n">${fmtDate(A?.effectiveDate)}</th><th class="n">${fmtDate(B?.effectiveDate)}</th><th class="n">Change</th><th class="n">%</th><th class="n">Refinery discount</th><th class="n">Our price</th></tr></thead><tbody>
-      ${cmp.map(x => `<tr class="chg-row"><td><b>${esc(x.prod?.name || x.p.productId)}</b></td><td>${esc(x.src?.name || x.p.sourceId)}${x.p.variant ? ` <span class="tiny">${esc(x.p.variant)}</span>` : ""}</td><td class="n">${inr(x.av)}</td><td class="n">${inr(x.bv)}</td><td class="n">${x.d == null ? (x.bv == null ? '<span class="pill flat">withdrawn</span>' : '<span class="pill info">new</span>') : chgPill(x.d)}</td><td class="n ${x.d > 0 ? "d-up" : x.d < 0 ? "d-down" : ""}">${x.pct == null ? "—" : (x.pct > 0 ? "+" : "") + nf(x.pct, 1) + "%"}</td><td class="n">${nf(x.db)}${x.da != null && x.db != null && x.da !== x.db ? `<div class="tiny">was ${nf(x.da)}</div>` : ""}</td><td class="n">${x.bv == null ? "—" : `<b>${inr(x.bv - (x.db || 0))}</b>`}${x.av != null && x.bv != null && (x.av - (x.da || 0)) !== (x.bv - (x.db || 0)) ? `<div class="tiny">was ${inr(x.av - (x.da || 0))}</div>` : ""}</td></tr>`).join("")}
+      ${cmp.map(x => `<tr class="chg-row"><td><b>${esc(x.prod?.name || x.p.productId)}</b></td><td>${esc(x.src?.name || orphanInfo(x.p.sourceId).name)}${x.p.variant ? ` <span class="tiny">${esc(x.p.variant)}</span>` : ""}</td><td class="n">${inr(x.av)}</td><td class="n">${inr(x.bv)}</td><td class="n">${x.d == null ? (x.bv == null ? '<span class="pill flat">withdrawn</span>' : '<span class="pill info">new</span>') : chgPill(x.d)}</td><td class="n ${x.d > 0 ? "d-up" : x.d < 0 ? "d-down" : ""}">${x.pct == null ? "—" : (x.pct > 0 ? "+" : "") + nf(x.pct, 1) + "%"}</td><td class="n">${nf(x.db)}${x.da != null && x.db != null && x.da !== x.db ? `<div class="tiny">was ${nf(x.da)}</div>` : ""}</td><td class="n">${x.bv == null ? "—" : `<b>${inr(x.bv - (x.db || 0))}</b>`}${x.av != null && x.bv != null && (x.av - (x.da || 0)) !== (x.bv - (x.db || 0)) ? `<div class="tiny">was ${inr(x.av - (x.da || 0))}</div>` : ""}</td></tr>`).join("")}
       </tbody></table></div>
     </section></div>`;
   $("#h-prod").onchange = e => { h.product = e.target.value; viewTrends(); };
@@ -5243,7 +5394,7 @@ function viewEditor() {
     if (F.missingOnly && isPriced(r)) return false;
     if (!fq) return true;
     const src = SM[r.sourceId];
-    return norm(`${src?.company || ""} ${src?.name || r.sourceId} ${src?.loading || ""} ${P[r.productId]?.name || r.productId}`).includes(fq);
+    return norm(`${src?.company || orphanInfo(r.sourceId).company} ${src?.name || orphanInfo(r.sourceId).name} ${src?.loading || ""} ${P[r.productId]?.name || r.productId}`).includes(fq);
   });
   // Group lines by PRODUCT: the product name once, then every refinery that sells it listed under it (one product across all refineries is easier to update)
   const groups = [], gmap = new Map();
@@ -5252,9 +5403,10 @@ function viewEditor() {
     if (!g) { g = { pid: it.r.productId, items: [] }; gmap.set(it.r.productId, g); groups.push(g); }
     g.items.push(it);
   });
-  const srcName = r => SM[r.sourceId]?.name || r.sourceId;
+  const srcName = r => SM[r.sourceId]?.name || orphanInfo(r.sourceId).name;
+  const srcCo = r => SM[r.sourceId]?.company || orphanInfo(r.sourceId).company;
   groups.forEach(g => g.items.sort((x, y) =>
-    String(SM[x.r.sourceId]?.company || "").localeCompare(String(SM[y.r.sourceId]?.company || "")) ||
+    String(srcCo(x.r)).localeCompare(String(srcCo(y.r))) ||
     String(srcName(x.r)).localeCompare(String(srcName(y.r)))));
   groups.sort((x, y) => String(P[x.pid]?.name || x.pid).localeCompare(String(P[y.pid]?.name || y.pid)));
   const totalLines = E.rows.length;
@@ -5270,18 +5422,19 @@ function viewEditor() {
       const src = SM[r.sourceId];
       const d = num(r.basic) != null && r.old != null ? num(r.basic) - r.old : null;
       return `<tr>
-      <td style="padding-left:30px"><span class="co" style="--co:${coVar(src?.company)}">${esc(src?.company || "")}</span><b>${esc(src?.name || r.sourceId)}</b>${r.variant ? ` <span class="tiny">${esc(r.variant)}</span>` : ""}</td>
+      <td style="padding-left:30px"><span class="co" style="--co:${coVar(src?.company || orphanInfo(r.sourceId).company)}">${esc(src?.company || orphanInfo(r.sourceId).company)}</span><b>${esc(srcName(r))}</b>${src ? "" : ' <span class="pill" style="background:#fef3c7;color:#92400e" title="This refinery is no longer in your refinery list, so the calculator cannot use this price. Press Review &amp; merge above to move it to the right refinery, or remove the line.">not in refinery list</span>'}${r.variant ? ` <span class="tiny">${esc(r.variant)}</span>` : ""}</td>
       <td class="n">${inr(r.old)}</td>
-      <td class="n"><input type="number" step="any" data-i="${i}" data-f="basic" value="${r.basic ?? ""}" placeholder="Enter price" aria-label="Basic price, ${esc(src?.name || r.sourceId)}" style="min-width:120px" ${S.canWrite ? "" : "disabled"}></td>
+      <td class="n"><input type="number" step="any" data-i="${i}" data-f="basic" value="${r.basic ?? ""}" placeholder="Enter price" aria-label="Basic price, ${esc(srcName(r))}" style="min-width:120px" ${S.canWrite ? "" : "disabled"}></td>
       <td class="n" id="d${i}">${d == null ? "—" : chgPill(d)}</td>
-      <td class="n"><input type="number" step="any" min="0" data-i="${i}" data-f="maxDiscount" value="${r.maxDiscount ?? ""}" placeholder="–" title="Leave empty (–) when the refinery gives no new discount: the last discount is used. Type 0 for no discount." aria-label="Refinery discount, ${esc(src?.name || r.sourceId)}" style="min-width:90px" ${S.canWrite ? "" : "disabled"}></td>
+      <td class="n"><input type="number" step="any" min="0" data-i="${i}" data-f="maxDiscount" value="${r.maxDiscount ?? ""}" placeholder="–" title="Leave empty (–) when the refinery gives no new discount: the last discount is used. Type 0 for no discount." aria-label="Refinery discount, ${esc(srcName(r))}" style="min-width:90px" ${S.canWrite ? "" : "disabled"}></td>
       <td class="n" id="ourp${i}"><b>${num(r.basic) > 0 ? inr(num(r.basic) - (num(r.maxDiscount) || 0)) : "—"}</b></td>
       <td class="n"><button class="btn small danger" data-rm="${i}" aria-label="Remove row" ${S.canWrite ? "" : "disabled"}>✕</button></td></tr>`;
     }).join("");
     return head + body;
   }).join("") || `<tr><td colspan="7" class="empty">No lines match your filter.</td></tr>`;
-  const dupD = S.canWrite ? findRefineryDuplicates() : { groups: [], brands: [] };
-  const dupN = dupD.groups.length;
+  const dupD = S.canWrite ? findRefineryDuplicates() : { groups: [], brands: [], renames: [] };
+  const orphN = S.canWrite ? findOrphanPrices().length : 0;
+  const dupN = dupD.groups.length + dupD.renames.length + orphN;
   V().innerHTML = `
    <div class="actions" style="justify-content:space-between;margin-bottom:12px"><div><h3>${E.id ? "Edit" : "New"} rate revision</h3><p class="sub" style="margin:0">Enter basic prices before GST. Leave a price blank if the refinery isn't offering the product this cycle.</p></div>
    <div class="actions"><button class="btn" id="ecancel">Back</button><button class="btn primary" id="esave" ${S.canWrite ? "" : "disabled"}>Save revision</button></div></div>
@@ -5289,7 +5442,7 @@ function viewEditor() {
      <div class="field"><label class="lbl" for="e-date">Effective from</label><input type="date" id="e-date" value="${E.effectiveDate}" ${S.canWrite ? "" : "disabled"}></div>
      <div class="field" style="max-width:none;flex:3 1 260px"><label class="lbl" for="e-note">Note</label><input type="text" id="e-note" value="${esc(E.note)}" placeholder="e.g. Circular received from IOCL/BPCL" ${S.canWrite ? "" : "disabled"}></div></div></div>
    ${autoMergeNoticeHtml()}
-   ${dupN || dupD.brands.length ? `<div id="e-dupes" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;color:#78350f;font-size:12.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 260px">${dupN ? `<b>⚠ ${dupN} refiner${dupN === 1 ? "y appears" : "ies appear"} more than once</b> (for example the same city written two ways). The extra entries show up here as empty lines.` : `<b>⚠ ${dupD.brands.length} compan${dupD.brands.length === 1 ? "y is" : "ies are"} written in more than one way</b> (for example RIL and Reliance Industries), so they are listed as separate companies.`}</span><button type="button" class="btn small" id="e-fixdupes">🧹 Review &amp; merge</button></div>` : ""}
+   ${dupN || dupD.brands.length ? `<div id="e-dupes" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;color:#78350f;font-size:12.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 260px">${dupN ? `<b>⚠ ${[dupD.groups.length ? `${dupD.groups.length} refiner${dupD.groups.length === 1 ? "y appears" : "ies appear"} more than once` : "", dupD.renames.length ? `${dupD.renames.length} refiner${dupD.renames.length === 1 ? "y is" : "ies are"} named after a state instead of the town` : "", orphN ? `${orphN} refiner${orphN === 1 ? "y has" : "ies have"} saved prices but ${orphN === 1 ? "is" : "are"} missing from your list` : ""].filter(Boolean).join(" · ")}</b>. Extra or missing entries show up here as empty or odd lines.` : `<b>⚠ ${dupD.brands.length} compan${dupD.brands.length === 1 ? "y is" : "ies are"} written in more than one way</b> (for example RIL and Reliance Industries), so they are listed as separate companies.`}</span><button type="button" class="btn small" id="e-fixdupes">🧹 Review &amp; merge</button></div>` : ""}
    <div class="panel pad" style="margin-bottom:12px"><div class="toolbar" style="margin:0;align-items:flex-end">
      <div class="field" style="max-width:none;flex:2 1 240px"><label class="lbl" for="e-filter">Find refinery or product</label><input type="text" id="e-filter" value="${esc(F.text)}" placeholder="e.g. FO, BPCL, Mumbai"></div>
      <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;padding-bottom:8px;cursor:pointer"><input type="checkbox" id="e-missing" ${F.missingOnly ? "checked" : ""}> Show only lines without a price</label>
@@ -7632,7 +7785,7 @@ async function downloadMaster() {
   ];
   const ws0 = XLSX.utils.aoa_to_sheet(readme); ws0["!cols"] = [{ wch: 18 }, { wch: 120 }]; XLSX.utils.book_append_sheet(wb, ws0, SH.readme);
   const r1 = [["Effective date", lc ? lc.effectiveDate : todayISO(), "(yyyy-mm-dd)"], [], ["Refinery", "Company", "Loading point", "Product", "Unit", "Basic price (₹)", "Discount (₹)", "Note"]];
-  (lc?.prices || []).forEach(p => r1.push([SM[p.sourceId]?.name || p.sourceId, SM[p.sourceId]?.company || "", SM[p.sourceId]?.loading || "", P[p.productId]?.name || p.productId, P[p.productId]?.unit || "", num(p.basic) ?? "", num(p.maxDiscount) ?? "", [p.variant, p.note].filter(Boolean).join("; ")]));
+  (lc?.prices || []).forEach(p => r1.push([SM[p.sourceId]?.name || orphanInfo(p.sourceId).name, SM[p.sourceId]?.company || orphanInfo(p.sourceId).company || "", SM[p.sourceId]?.loading || "", P[p.productId]?.name || p.productId, P[p.productId]?.unit || "", num(p.basic) ?? "", num(p.maxDiscount) ?? "", [p.variant, p.note].filter(Boolean).join("; ")]));
   const ws1 = XLSX.utils.aoa_to_sheet(r1); ws1["!cols"] = [{ wch: 22 }, { wch: 10 }, { wch: 14 }, { wch: 30 }, { wch: 6 }, { wch: 16 }, { wch: 16 }, { wch: 30 }]; XLSX.utils.book_append_sheet(wb, ws1, SH.rates);
   const r2 = [["Sr. No.", "Loading Point", "Delivery Point", "Product", "Transport Rates"]];
   (S.routes?.rows || []).forEach((r, idx) => r2.push([idx + 1, r.loading, r.delivery, P[r.productId]?.name || r.productId, num(r.rate) ?? ""]));

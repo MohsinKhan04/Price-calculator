@@ -1,3 +1,21 @@
+# Version 3.8.0: sign-in is required for data, passwords are hashed, and the audit findings are closed
+
+**What you saw.** A full security audit of the app found that the data API answered anybody who asked, that passwords were stored and compared as plain text, that a built-in Admin login existed inside the page, that the Master Recovery Key had built-in values, and that the server trusted the page for Admin-only edits.
+
+**What is changed**
+1. **Sign-in is required.** `GET /api/storage` and every customer/quotation route answer `401` without a valid sign-in ticket, so prices, customers and quotations are no longer readable by a visitor who has not signed in. The page itself, `/health` and `/public/*` stay open (the page is the sign-in screen). A visitor may still send a sign-up request or a password-reset request; those can only add a pending account or flag a reset.
+2. **Passwords are salted scrypt hashes.** Existing plain-text passwords keep working and are replaced by a hash on that person's next successful sign-in — no forced reset, no lockout, no email. A hash is never sent to any browser, not even the Admin's.
+3. **No built-in accounts or keys.** The `dmegepl` / `admin123` account the page used to create on load is gone, and *Forgot password* no longer accepts `GEPL2026` / `7256`; only `RECOVERY_PIN` (or a key saved in the app) counts.
+4. **A reset request cannot choose a password.** The Admin types the new password when approving, so nobody can queue a reset on another person's account with a password of their choosing.
+5. **The server enforces the Admin role.** Prices, refineries, transport rates, settings and branding are Admin-only writes; a sales user may write their own draft, their own quotations and the quotation counter. Quotation numbers only move forward.
+6. **Smaller fixes:** CORS is same-origin unless `CORS_ORIGINS` is set; database certificates are verified by default (`DB_SSL_STRICT=false` only for a local self-signed database); `/health` answers `503 degraded` when the database is down; security headers are sent on refusals too; attempt counters are trimmed; the per-person quote cap can no longer push other people's quotations out of the list; a user named "admin" can no longer own the Admin's activity rows; the refinery map no longer throws on an undefined helper; the master Excel export escapes cell text that Excel would run as a formula (the audit CSV already did); and the role-preview toggle no longer shows a quote-only user as an editor.
+
+**Checked:** 28 automated tests pass (`node --test test/auth.test.js`, `node --test --test-force-exit test/api.test.js`): hashing and salted output, legacy plain-text migration on sign-in, forged/expired tickets, scoped data, sign-up and reset restrictions, the first-account bootstrap, anonymous `401`s, non-admin master-data writes being ignored, and reset requests storing no password. In the running app the sign-in screen loads with no console errors and a wrong password is refused with "Invalid username or password". The signed-in screens could not be checked automatically because the preview browser is signed out — please sign in once and look at *User & Admin Options*.
+
+**Operational notes:** set `SESSION_SECRET` and `SITE_PASSWORD` in Render; on a brand-new empty database the first account created becomes the Admin (do it immediately, or set `SITE_PASSWORD` first). Sign-in tickets last 30 days and are not revoked when a password changes — ask an Admin to switch an account off if a device is lost.
+
+---
+
 # Version 3.7.5: an upload never creates a refinery without a town, and one option adds a depot
 
 **What you saw.** In Master File -> Refinery rates a line was named *RIL* with no state and no city, next to *RIL (Hazira)*, and there was no single place to add a depot with its products, prices and transport rate.

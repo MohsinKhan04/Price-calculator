@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node server.js",
     "check-db": "node check_db.js",
-    "dev": "nodemon server.js"
+    "dev": "nodemon server.js",
+    "test": "node --test test/auth.test.js",
+    "test:api": "node --test --test-force-exit test/api.test.js"
   },
   "engines": {
     "node": ">=18"

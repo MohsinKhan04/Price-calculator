@@ -107,19 +107,39 @@ A refinery is always named after its **town**, never a state. A price that is le
 
 Every product shows a small vial in its real liquid colour (amber LDO, straw HSD, clear solvents, black furnace oil and bitumen). It moves gently and stays still if your device is set to reduce motion.
 
-## Optional settings (added in the security update)
+## Security model (audit update)
 
-Add these under **Environment Variables** in Render. None of them is required; the app works as before without them.
+- **Signing in is required for data.** `GET /api/storage` and every `/api/crm/*` route answer `401` without a valid sign-in ticket, so a visitor who has not signed in receives no prices, customers or quotations. The page itself, `/health` and `/public/*` stay open: the page is the sign-in screen. A visitor may still send exactly two things — a sign-up request and a password-reset request — and those can only add a pending account or flag a reset, never change an existing one.
+- **Passwords are stored as salted scrypt hashes.** Old plain-text records keep working: the first successful sign-in replaces the stored password with its hash (nothing is emailed, nobody is locked out, no password reset is forced). A password hash is never sent to any browser — not even the Admin's.
+- **A password reset is a request only.** The person who asks cannot choose the new password (otherwise anybody could queue a reset on the Admin's account). The Admin types the new password when approving it.
+- **There are no built-in accounts or recovery keys.** Every sign-in is checked by the server against the saved account list.
+- **The Admin role is enforced by the server.** A sales user may write their own draft, their own quotations and the quotation counter; prices, refineries, transport rates, settings and branding are Admin-only writes, whatever the page shows.
+- **`/health` reports honestly**: `200 ok` only while the database is usable, otherwise `503 degraded`.
+
+### First run on an empty database
+
+The very first account created on an empty installation becomes the Admin (there is nobody to approve it). Do this immediately after deploying, or set `SITE_PASSWORD` first so the window is behind the site password.
+
+## Optional settings
+
+Add these under **Environment Variables** in Render. None of them is required to start.
 
 | Variable | What it does |
 |---|---|
-| `SITE_PASSWORD` | **Recommended.** Puts a password in front of the whole site (page, data and live sync). Browsers show their normal user name / password box once. Share the password only with your team. |
+| `SITE_PASSWORD` | **Recommended.** Puts a password in front of the whole site (page, data and live sync), on top of per-person sign-in. Browsers show their normal user name / password box once. Share the password only with your team. |
 | `SITE_USER` | Optional. If set, the box must also have this exact user name. If empty, any user name is accepted and only the password is checked. |
-| `CORS_ORIGINS` | Optional. Your site address, for example `https://refinecalc.onrender.com`. Other websites can then no longer call the data API from a browser. Separate several addresses with commas. |
+| `CORS_ORIGINS` | Only needed if the page is served from a different address than the API. Without it the API is same-origin only (no other website can call it from a browser). Your site address, e.g. `https://refinecalc.onrender.com`; separate several with commas. |
 | `EXTRA_STORAGE_KEYS` | Only needed if a future version of the page saves a new kind of data. Comma-separated key names the server should accept. |
 | `BODY_LIMIT` | Largest save the server accepts. Default `15mb` (it was 50 MB). |
 | `SESSION_SECRET` | **Recommended.** Long random text that signs sign-in tickets. If not set, a key derived from `DATABASE_URL` / `SITE_PASSWORD` is used (changing the Neon password then signs everyone out once). |
-| `RECOVERY_PIN` | Optional. Replaces the built-in Master Recovery Keys used by *Forgot password*. Checked on the server. |
-| `DB_SSL_STRICT` | Set to `true` to also verify Neon's security certificate. Off by default; turn it on, redeploy, and check that saving still works. |
+| `RECOVERY_PIN` | Optional. The Master Recovery Key for *Forgot password*, checked on the server. There is no built-in key any more: without this (or a key saved in the app) *Forgot password* sends the request to the Admin to approve instead. |
+| `DB_SSL_STRICT` | Certificates are **verified by default**. Set it to `false` only for a local database with a self-signed certificate — never for Neon or another hosted database. |
+
+### Tests
+
+```bash
+node --test test/auth.test.js                  # sign-in, permissions and password helpers
+node --test --test-force-exit test/api.test.js # server boundary (needs TEST_DATABASE_URL, a throwaway database)
+```
 
 See `CHANGES.md` for everything that changed and what was left alone.

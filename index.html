@@ -3842,8 +3842,11 @@ function ensureSourceInCatalog(C, refName, locName, prodId) {
     s = real.find(x => brandKeyOf(srcBrandOf(x)) === bkey && (key(x.name) === key(cleanRef) || key(x.id) === key(cleanRef) || (x.aliases || []).some(a => key(a) === key(cleanRef)))) || null;
   }
   if (!s) {
+    // a refinery is a company AT a town: a row that names only a company (no city, or a state name) is not a refinery.
+    // If you want a supply point with no town, add it yourself from the Refineries page.
+    if (!city) return null;
     s = {
-      id: sourceIdFor(`${brand}-${city || sp.state || uid().slice(0, 4)}`),
+      id: sourceIdFor(`${brand}-${city}`),
       brandName: brand,
       company: brand.split(/\s+/)[0] || "Refinery",
       name: fullName,
@@ -6837,6 +6840,7 @@ function viewRefineries(passedHost) {
       showAddCompany: false,
       editingCompanyKey: null,
       showAddRefinery: false,
+      showAddDepot: false,
       editingRefineryId: null,
       showAddProduct: false,
       productSearch: "",
@@ -7355,6 +7359,65 @@ function viewRefineries(passedHost) {
       `;
     }
 
+    // One place to add a depot (a supply point that is not a refinery): its products & prices, and a transport rate
+    const depotProdRowHtml = () => `
+      <div class="depot-prod-row flex flex-wrap items-center gap-2">
+        <select data-depot-prod class="input input-sm bg-white" style="min-width:190px">
+          <option value="">— product —</option>
+          ${namedProds.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}
+        </select>
+        <input data-depot-basic type="number" step="1" class="input input-sm bg-white w-32 font-mono text-right" placeholder="Basic ₹" />
+        <input data-depot-disc type="number" step="1" class="input input-sm bg-white w-32 font-mono text-right" placeholder="Discount ₹" />
+        <button type="button" data-depot-rm-prod class="btn btn-sm btn-ghost text-rose-600 text-xs" aria-label="Remove product row">✕</button>
+      </div>`;
+    const depotHtml = !canEdit ? "" : (rm.showAddDepot ? `
+      <div class="mt-4 border border-indigo-200 bg-indigo-50/70 rounded-xl p-4">
+        <div class="font-bold text-xs text-indigo-950 uppercase tracking-wider mb-3">Add Depot — products, prices &amp; transport rate</div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="label text-xs">Depot Name *</label>
+            <input id="depot-name" class="input input-sm bg-white" placeholder="e.g. Goverdhan Depot Vashi" />
+          </div>
+          <div>
+            <label class="label text-xs">City *</label>
+            <input id="depot-city" class="input input-sm bg-white" placeholder="e.g. Navi Mumbai" />
+          </div>
+          <div>
+            <label class="label text-xs">State</label>
+            <input id="depot-state" class="input input-sm bg-white" placeholder="e.g. Maharashtra" />
+          </div>
+        </div>
+        <div class="mt-3">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">Products &amp; prices at this depot</div>
+          <div id="depot-prod-rows" class="space-y-2">${depotProdRowHtml()}</div>
+          <button type="button" id="btn-depot-add-prod" class="btn btn-sm btn-ghost text-xs mt-2">＋ Add another product</button>
+        </div>
+        <div class="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <div>
+            <label class="label text-xs">Transport: delivery point</label>
+            <input id="depot-del" class="input input-sm bg-white" placeholder="e.g. Nagpur" />
+          </div>
+          <div>
+            <label class="label text-xs">Rate ₹ / unit</label>
+            <input id="depot-rate" type="number" step="1" class="input input-sm bg-white" placeholder="e.g. 4500" />
+          </div>
+          <div class="text-xs text-slate-500 pb-2">Saved against the first product above.</div>
+        </div>
+        <div class="flex items-center gap-2 mt-3">
+          <button type="button" id="btn-save-depot" class="btn btn-sm btn-primary">Save Depot</button>
+          <button type="button" id="btn-cancel-depot" class="btn btn-sm btn-ghost">Cancel</button>
+        </div>
+      </div>
+    ` : `
+      <div class="mt-4 border border-dashed border-indigo-300 bg-indigo-50/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="font-bold text-sm text-slate-900">🏬 Add a Depot</div>
+          <div class="text-xs text-slate-600">A depot is a supply point that is not a refinery. Add its products &amp; prices and its transport rate in one go.</div>
+        </div>
+        <button type="button" id="btn-show-add-depot" class="btn btn-sm btn-primary">＋ Add Depot</button>
+      </div>
+    `);
+
     host.innerHTML = `
       <div class="card p-5">
         <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">💡 <b>Only updating refinery prices?</b> You don't need this page. <a href="#master-rates" style="font-weight:800;text-decoration:underline">Go to Refinery rates →</a></div>
@@ -7362,8 +7425,64 @@ function viewRefineries(passedHost) {
         ${breadcrumbHtml}
         ${catalogDrawerHtml}
         ${stepBodyHtml}
+        ${depotHtml}
       </div>
     `;
+
+    $("#btn-show-add-depot")?.addEventListener("click", () => { rm.showAddDepot = true; viewRefineries(); });
+    $("#btn-cancel-depot")?.addEventListener("click", () => { rm.showAddDepot = false; viewRefineries(); });
+    $("#btn-depot-add-prod")?.addEventListener("click", () => {
+      $("#depot-prod-rows")?.insertAdjacentHTML("beforeend", depotProdRowHtml());
+    });
+    $("#depot-prod-rows")?.addEventListener("click", e => {
+      const b = e.target.closest("[data-depot-rm-prod]");
+      if (b && $$("#depot-prod-rows .depot-prod-row").length > 1) b.closest(".depot-prod-row")?.remove();
+    });
+    $("#btn-save-depot")?.addEventListener("click", () => {
+      const name = ($("#depot-name")?.value || "").trim();
+      const city = ($("#depot-city")?.value || "").trim();
+      const stateIn = ($("#depot-state")?.value || "").trim();
+      if (!name) return toast("Please enter the depot name.");
+      if (!city) return toast("Please enter the depot city.");
+      const prods = $$("#depot-prod-rows .depot-prod-row").map(row => ({
+        pid: row.querySelector("[data-depot-prod]")?.value || "",
+        basic: String(row.querySelector("[data-depot-basic]")?.value || "").trim(),
+        disc: String(row.querySelector("[data-depot-disc]")?.value || "").trim()
+      })).filter(x => x.pid);
+      const depot = {
+        id: "s_" + uid(),
+        company: name,
+        brandName: name,
+        name: formatSupplyPointDisplayName(name, city),
+        loading: city,
+        locations: [city],
+        state: inferStateForCity(city, stateIn) || "",
+        active: true,
+        isDepot: true,
+        products: prods.map(x => x.pid),
+        productStatus: {}
+      };
+      S.catalog.sources.push(depot);
+      saveDoc("master/catalog", S.catalog, 0);
+      if (lc && prods.length) {
+        prods.forEach(x => {
+          const line = { sourceId: depot.id, productId: x.pid, basic: x.basic === "" ? null : Number(x.basic), maxDiscount: x.disc === "" ? null : (Number(x.disc) || 0) };
+          const i = lc.prices.findIndex(p => p.sourceId === depot.id && p.productId === x.pid);
+          if (i >= 0) lc.prices[i] = line; else lc.prices.push(line);
+        });
+        saveDoc("cycles/" + lc.id, lc, 0);
+      }
+      const del = ($("#depot-del")?.value || "").trim();
+      const rate = num($("#depot-rate")?.value);
+      if (del && rate !== null && prods.length) {
+        S.routes = S.routes || { rows: [] };
+        S.routes.rows.unshift({ id: "r" + uid(), transporterId: "", loading: city, delivery: del, productId: prods[0].pid, company: "", rate, minQty: null, note: "" });
+        saveDoc("master/routes", S.routes, 0);
+      }
+      rm.showAddDepot = false;
+      viewRefineries();
+      toast(`Depot ${name} (${city}) saved${prods.length ? ` with ${prods.length} product${prods.length === 1 ? "" : "s"}` : ""}.`);
+    });
 
     $("#btn-upload-refineries-step2")?.addEventListener("click", () => {
       if (typeof triggerStepExcelUpload === "function") triggerStepExcelUpload("refineries");
@@ -9617,12 +9736,16 @@ async function applyMaster() {
         const existingCyc = S.cycles.find(c => c.id === cid);
         const prices = existingCyc ? JSON.parse(JSON.stringify(existingCyc.prices || [])) : [];
 
+        let skippedNoCity = 0;
         for (const rr of ex.rateRows) {
           const dec = matchOrDecomposeProduct(C, rr.prodName, rr.refName, rr.locName);
+          const s = ensureSourceInCatalog(C, dec.refHint || rr.refName, dec.locHint || rr.locName, "");
+          if (!s) { skippedNoCity++; continue; }   // no town for this row: nothing is created for it
           const p = dec.existingProd || ensureProductInCatalog(C, dec.prodName, rr.unit, rr.cls);
-          const s = ensureSourceInCatalog(C, dec.refHint || rr.refName, dec.locHint || rr.locName, p?.id);
           catalogChanged = true;
-          if (!s || !p) continue;
+          if (!p) continue;
+          s.products = Array.isArray(s.products) ? s.products : [];
+          if (!s.products.includes(p.id)) s.products.push(p.id);
           const line = { sourceId: s.id, productId: p.id, basic: rr.basic, maxDiscount: rr.discDash ? null : (rr.maxDiscount || 0), ...(rr.note ? { note: rr.note } : {}) };
           const idx = prices.findIndex(x => x.sourceId === s.id && x.productId === p.id);
           if (idx >= 0) prices[idx] = line;
@@ -9635,6 +9758,7 @@ async function applyMaster() {
         else S.cycles.push(cycDoc);
         saveLocal("cycles", S.cycles);
         done.push(`${ex.rateRows.length} refinery rates`);
+        if (skippedNoCity) done.push(`${skippedNoCity} row${skippedNoCity === 1 ? "" : "s"} skipped (no refinery city)`);
       }
 
       if (ex.kind === "transport" && ex.routeRows.length) {

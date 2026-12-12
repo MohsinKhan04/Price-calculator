@@ -1,3 +1,17 @@
+# Version 3.7.5: an upload never creates a refinery without a town, and one option adds a depot
+
+**What you saw.** In Master File -> Refinery rates a line was named *RIL* with no state and no city, next to *RIL (Hazira)*, and there was no single place to add a depot with its products, prices and transport rate.
+
+**Why.** An uploaded row whose refinery column held only a company name (*RIL* / *Reliance*) with no city — and no state either — was saved as a refinery of its own. With no state, **Fix duplicate refineries** had nothing to narrow to, so that entry could never be placed on a real town.
+
+**What is changed**
+1. **A row that names only a company creates nothing.** An upload needs a town: when the row has no city (or only a state) and matches no refinery already in your list, no refinery and no price is saved for it, and the upload summary says how many rows were skipped. A supply point with no town is only created when you add it yourself.
+2. **One "Add a Depot" option** at the bottom of *Refineries & Supply Points*: depot name, city, state, its products with basic price & discount, and one transport rate (delivery point + rate). Saving writes the depot into your refinery list, its prices into the current rate revision, and the rate into *Transport rates*.
+
+**Checked:** in the running app — *RIL* with no city and *HPCL | Gujarat* both create nothing, while *RIL (Hazira)* still creates RIL (Hazira); the depot form was filled and saved (depot + 1 product price + 1 transport rate appeared, the depot showed in the companies list) and the test depot, its price and its rate were removed afterwards, leaving your 17 refineries and 42 transport rates unchanged. An entry already saved without a town (like the *RIL* you saw) is not deleted automatically — remove it on the Refineries page and type its prices on *RIL (Hazira)*.
+
+---
+
 # Version 3.7.4: a refinery's place is only ever a town from your own sheet — nothing is guessed
 
 **What you saw.** Refinery lines were still named after a state, and the notes talked about a town called *Asoj* that is not in your list.

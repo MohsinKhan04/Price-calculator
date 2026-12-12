@@ -1,3 +1,18 @@
+# Version 3.7.4: a refinery's place is only ever a town from your own sheet — nothing is guessed
+
+**What you saw.** Refinery lines were still named after a state, and the notes talked about a town called *Asoj* that is not in your list.
+
+**Where "Asoj" came from.** It was only an example in the test sheet used while checking the 3.7.3 fix (that sheet's *Ex.Locations* column read "Asoj, Gujarat"). It was never taken from your city/state list, and it is not saved in your refineries.
+
+**What is changed**
+1. **A state is never used as a refinery's town.** The town comes from your sheet's city column. A state in the location column is kept only in the refinery's *State* field. When the row's other location column names the town ("Vadinar, Gujarat"), or the refinery's own name does ("RIL Hazira"), that town is used. If there is no town anywhere, the refinery is shown by its company name only (*RIL*), never *RIL (Gujarat)*.
+2. **Nothing is guessed.** The built-in company+state -> town table (HPCL + CG = Raipur, BPCL + Gujarat = Hazira, ...) and the "its products decide the town" rule are removed. A line with no town is only placed on a town that is already in your list, and only when exactly one such town exists in that state; otherwise it stays for you in **Fix duplicate refineries**.
+3. **Existing entries** whose location is only a state are cleaned up the same way (the state stays in the *State* field, the name becomes the company name) and are offered in **Fix duplicate refineries** with the towns that really exist in your list.
+
+**Checked:** in the running app — a location of "Gujarat" gives no city; a sheet row *RIL | Gujarat* creates **RIL** (no city, state Gujarat), *RIL | Hazira, Gujarat* creates **RIL (Hazira)**, *Nayara | Vadinar, Gujarat* creates **Nayara (Vadinar)**; the duplicate finder with *RIL (Hazira)* + *RIL (Gujarat)* offers Hazira, and a *BPCL (Gujarat)* line with no BPCL town in Gujarat is left for you to choose. Your saved refinery list (17 entries) is unchanged. The signed-in screens could not be checked automatically because the preview browser is signed out.
+
+---
+
 # Version 3.7.3: a refinery is never named after a state — the price list's own town is used
 
 **What you saw.** In Master File -> Refinery rates -> New / Edit revision a line was named after a state (*RIL (Gujarat)*) next to the real town (*RIL (Hazira)*), so it was unclear where a typed price belonged.

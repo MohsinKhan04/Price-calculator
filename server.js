@@ -1,0 +1,582 @@
+// server.js - Node.js Express server with Dual Persistence (Instant RAM + Neon PostgreSQL), Real-Time SSE & No-Cache Multi-Device Sync
+const express = require('express');
+const { Pool } = require('pg');
+const cors = require('cors');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const authLib = require('./auth');
+require('dotenv').config();
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1); // Render sits behind one proxy; this makes req.ip the real visitor address
+
+// [SECURITY] Optional site-wide password. Set SITE_PASSWORD in Render > Environment to turn it on.
+// The browser shows its normal username/password box once, then sends the password automatically with every
+// page, API call and live-sync connection. Nothing inside the page needs to change. /health stays open for Render.
+// SITE_USER is optional: leave it empty to accept any user name and check the password only.
+const SITE_PASSWORD = process.env.SITE_PASSWORD || '';
+const SITE_USER = process.env.SITE_USER || '';
+const sha = s => crypto.createHash('sha256').update(String(s)).digest();
+const safeEqual = (a, b) => crypto.timingSafeEqual(sha(a), sha(b)); // constant-time compare
+const gateFailures = new Map(); // ip -> { n, first, until }
+app.use((req, res, next) => {
+  if (!SITE_PASSWORD || req.path === '/health' || req.path === '/api/health') return next();
+  const ip = req.ip || 'unknown';
+  const rec = gateFailures.get(ip);
+  if (rec && rec.until > Date.now()) return res.status(429).send('Too many wrong passwords. Try again in a few minutes.');
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Basic ')) {
+    const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
+    const i = decoded.indexOf(':');
+    const user = i >= 0 ? decoded.slice(0, i) : decoded;
+    const pass = i >= 0 ? decoded.slice(i + 1) : '';
+    if (safeEqual(pass, SITE_PASSWORD) && (!SITE_USER || safeEqual(user, SITE_USER))) {
+      gateFailures.delete(ip);
+      return next();
+    }
+    const now = Date.now();
+    const r = rec && now - rec.first < 15 * 60 * 1000 ? rec : { n: 0, first: now, until: 0 };
+    r.n += 1;
+    if (r.n >= 10) r.until = now + 15 * 60 * 1000;
+    gateFailures.set(ip, r);
+  }
+  res.set('WWW-Authenticate', 'Basic realm="RefineCalc Quote Desk", charset="UTF-8"');
+  return res.status(401).send('Login required');
+});
+
+// [SECURITY] Basic browser protections on every response
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+
+// CORS: by default every origin is still allowed (same as before). To lock it down, set CORS_ORIGINS in Render
+// to your site address, e.g. https://refinecalc.onrender.com (several addresses separated by commas).
+const corsOrigins = (process.env.CORS_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+app.use(corsOrigins.length ? cors({ origin: corsOrigins }) : cors());
+app.use(express.json({ limit: process.env.BODY_LIMIT || '15mb' })); // was 50mb
+
+// Prevent browser/proxy caching on all API routes and HTML entrypoints
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');
+  next();
+});
+
+// Serve root index.html BEFORE public/ with strict no-cache headers so Render never serves stale HTML
+app.get(['/', '/index.html', '/refinery_price_calculator.html'], (req, res, next) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');
+  const rootIndex = path.join(__dirname, 'index.html');
+  const rootCalc = path.join(__dirname, 'refinery_price_calculator.html');
+  const pubIndex = path.join(__dirname, 'public', 'index.html');
+  if (fs.existsSync(rootIndex)) return res.sendFile(rootIndex);
+  if (fs.existsSync(rootCalc)) return res.sendFile(rootCalc);
+  if (fs.existsSync(pubIndex)) return res.sendFile(pubIndex);
+  next();
+});
+
+// [SECURITY] Only the public/ folder is served as plain files. The project root is NOT served any more, so
+// server.js, package.json, schema.sql, README.md and the sample CSV can no longer be downloaded by URL.
+// (The page itself is still served by the explicit route above.)
+app.use(express.static(path.join(__dirname, 'public'), { etag: false, lastModified: false, maxAge: 0 }));
+
+// Authoritative in-memory store backed by Neon PostgreSQL (ensures 0ms read consistency across all devices on Render)
+const memoryStore = Object.create(null); // no prototype, so a key such as "__proto__" cannot corrupt it
+let latestServerMs = 0;
+let dbReady = false;
+// Why the database is not ready, in plain words (no passwords, no connection string). Shown by /health and by the page.
+let dbHint = '';
+function describeDbProblem(err) {
+  const msg = String((err && err.message) || '');
+  const code = String((err && err.code) || '');
+  if (code === '28P01' || /password authentication failed|authentication failed/i.test(msg)) return 'Neon rejected the database password. In Neon click Connect, copy a fresh connection string, paste it into Render > Environment > DATABASE_URL and save.';
+  if (code === 'ERR_INVALID_URL' || /invalid url|invalid connection string/i.test(msg)) return 'DATABASE_URL is not a valid connection string. Copy it again from Neon (Connect button) and paste only the postgresql://... part. If the password has symbols such as @ # / % ? they must be URL-encoded.';
+  if (code === '3D000' || /database .* does not exist/i.test(msg)) return 'The database name in DATABASE_URL does not exist in Neon. Copy the connection string again from Neon (Connect button).';
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || /getaddrinfo/i.test(msg)) return 'The database address in DATABASE_URL could not be found. Copy the connection string again from Neon (Connect button).';
+  if (code === 'ETIMEDOUT' || code === 'ECONNREFUSED' || /timeout|timed out/i.test(msg)) return 'The server could not reach Neon in time. Check that the Neon project exists and is not paused, and that DATABASE_URL is correct.';
+  if (/ssl|certificate/i.test(msg)) return 'Secure connection to Neon failed. Make sure the connection string ends with ?sslmode=require (and DB_SSL_STRICT is not set to true).';
+  return 'The database connection failed' + (code ? ' (' + code + ')' : '') + '. See the Render Logs tab for details.';
+}
+
+// Only these storage keys are accepted. They are exactly the keys the page saves.
+// To let a future version of the page save another key, add it here or list it in the EXTRA_STORAGE_KEYS variable.
+const ALLOWED_KEYS = new Set([
+  'catalog', 'routes', 'transporters', 'settings', 'template', 'cycles', 'quotes', 'quoteSeq',
+  'users', 'authSettings', 'brand_settings', 'workspaceState', 'quoteLogs', 'mlMappings',
+  ...(process.env.EXTRA_STORAGE_KEYS || '').split(',').map(s => s.trim()).filter(Boolean)
+]);
+const isValidKey = k => typeof k === 'string' && ALLOWED_KEYS.has(k);
+
+// A client clock that is far in the future must not be able to push the sync revision forward for everyone
+const MAX_REV_AHEAD_MS = 10 * 60 * 1000;
+function safeRev(v) {
+  const n = Number(v);
+  const now = Date.now();
+  if (!Number.isFinite(n) || n <= 0) return now;
+  return Math.min(n, now + MAX_REV_AHEAD_MS);
+}
+
+// Neon Postgres Connection Pool
+// (set DB_SSL_STRICT=true to also verify Neon's certificate; off by default so nothing changes until you test it)
+// Typical copy-paste slips are forgiven: spaces, quotes around the value, or the "psql '...'" command Neon shows
+function cleanDatabaseUrl(v) {
+  let s = String(v || '').trim().replace(/^psql\s+/i, '').trim().replace(/^['"`]+|['"`]+$/g, '').trim();
+  const m = s.match(/postgres(?:ql)?:\/\/[^\s'"`]+/i);
+  return m ? m[0] : s;
+}
+const DATABASE_URL = cleanDatabaseUrl(process.env.DATABASE_URL);
+if (DATABASE_URL) {
+  try { const u = new URL(DATABASE_URL); console.log(`Database target: host=${u.hostname} db=${decodeURIComponent(u.pathname.slice(1))} user=${decodeURIComponent(u.username)} (password hidden)`); }
+  catch (e) { console.error('DATABASE_URL is not a valid address. It should look like postgresql://USER:PASSWORD@HOST/DBNAME?sslmode=require (if the password contains symbols such as @ # / % ? it must be URL-encoded).'); dbHint = 'DATABASE_URL on Render is not a valid connection string. Copy it again from Neon (Connect button) and paste only the postgresql://... part.'; }
+}
+const pool = DATABASE_URL
+  ? new Pool({
+      connectionString: DATABASE_URL,
+      ssl: process.env.DB_SSL_STRICT === 'true' ? true : { rejectUnauthorized: false },
+      max: 5,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000 // do not wait forever while Neon wakes up
+    })
+  : null;
+// Neon closes idle connections; without this handler that event can crash the whole server
+if (pool) pool.on('error', err => console.error('Idle database connection error (ignored):', err.message));
+
+// Customer Master, quotation records, email sending and the activity log live in their own tables (crm_*) and their own
+// file (crm.js). They never touch app_kv_store, so the existing save/sync code above and below is unchanged.
+// Sign-in tickets. SESSION_SECRET is optional: without it the secret is derived from the database address (which is secret and
+// stays the same across restarts), so nobody has to set anything. Changing the secret simply asks everybody to sign in again.
+const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim()
+  || (DATABASE_URL || SITE_PASSWORD ? crypto.createHash('sha256').update('refinecalc-session|' + (DATABASE_URL || SITE_PASSWORD)).digest('hex') : crypto.randomBytes(32).toString('hex'));
+const auth = authLib.makeAuth({ secret: SESSION_SECRET });
+// who is calling? null when the ticket is missing, forged, expired, or the account was removed / switched off
+const meOf = req => authLib.identify(auth, req.headers['x-session-token'], memoryStore.users);
+
+const crm = require('./crm').createCrm({ pool, siteProtected: !!SITE_PASSWORD, authenticate: meOf, getUsers: () => memoryStore.users });
+let crmInitTimer = null;
+function startCrm() {
+  if (!pool) return;
+  crm.init().catch(err => {
+    // a problem here must never take the rest of the app down: the quote desk keeps working, this module retries
+    console.error('Customer module setup failed, retrying in 15 seconds:', err.message);
+    clearTimeout(crmInitTimer);
+    crmInitTimer = setTimeout(startCrm, 15000);
+  });
+}
+process.on('unhandledRejection', err => console.error('Unhandled rejection (ignored):', err && err.message ? err.message : err));
+
+// While the database is still waking up (or unreachable), the API answers 503 instead of an empty store,
+// so no browser can mistake "not loaded yet" for "empty" and re-seed over real data.
+function requireDb(req, res, next) {
+  if (pool && !dbReady) return res.status(503).json({ error: 'Database not ready, please retry', dbReady: false });
+  next();
+}
+
+// Saves are queued one after another so memory and the database always see the same order
+let writeChain = Promise.resolve();
+function serialize(fn) {
+  const run = writeChain.then(fn, fn);
+  writeChain = run.catch(() => {});
+  return run;
+}
+
+const UPSERT_SQL = `INSERT INTO app_kv_store (key, value, updated_at)
+             VALUES ($1, $2::jsonb, CURRENT_TIMESTAMP)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP`;
+const UPSERT_META_SQL = `INSERT INTO app_kv_store (key, value, updated_at)
+             VALUES ('_meta', $1::jsonb, CURRENT_TIMESTAMP)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP`;
+// Writes the given [key, value] pairs plus _meta in one transaction. Throws if anything fails.
+async function persistToDb(pairs, metaObj) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    for (const [k, v] of pairs) {
+      await client.query(UPSERT_SQL, [k, JSON.stringify(v)]);
+    }
+    await client.query(UPSERT_META_SQL, [JSON.stringify(metaObj)]);
+    await client.query('COMMIT');
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+// Non-destructive server-side user list merger so pending sign-ups & password resets are never clobbered by another browser's stale save
+function mergeServerUsers(existingUsers, incomingUsers, authSettings) {
+  if (!Array.isArray(incomingUsers)) return existingUsers || [];
+  if (!Array.isArray(existingUsers) || !existingUsers.length) return incomingUsers;
+  const deletedKeys = new Set(((authSettings && authSettings.deletedUserKeys) || []).map(k => String(k).toLowerCase()));
+  const getKey = u => String((u && (u.email || u.username || u.id)) || '').trim().toLowerCase();
+  const byKey = new Map();
+
+  for (const u of incomingUsers) {
+    const k = getKey(u);
+    if (!k) continue;
+    byKey.set(k, u);
+  }
+  for (const oldU of existingUsers) {
+    const k = getKey(oldU);
+    if (!k || deletedKeys.has(k)) continue;
+    if (!byKey.has(k)) {
+      // Preserve pending sign-up requests or active accounts that a stale client didn't know about yet
+      byKey.set(k, oldU);
+    } else {
+      const inc = byKey.get(k);
+      if ((inc.password === undefined || inc.password === null || inc.password === '') && oldU.password) inc.password = oldU.password; // never wipe a saved password
+      const oldTs = Number(oldU.updatedAtMs) || 0;
+      const incTs = Number(inc.updatedAtMs) || 0;
+      if (oldTs > incTs) {
+        byKey.set(k, oldU);
+      } else if (oldU.resetRequested && !inc.resetRequested && oldTs >= incTs) {
+        inc.resetRequested = true;
+        inc.requestedNewPassword = oldU.requestedNewPassword;
+        inc.resetRequestedAt = oldU.resetRequestedAt;
+      }
+    }
+  }
+  return Array.from(byKey.values());
+}
+
+// Connected Server-Sent Events (SSE) clients for instant multi-device push
+const sseClients = new Set();
+function broadcastSyncEvent(meta = {}) {
+  const payload = `data: ${JSON.stringify({ type: 'sync', ts: Date.now(), ...meta })}\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(payload);
+    } catch (e) {
+      sseClients.delete(client);
+    }
+  }
+}
+
+// Auto-initialize tables and hydrate memoryStore from Neon PostgreSQL on startup
+async function initDatabase() {
+  if (!pool) {
+    console.warn('No DATABASE_URL configured; using in-memory multi-device store.');
+    return;
+  }
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS app_kv_store (
+        key VARCHAR(128) PRIMARY KEY,
+        value JSONB NOT NULL,
+        updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS app_storage (
+        key VARCHAR(128) PRIMARY KEY,
+        value JSONB NOT NULL,
+        updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    const result = await pool.query('SELECT key, value, EXTRACT(EPOCH FROM updated_at) * 1000 AS updated_ms FROM app_kv_store');
+    result.rows.forEach(r => {
+      memoryStore[r.key] = r.value;
+      const ms = Number(r.updated_ms) || 0;
+      if (ms > latestServerMs) latestServerMs = ms;
+    });
+    // If app_kv_store was empty, check legacy app_storage table
+    if (result.rows.length === 0) {
+      const legacy = await pool.query('SELECT key, value FROM app_storage');
+      for (const r of legacy.rows) {
+        memoryStore[r.key] = r.value;
+        await pool.query(
+          `INSERT INTO app_kv_store (key, value, updated_at)
+           VALUES ($1, $2::jsonb, CURRENT_TIMESTAMP)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP`,
+          [r.key, JSON.stringify(r.value ?? null)]
+        );
+      }
+    }
+    dbReady = true;
+    dbHint = '';
+    console.log('Neon PostgreSQL hydrated and ready. Keys loaded:', Object.keys(memoryStore).length);
+    startCrm();
+  } catch (err) {
+    // The API answers 503 until this succeeds (see requireDb), so keep trying instead of serving an empty store
+    dbHint = describeDbProblem(err);
+    console.error('Database initialization failed, retrying in 5 seconds:', err.message);
+    setTimeout(initDatabase, 5000);
+  }
+}
+initDatabase();
+
+// Health check (kept short: it is public even when SITE_PASSWORD is set)
+app.get(['/health', '/api/health'], (req, res) => res.json({
+  status: 'ok',
+  service: 'RefineCalc Quote Desk',
+  dbReady,
+  ...(dbReady || !pool ? {} : { dbHint: dbHint || 'The database is still connecting.' })
+}));
+
+// Real-Time Server-Sent Events (SSE) stream so all open devices update within milliseconds of any save
+const MAX_SSE_CLIENTS = 200;
+app.get('/api/events', (req, res) => {
+  if (sseClients.size >= MAX_SSE_CLIENTS) return res.status(503).json({ error: 'Too many live connections' });
+  res.set({
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  res.flushHeaders?.();
+  res.write(`data: ${JSON.stringify({ type: 'connected', ts: Date.now(), stateRev: memoryStore._meta?.stateRev || latestServerMs })}\n\n`);
+  sseClients.add(res);
+  const keepAlive = setInterval(() => {
+    try { res.write(': keep-alive\n\n'); } catch (e) { clearInterval(keepAlive); sseClients.delete(res); }
+  }, 20000);
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    sseClients.delete(res);
+  });
+});
+
+// What a save may change depends on who is saving (rules in auth.js). Signed-in admins can do everything they could before.
+// Everybody else can still send a sign-up or a password-reset request, and can save/delete THEIR OWN quotes and quote log
+// entries, but cannot change accounts, roles, passwords or other people's quotes. SKIP = nothing to store.
+const SKIP = Symbol('skip');
+function resolveWrite(key, value, me, authSettingsForMerge) {
+  const admin = !!(me && me.isAdmin);
+  if (key === 'workspaceState') return me ? authLib.withDraft(memoryStore.workspaceState, me, value ?? null) : SKIP; // the calculator draft is private to each person
+  if (key === 'users') {
+    if (admin) return mergeServerUsers(memoryStore.users, value, authSettingsForMerge);
+    const merged = authLib.restrictedUsersMerge(memoryStore.users, value);
+    return JSON.stringify(merged) === JSON.stringify(memoryStore.users) ? SKIP : merged;
+  }
+  if (admin) return value ?? null;
+  if (key === 'authSettings') return (!Array.isArray(memoryStore.users) || !memoryStore.users.length) ? (value ?? null) : SKIP; // only while the database is brand new
+  if (key === 'quotes' || key === 'quoteLogs') {
+    if (!me) return SKIP;
+    const own = key === 'quotes' ? authLib.ownsQuote : authLib.ownsLog;
+    return authLib.mergeOwnEntries(memoryStore[key], value, me, own, key === 'quotes' ? 'createdAt' : 'ts', key === 'quotes' ? 5000 : 3000);
+  }
+  return value ?? null;
+}
+
+// 1. Unified Multi-Device Storage Sync GET (merges Neon PostgreSQL + instant memoryStore)
+app.get('/api/storage', requireDb, async (req, res) => {
+  try {
+    if (pool) {
+      // Runs in the same queue as saves, so an old database read can never overwrite a save that just finished
+      await serialize(async () => {
+        try {
+          const result = await pool.query('SELECT key, value, EXTRACT(EPOCH FROM updated_at) * 1000 AS updated_ms FROM app_kv_store');
+          result.rows.forEach(r => {
+            memoryStore[r.key] = r.value;
+            const ms = Number(r.updated_ms) || 0;
+            if (ms > latestServerMs) latestServerMs = ms;
+          });
+        } catch (dbErr) {
+          console.warn('GET /api/storage DB read warning (serving from memoryStore):', dbErr.message);
+        }
+      });
+    }
+    // Everybody gets the shared price data; passwords and other people's quotes are only sent to the people they belong to
+    res.json({ synced: true, latestMs: Math.round(latestServerMs), data: authLib.scopeStore(memoryStore, meOf(req)) });
+  } catch (err) {
+    console.error('Error in GET /api/storage:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// 2. Unified Multi-Device Storage Sync POST (single key auto-save)
+// The database is written FIRST. Memory and the other devices are only updated after Neon confirms the save.
+// If Neon fails, the page gets an error (so it can warn the user and retry) instead of a false "success".
+app.post('/api/storage/:key', requireDb, async (req, res) => {
+  try {
+    const { key } = req.params;
+    if (!isValidKey(key)) return res.status(400).json({ error: 'Unknown storage key' });
+    const body = req.body || {};
+    // A request with no "value" at all used to silently overwrite the key with null; refuse it instead
+    if (!Object.prototype.hasOwnProperty.call(body, 'value')) return res.status(400).json({ error: 'value is required' });
+    const { value, stateRev } = body;
+    const rev = safeRev(stateRev);
+    const metaObj = { stateRev: rev, updatedAt: new Date().toISOString(), lastKey: key };
+
+    const me = meOf(req);
+    await serialize(async () => {
+      // Non-destructive merge for users, then persist, then update memory
+      const finalValue = resolveWrite(key, value, me, memoryStore.authSettings);
+      if (finalValue === SKIP) return; // nothing this caller may change: answer "saved" without touching the stored copy
+      if (pool) await persistToDb([[key, finalValue]], metaObj);
+      memoryStore[key] = finalValue;
+      memoryStore._meta = metaObj;
+      latestServerMs = Math.max(latestServerMs, rev, Date.now());
+    });
+
+    // Broadcast to all connected devices only after the save is safe
+    broadcastSyncEvent({ key, stateRev: rev });
+
+    res.json({ success: true, key, stateRev: rev });
+  } catch (err) {
+    console.error('Error in POST /api/storage/:key:', err.message);
+    res.status(500).json({ success: false, error: 'Save failed, please retry' });
+  }
+});
+
+// 3. Bulk Multi-Device Storage Sync POST (atomic full-state auto-save)
+// "replaceAll" (delete everything first) is no longer honoured: it was the one-request way to wipe the database,
+// and writing every key in "entries" gives the same result for the data the page actually uses.
+app.post('/api/storage', requireDb, async (req, res) => {
+  try {
+    const { entries, stateRev } = req.body || {};
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) {
+      return res.status(400).json({ error: 'entries object is required' });
+    }
+    const keys = Object.keys(entries);
+    if (!keys.length || keys.some(k => !isValidKey(k))) {
+      return res.status(400).json({ error: 'Unknown storage key' });
+    }
+    const rev = safeRev(stateRev);
+    const metaObj = { stateRev: rev, updatedAt: new Date().toISOString(), lastKey: 'bulk' };
+
+    const me = meOf(req);
+    await serialize(async () => {
+      // Preserve pending sign-up requests in users
+      const prevAuthSettings = entries.authSettings || memoryStore.authSettings;
+      const finalPairs = keys.map(k => [k, resolveWrite(k, entries[k], me, prevAuthSettings)]).filter(([, v]) => v !== SKIP);
+      if (!finalPairs.length) return;
+      if (pool) await persistToDb(finalPairs, metaObj);
+      for (const [k, v] of finalPairs) memoryStore[k] = v;
+      memoryStore._meta = metaObj;
+      latestServerMs = Math.max(latestServerMs, rev, Date.now());
+    });
+
+    broadcastSyncEvent({ key: 'bulk', stateRev: rev });
+
+    res.json({ success: true, count: keys.length, stateRev: rev });
+  } catch (err) {
+    console.error('Error in bulk POST /api/storage:', err.message);
+    res.status(500).json({ success: false, error: 'Save failed, please retry' });
+  }
+});
+
+// 4. User & Admin Authentication Endpoint
+// (The page does not call this yet. It is hardened for when it does: no empty logins, no pending/rejected
+// accounts, constant-time password compare, and a lock-out after 10 wrong tries in 15 minutes per address.)
+const loginFailures = new Map(); // ip -> { n, first, until }
+app.post('/api/auth/login', requireDb, async (req, res) => {
+  try {
+    const ip = req.ip || 'unknown';
+    const rec = loginFailures.get(ip);
+    if (rec && rec.until > Date.now()) {
+      return res.status(429).json({ success: false, error: 'Too many attempts. Please try again later.' });
+    }
+    const body = req.body || {};
+    const username = String(body.username || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    let users = memoryStore.users;
+    if (!Array.isArray(users) && pool) {
+      const result = await pool.query("SELECT value FROM app_kv_store WHERE key = 'users'");
+      users = result.rows[0]?.value || [];
+    }
+    const found = (!username || !password) ? null : (users || []).find(u =>
+      u.active !== false &&
+      u.status !== 'pending' && u.status !== 'rejected' &&
+      String(u.password || '') !== '' &&
+      (String(u.username || '').toLowerCase() === username ||
+       String(u.email || '').toLowerCase() === username) &&
+      safeEqual(u.password, password)
+    );
+    if (!found) {
+      const now = Date.now();
+      const r = rec && now - rec.first < 15 * 60 * 1000 ? rec : { n: 0, first: now, until: 0 };
+      r.n += 1;
+      if (r.n >= 10) r.until = now + 15 * 60 * 1000;
+      loginFailures.set(ip, r);
+      return res.status(401).json({ success: false, error: 'Invalid username or password' });
+    }
+    loginFailures.delete(ip);
+    const { password: _, requestedNewPassword: __, ...safeUser } = found;
+    // the token is the person's proof of identity for every later request (see auth.js)
+    res.json({ success: true, user: safeUser, token: auth.sign(found.id) });
+  } catch (err) {
+    console.error('Error in POST /api/auth/login:', err.message);
+    res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
+
+// Is my sign-in ticket still good? (the page asks once after it opens)
+app.get('/api/auth/me', requireDb, (req, res) => {
+  const me = meOf(req);
+  if (!me) return res.status(401).json({ success: false, code: 'auth_required', error: 'Please sign in again.' });
+  // `profile` is the saved account without its password, so the page can pick up where it was after a reload
+  const rec = (memoryStore.users || []).find(u => u && String(u.id) === me.id);
+  res.json({ success: true, user: me, profile: rec ? authLib.stripSecrets(rec) : null });
+});
+
+// Forgot password with the Master Recovery Key. The key is checked here on the server (it used to be checked inside the page,
+// where anybody could read it). RECOVERY_PIN in Render > Environment replaces the built-in keys. A wrong key is answered with
+// 403 bad_pin so the page can fall back to "ask the Admin to approve the new password", exactly as before.
+const recoverFailures = new Map(); // ip -> { n, first, until }
+app.post('/api/auth/recover', requireDb, async (req, res) => {
+  try {
+    const ip = req.ip || 'unknown';
+    const rec = recoverFailures.get(ip);
+    if (rec && rec.until > Date.now()) return res.status(429).json({ success: false, error: 'Too many attempts. Please try again later.' });
+    const body = req.body || {};
+    const ident = String(body.identifier || '').trim().toLowerCase();
+    const newPassword = String(body.newPassword || '').trim();
+    if (!ident) return res.status(400).json({ success: false, error: 'Please enter your Gmail address or username.' });
+    if (newPassword.length < 4) return res.status(400).json({ success: false, error: 'New password must be at least 4 characters.' });
+    const okPin = authLib.pinMatches(body.pin, { envPin: process.env.RECOVERY_PIN, storedPin: memoryStore.authSettings && memoryStore.authSettings.recoveryPin });
+    if (!okPin) {
+      const now = Date.now();
+      const r = rec && now - rec.first < 15 * 60 * 1000 ? rec : { n: 0, first: now, until: 0 };
+      r.n += 1; if (r.n >= 10) r.until = now + 15 * 60 * 1000;
+      recoverFailures.set(ip, r);
+      return res.status(403).json({ success: false, code: 'bad_pin', error: 'The recovery key is not correct.' });
+    }
+    let result = null;
+    await serialize(async () => {
+      const list = Array.isArray(memoryStore.users) ? memoryStore.users.map(u => ({ ...u })) : [];
+      let u = list.find(x => String(x.email || '').toLowerCase() === ident || String(x.username || '').toLowerCase() === ident);
+      if (!u && ['dmegepl', 'dmegepl@gmail.com', 'admin', 'admin@gmail.com'].includes(ident)) {
+        // the owner's own accounts can always be recreated with the Master Recovery Key
+        const isM = ident.includes('dmegepl');
+        u = { id: isM ? 'u-mohsin' : 'u-admin', username: ident.split('@')[0], email: ident.includes('@') ? ident : ident + '@gmail.com', password: newPassword, name: isM ? 'Mohsin Khan' : 'Admin Desk', role: 'admin', canEditMaster: true, canQuote: true, active: true, status: 'approved' };
+        list.unshift(u);
+      }
+      if (!u) { result = { status: 404, body: { success: false, error: "No account found with that Gmail/username. Use the 'Sign Up' tab to request a new account." } }; return; }
+      u.password = newPassword; u.active = true; u.status = 'approved'; u.updatedAtMs = Date.now();
+      delete u.resetRequested; delete u.requestedNewPassword; delete u.resetRequestedAt;
+      const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
+      if (pool) await persistToDb([['users', list]], metaObj);
+      memoryStore.users = list; memoryStore._meta = metaObj;
+      latestServerMs = Math.max(latestServerMs, Date.now());
+      const { password: _p, requestedNewPassword: _r, ...safe } = u;
+      result = { status: 200, body: { success: true, user: safe, token: auth.sign(u.id) } };
+    });
+    if (result.status === 200) broadcastSyncEvent({ key: 'users' });
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    console.error('Error in POST /api/auth/recover:', err.message);
+    res.status(500).json({ success: false, error: 'Server error, please retry.' });
+  }
+});
+
+// 5. Customer Master / Quotation history / Email / Activity log API (see crm.js)
+crm.register(app);
+
+const PORT = process.env.PORT || 3000;
+const server = app.listen(PORT, () => {
+  console.log(`RefineCalc Quote Desk backend listening on port ${PORT}`);
+  if (!SITE_PASSWORD) console.warn('NOTE: SITE_PASSWORD is not set, so the site and its data are open to anyone who knows the address.');
+});
+
+// Render sends SIGTERM on every deploy/restart: finish cleanly instead of cutting connections mid-save
+process.on('SIGTERM', () => {
+  console.log('SIGTERM received, shutting down...');
+  for (const client of sseClients) { try { client.end(); } catch (e) {} }
+  const done = () => process.exit(0);
+  server.close(() => { Promise.resolve().then(() => pool && pool.end()).then(done, done); });
+  setTimeout(done, 8000).unref();
+});

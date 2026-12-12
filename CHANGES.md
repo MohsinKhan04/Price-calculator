@@ -1,0 +1,344 @@
+# Version 3.7.3: a refinery is never named after a state — the price list's own town is used
+
+**What you saw.** In Master File -> Refinery rates -> New / Edit revision a line was named after a state (*RIL (Gujarat)*) next to the real town (*RIL (Hazira)*), so it was unclear where a typed price belonged.
+
+**Why.** Two reasons.
+1. A price list writes the state in the *Source-Location* column and the town in *Ex.Locations* ("Gujarat" / "Hazira, Gujarat"). The reader only used the first column, so a row that had only a state became a refinery called "RIL (Gujarat)".
+2. 3.7.2 does not guess a state when the company has more than one town there (RIL in Gujarat = Jamnagar and Hazira), so that entry stayed.
+
+**What is changed**
+1. **Uploads use the town from the same row.** When the location column holds only a state, the other location column of that row ("Ex.Locations" -> "Asoj, Gujarat") is used, so the refinery is saved as IOCL (Asoj) / RIL (Hazira), never as a state.
+2. **Existing state-named entries are placed by their products.** When the refinery-town table cannot decide (two towns in the state), the products saved under the state name decide: a "RIL (Gujarat)" line priced for C9 belongs to RIL (Hazira) because Jamnagar does not sell C9. It is merged automatically (with the usual green banner and Undo); if its products belong to more than one town it is still left for **Fix duplicate refineries**.
+3. Saved prices move to the kept refinery; the manual price editor then lists every refinery by its town only.
+
+**Checked:** reproduced first (a row with "Gujarat" + "Hazira, Gujarat" produced RIL (Gujarat) next to RIL (Hazira)), then after the fix the existing entry merged into RIL (Hazira) with its ₹80,000 price kept and a fresh upload of the same sheet created IOCL (Asoj) with no state name anywhere in the editor.
+
+---
+
+# Version 3.7.2: no more lowercase ids in the price editor, state-named refineries become the real town, HPCL Maharashtra merges into Mumbai
+
+**What you saw.** In Master File -> Refinery rates -> New / Edit revision, some lines were written in small letters (*bpcl-gujarat*, *hpcl-cg*, *iocl-gujarat*) with no company badge, and HPCL was listed twice (*HPCL (Maharashtra)* and *HPCL (Mumbai)*).
+
+**Why.**
+1. Those lowercase lines are **saved prices whose refinery is no longer in the refinery list**. Older versions of the repair/merge removed a refinery entry (the one the sheet reader had named after the state, e.g. "BPCL (Gujarat)") but left its prices behind. The price editor copies every price of the latest revision, and for a refinery it cannot find it printed the internal id instead of a name. The prices were real (72,770 / 75,616 / 73,876) but the calculator could not use them, and the city entry (BPCL (Hazira)) stayed empty.
+2. HPCL (Maharashtra) was not merged by itself when HPCL also had another Maharashtra town in the list (so "which one?" was not clear), and nothing used the fact that HPCL's refinery in Maharashtra is Mumbai.
+
+**What is changed**
+1. **Prices left on removed refineries are found and moved to the real refinery**, automatically when an editor/admin opens the app, with the green *Cleaned automatically ... Undo* banner. The id is read as company + place ("bpcl-gujarat" = BPCL + Gujarat): it goes to the company's only refinery town in that state (BPCL in Gujarat = Hazira). If the company has several towns in the state, the one that is its real refinery town is used (see table). If the company is in your list but that town is not, the town is added (hpcl-cg -> **HPCL (Raipur)**, iocl-gujarat -> **IOCL (Koyali)**) with the price on it. A company that is not in the list at all (for example after *Delete All Refineries*) is never brought back, and a company name that is not recognised is never guessed. If the refinery already has its own price for the same product and date, the refinery's own price is kept.
+2. **Entries named after a state are renamed to the real town** when no town of that company is listed in that state, and merged into the town when one is: HPCL (Maharashtra) -> HPCL (Mumbai) (also when HPCL (Pune) is listed), HPCL (CG) -> HPCL (Raipur). The refinery-town table used: IOCL Gujarat = Koyali, Uttar Pradesh = Mathura, Haryana = Panipat, West Bengal = Haldia, Bihar = Barauni, Odisha = Paradip, Chhattisgarh = Raipur; BPCL Maharashtra = Mumbai, Kerala = Kochi, Madhya Pradesh = Bina; HPCL Maharashtra = Mumbai, Andhra Pradesh = Visakhapatnam, Rajasthan = Barmer, Chhattisgarh = Raipur; Nayara Gujarat = Vadinar; MRPL Karnataka = Mangalore; NRL Assam = Numaligarh; HMEL Punjab = Bathinda. A state with two refinery towns of one company (RIL in Gujarat = Jamnagar and Hazira) is **not** guessed: it stays in the dialog.
+3. **Nothing shows a raw id any more.** A price whose refinery cannot be placed shows a proper name ("RIL (Gujarat)", "Xyz Gujarat"), the company badge when the company is known, and an amber **not in refinery list** mark. The same names are used in the compare view and in the Excel export. The yellow warning at the top of the editor says how many refineries have saved prices but are missing from the list.
+4. **Master File -> Refineries -> Fix duplicate refineries** now also lists (a) *Named after a state, not a place* (with a tick box and the new name) and (b) *Saved prices whose refinery is missing* with a drop-down per line (pre-selected when the app is sure, empty when you must choose, or "leave as is"). The button counts all of these. Undo works for everything.
+
+**Checked:** new test *orphans_e2e* (28 checks) built from your screenshot (bpcl-gujarat 72,770 / hpcl-cg 75,616.3 / iocl-gujarat 73,875.57, HPCL Maharashtra + Mumbai + Pune): finder, proper names and warning in the editor, automatic cleanup, prices on the right refineries, older revisions, Undo, dialog choices, "Delete All" safety, viewer safety. Duplicate test now 61 checks (HPCL Maharashtra -> Mumbai; RIL Gujarat with two towns still left for you). Every earlier suite rerun and passes. Server files are unchanged.
+
+**Deploy note.** Copy ALL files, commit and let Render redeploy. No database change. Sign in as Admin/Editor and open Master File -> Refineries once: the cleanup runs and saves by itself and shows the green banner. Any price it could not place stays visible with the amber mark; use *Fix duplicate refineries* to choose where it goes (or remove the line in the editor).
+
+---
+
+# Version 3.7.1: repeated refineries are now cleaned up by themselves (with Undo)
+
+**What was wrong.** After 3.7 your list still showed "Reliance Industries (Gujarat)" with a price and three empty copies ("Reliance Industries (Hazira)", "RIL Hazira", "RIL MH HAZIRA"). Two reasons:
+1. 3.7 only merged repeats when someone pressed **Fix duplicate refineries**. Repeats that already existed were not merged on their own.
+2. The finder had four blind spots, all visible in your screenshot: (a) it would pick "Reliance Industries" as the name to keep when no entry was literally called "RIL"; (b) a state-named entry (Gujarat) found no home when the Hazira entries had a wrong state saved ("Maharashtra"); (c) "RIL MH HAZIRA" was read as the city "mh hazira"; (d) entries with no location at all had no city to compare.
+
+**What is changed**
+1. **Safe repeats are merged automatically** the first time an editor/admin opens the app (or the Refineries page). Safe means: the same company in the same city, written in different ways; a state-named entry ("Reliance Industries (Gujarat)", "BPCL (Gujarat)") when that company has exactly **one** city in that state; and company names written in long or odd forms (Reliance Industries, RIL MH HAZIRA, HPC) renamed to one short name (RIL, HPCL, BPCL, IOCL, HMEL, CPCL, MRPL, NRL, ONGC). All saved prices (every date) move to the refinery that is kept; if both had a price for the same product and date, the price on the kept refinery wins. Old names stay as aliases, so uploads that still use them find the right refinery. Saved quotations are not touched.
+2. **A green banner tells you what was done** ("Cleaned automatically: 3 repeated refineries were merged (1 saved price moved) ...") with **Undo** and **OK**, on Master File -> Refineries and on top of the manual price editor. Undo puts everything back and the auto-merge stays off until the page is reloaded.
+3. **Unclear cases are left for you.** "HPCL (Maharashtra)" when HPCL has both Mumbai and Pune, or two different companies in one city, or one company in two cities are never merged by themselves; they stay under **Fix duplicate refineries (N)** where you choose. Users who can only view prices never change anything.
+4. **Finder fixes** for (a)-(d) above. The state is now taken from the city (Hazira = Gujarat) before the saved state, "MH HAZIRA" reads as Hazira, an entry with no location takes its city from its name ("Reliance Industries (Hazira)" -> Hazira), and the short name to keep defaults to RIL / HPCL / ... even when no entry uses it yet.
+5. **PDF price lists:** locations like "RIL -MH (JAM)", "RIL -CG (JAM)", "NAYARA- (JAM)" no longer create junk refineries such as "RIL MH JAM (-MH (JAM))". "Jam" is read as Jamnagar, so these join the existing RIL (Jamnagar) / Nayara (Jamnagar). The two identical RIL furnace-oil lines in one PDF (MH and CG, both 74,190) are therefore stored once.
+
+**Checked:** duplicate test now 60 checks, including four different data shapes of your screenshot (plain, wrong stored state, no location, no company short name) all ending in ONE "RIL (Hazira)" with the 72,475 price, the banner, Undo that stays undone, the HPCL Maharashtra case left alone, different companies untouched and a viewer account unchanged. Every earlier suite rerun and passes (calculator 42, cards 23, editor 15, images 24, GEPL 32, bitumen 11, upload 43, liquid 20 / 16 reduced motion, isolation 124, UI isolation 42, login 6, role 8, live 4, auth 34). Server files are unchanged.
+
+**Deploy note.** Copy ALL files, commit and let Render redeploy. No database change. Sign in as Admin/Editor once and open Master File -> Refineries: the cleanup runs and saves by itself and shows the green banner. If you saved a revision dated after 1 Dec from an earlier wrong upload, delete it in Master File -> Refinery rates.
+
+---
+
+# Version 3.7: refineries no longer repeat, "Fix duplicate refineries" tool, liquid-colour product icons
+
+**Why refineries were repeating (HPCL (Mumbai), HPCL ((mumbai)), HPCL (Maharashtra), HPC (Mumbai), BPCL (Gujarat), Reliance Industries (Gujarat) ...).**
+1. A price sheet writes the location as "City, State" (for example *Mumbai, Maharashtra*). The reader made a refinery for **every word between the commas**: one for the city and one for the state, and it put the **price on the last one, the state**. So "HPCL (Mumbai)" stayed empty and "HPCL (Maharashtra)" got the price. Same for *Raipur, CG* -> "HPCL (CG)".
+2. Older uploads stored some locations with brackets, which later showed as "HPCL ((mumbai))" and "BPCL Hazira ((hazira))".
+3. The same company was spelled differently in different sheets (RIL / RIL MH HAZIRA / Reliance Industries, HPCL / HPC, Vizag / Visakhapatnam), and each spelling became a new refinery.
+4. Every extra refinery also adds an empty "Enter price" line in the manual price editor, which is what made it look so repeated.
+
+**What is changed**
+1. **One refinery = one company + one city.** The state is kept only as a note on the refinery (used to place it on the map). Brackets are ignored. RIL = Reliance = Reliance Industries = RIL MH HAZIRA; HPC = HPCL; BPC = BPCL; IOC = IOCL; Vizag = Visakhapatnam; Bhatinda = Bathinda. HMEL stays its own company. If the same refinery already exists (in any spelling) the line uses it instead of creating a new one, and a half-cleaned old name ("HPCL ((mumbai))") is cleaned when it is used. A sheet that gives only a state (for example IOCL, "Gujarat") still makes "IOCL (Gujarat)", because it names no city; the merge tool below can fix that one.
+2. **New: Master File -> Refineries -> "Fix duplicate refineries (N)".** It lists, with every saved-price count, (a) the same refinery written twice, (b) refineries named after a state, with the cities they most likely belong to, and (c) the same company spelled in different ways. Everything is ticked by default, you can untick, pick which one to keep, or merge any two refineries yourself. Nothing changes until you press the button. **Every saved price (all dates) moves to the refinery you keep**; if both had a price for the same product and date, the price on the refinery you keep is used. Old names stay as aliases, so an upload that still uses them finds the right refinery. Saved quotations are not touched. **Undo** is available right after merging (until you reload).
+3. The same tool is offered inside **Master File -> New / Edit revision** (a yellow notice appears when refineries repeat), and the open editor follows the merge.
+4. **Auto-repair fix:** the repair that removes exactly identical refineries (same company and city) used to delete one without moving its saved prices. It now moves them. It also cleans brackets, so "HPCL ((mumbai))" merges with "HPCL (Mumbai)" by itself.
+5. **Liquid-colour icons.** Every product chip (and the product headings in the price editor and in Master File -> Current prices) shows a small vial with the real colour of that liquid and a gentle animation: HSD straw yellow, LDO deep amber, base oil golden, sulphur bright yellow, solvent C9 pale straw, SKO/hexane/toluene/xylene/benzene/MTO clear with rising bubbles, furnace oil / LSHS / slope oil dark brown-black, bitumen black and glossy with a slow shine. Thin liquids swirl faster than thick ones, the liquid speeds up when you hover, the chosen product sloshes once, and nothing moves for people whose device is set to "reduce motion". A product the app does not know gets the colour of its type.
+
+**Checked:** new duplicate test (48 checks: sheet reading, creation, the six groups of your screenshot, merge, clash rule, undo, editor, auto-repair) and liquid test (36 checks, also with reduced motion), plus real-layout screenshots; GEPL test (32) updated to the new clean refinery names; every earlier suite rerun and passes (calculator 42, cards 23, editor 15, images 24, bitumen 10, upload 43, isolation 124, UI isolation 42, login 6, role 8, live 4, auth 34). Server files are unchanged.
+
+**Deploy note.** Copy ALL files, commit and let Render redeploy. No database change. Existing repeats are not merged by themselves (apart from exact copies): open Master File -> Refineries -> "Fix duplicate refineries" once and press the button. If you saved a revision dated after 1 Dec from an earlier wrong upload, delete it in Master File -> Refinery rates.
+
+---
+
+# Version 3.6: separate Margin and Discount cards, Cash option for credit days, price editor grouped by product
+
+1. **Calculator: Margin and Discount are two separate cards** (5. Margin, 6. Customer Discount), each with its own title, box and "Optional / +₹… / −₹…" badge. The six cards sit three per row on a wide screen (two on a tablet, one on a phone), so nothing is cut off any more. Typing in one never touches the other. Both stay optional. The formula is unchanged: customer rate = our price + margin − discount + transport (+ credit cost).
+2. **Credit days: Cash option.** The box shows the default (30) as the placeholder, with a hint under it. A **Cash** button puts 0 days in the box (a cash sale: no credit cost); tap it again to go back to the default. Typing 0 does the same. The big result says "Cash sale (no credit cost)" instead of "0 days". Quotations already said "100% advance before dispatch" for 0 days.
+3. **Manual price entry (Master File → Refinery rates → New / Edit revision) is now grouped by product:** the product name once ("Furnace Oil (FO) MT · 10 refineries · 6 of 10 priced") and every refinery that sells it listed under it, with previous basic, new basic, change, refinery discount and our price. Search still finds a refinery or a product, "only lines without a price" still works, and the price boxes are wider.
+4. **Upload preview: newer saved revision warning.** If a saved revision is newer than the newest date in the file you are uploading (for example one left behind by an earlier upload of the same sheet made with the old version), the preview says so, because that newer revision keeps being the current price for the lines it contains.
+5. "N days old" now counts whole days (7 days 16 hours = 7 days old; it used to round up to 8).
+
+**Checked:** margin/discount/cash test (23 checks) and product-grouped editor test (15 checks) with real layout CSS; GEPL sheet test 32 checks; all earlier suites rerun and pass.
+
+**Deploy note.** Copy ALL files, commit and let Render redeploy. No database change.
+
+---
+
+# Version 3.5: sheets with several dates side by side, the newest date is the current price, old prices and dashes are flagged
+
+**What was wrong.** The upload reader of a sheet like *GEPL_Prices_Upload.xlsx* (one "Basic Price | Discount" pair per date: 16 Sep, 1 Oct, 16 Oct, 1 Nov, 16 Nov, 1 Dec) read only the **first** pair (16 Sep) and stamped it with today's date. So C9 was taken from September (80,000) while the 1 Dec column said 65,000. Separately, when a refinery had no price in the newest revision, the calculator quietly used the newest older price and never said so.
+
+1. **Every date becomes its own revision.** A sheet that keeps several dates side by side is split into one revision per date (6 in your sheet). The newest date is the current price. Older dates are saved as price history. Dates are found in the row above the headers, or in the header text (*Basic 01-Dec-2026*, *16.11.26*, Excel date cells).
+2. **Old price warning.** When a refinery has no price in the newest revision, the last price it had is still used (as before) but the app now says so, in plain words: *No new price in the 01 Dec 2026 revision. Using ₹1,44,000 from 16 Sep 2026 (83 days old).* It shows on the refinery card, in the big result, in the breakdown, and in Master File → Current prices (amber row with the date). From 30 days old the warning is red. The warning is never written into the customer text, PDF or email.
+3. **A dash is a dash.** A "–" (or an empty cell, or an Excel zero that shows as "–") in the Discount column means "no new discount". It is shown as "–" everywhere, and the price is worked out with the **last discount that was given** (marked: *Discount shows "–" … Using the last discount, ₹31,000, from 16 Oct 2026*). If no earlier discount exists, the discount is simply none and nothing is flagged. A dash in the Basic column means the refinery has no price for that date, so the last price is used (point 2).
+4. **A real zero is different from a dash.** In the Master File editor, leave the discount box empty (shows "–") for "no new discount: use the last one", or type **0** for "no discount". Same on the refinery page. A discount you type in the calculator always wins and clears the warning.
+5. **Upload preview.** For a multi-date file it says how many dates it found, lists the lines the newest date does not price (with the old amount, its date and age) and the lines whose discount is a dash, shows the newest date first, and keeps the older dates in a closed block ("saved as price history"). Nothing is saved until you click Save.
+6. **Master File → Current prices** now shows the effective price of every refinery line (newest price, with carried ones highlighted) instead of only the lines that happen to be in the newest revision.
+7. **Saved quotations** keep an internal note (`priceNote`, `priceFromDate`) when they were built on an old price or a carried discount.
+8. **Fix (found by the new test):** a row that names only a brand (for example just *HPCL*) with its own location (*Vizag*) could be merged into another HPCL refinery through the alias *HPCL*. A bare brand now never matches by name or alias; the location decides.
+
+**Your sheet, checked:** 25 lines have a real 1 Dec price. **7 lines have no 1 Dec price and would use an older one:** BPCL Kochi MTO 144,000 (16 Sep), HPCL Visakhapatnam MTO 144,000 (16 Sep), IOCL Gujarat FO 73,876 (16 Sep), BPCL Hazira FO 88,762 (1 Nov), BPCL Hazira LSHS 93,356 (1 Nov), BPCL Mumbai Hexane 114,000 (16 Sep), HPCL Mumbai Hexane 114,000 (16 Sep). **1 line (BPCL Bina MTO)** has a "–" discount on 1 Dec and would use 31,000 from 16 Oct. Please check these with the refineries.
+
+**Deploy note.** Copy ALL files (`server.js`, `crm.js`, `auth.js`, `index.html`, `public/`), commit and let Render redeploy. No database change. Prices already saved are not changed; upload the sheet again to bring in all the dates (same-date revisions are merged, nothing is duplicated).
+
+**Checked:** 31 browser checks with the real GEPL sheet (all six dates, C9 = 65,000, the 7 carried lines, the dash lines, warnings on the calculator and Master File, clean customer text); all earlier suites rerun and pass (formula 42, pictures 24, upload and PDF 43, customers and roles 124 + 42 + 8 + 6 + 4, auth 34).
+
+**What this version does NOT do (please read):**
+- Whether a zero that Excel shows as "–" is read as a dash relies on the formatted text of the cell (SheetJS). It was tested with the exact cell formats of your file but **not with the real SheetJS library in a browser** (not available in the test environment). Check the preview after the first upload: C9 should show "–" under Refinery discount and 65,000 as Basic.
+- The app does not stop a quotation made on an old price; it warns. Decide your own limit (the warning turns red at 30 days).
+
+---
+
+# Version 3.4: "our price" after the refinery discount, separate margin and customer discount, rate with and without GST, uploads read the discount (Excel, CSV, PDF, pictures)
+
+**The formula the app now follows**
+
+1. `Basic price − Refinery discount = Our price` (example: 1,20,000 − 30,000 = 90,000)
+2. `Our price + Margin − Customer discount + Transport = Customer rate` (before GST)
+3. `Customer rate × 1.18 = Customer rate with 18% GST` (the GST percentage is still the one in Settings)
+
+Margin and Customer discount are added on top of **our price** (the 90,000), not on the basic price. Both are plain boxes on the calculator ("5. Margin & Discount"); leave a box empty for none. The old "No Discount / Max Discount" switch is gone: the refinery discount from the price list is always used, and a discount you give the customer is typed by hand. (Until now the Settings switch *Refinery discount* defaulted to *No discount*, which is why the discount was being ignored. That switch no longer exists: the discount in the price list is always applied.)
+
+1. **Calculator.** The big result shows the customer rate **without GST** and **with GST** (and the GST amount). The tiles show the whole chain: Basic, − Refinery discount, = Our price, + Transport, + Margin, − Discount, + Credit cost, = Customer rate. The working breakdown lets you correct the refinery discount of one refinery for this quote only. A red warning appears if the customer rate falls below our price + transport. Customer-facing text, PDF and email show only the customer rate (with and without GST): never the basic price or the refinery discount.
+2. **Master File.** *15-Day Refinery Rates* lists Basic | Refinery discount | **Our price** everywhere (current prices, comparing two revisions, editor with a live "Our price" column that recalculates as you type).
+3. **Uploads read the discount.** The reader looks for a Discount column (names like *Discount*, *Company Discount*, *Disc*, *Rebate*, *Scheme*, *Discount to us*; a minus sign is ignored, so −30,000 is read as 30,000). If the file has no Discount column but has a **Net price / Our price / Price after discount** column, the discount is worked out as Basic − that column. The old limit that ignored discounts above 15,000 is gone. *Total*, *GST* and *Difference* columns are no longer mistaken for the basic price. A discount that is not smaller than the basic price is ignored. The **Check these prices** screen shows Basic | Refinery discount | Our price | Our price vs previous, and an amber note if **no discount was found** in the file, so a missing discount is never silent.
+4. **Pictures and scanned PDFs (new).** JPG, PNG, WebP, BMP and GIF are accepted on every upload box. The picture is read with text recognition (OCR, tesseract.js) inside the browser, then goes through the same table reader, the same preview and the same discount / our-price logic. Small screenshots are enlarged, dark-mode screenshots are inverted, and table grid lines are erased before reading (otherwise the numbers come out garbled); merged cells such as one product covering several refineries are carried down like in Excel. PDFs with no selectable text (scans) are read the same way, up to 6 pages. **Text recognition can misread digits, so the preview always carries a note asking you to check every price against the original.** The reader library is loaded from the jsDelivr CDN (`tesseract.js@5.1.1`) the first time it is needed, so this feature needs an internet connection; to host it yourself, put `tesseract.min.js` in `public/vendor/tesseract/` and the app uses that copy first.
+5. **Fix: uploads no longer create a duplicate refinery.** A refinery written as in your own name or alias (for example *IOCL Koyali* for the catalog entry *IOCL (Vadodara)* with the alias *IOCL_KOYALI*) is now matched ignoring spaces and punctuation. Before, it could be added as a second refinery *IOCL (Koyali)*, which then had no transport routes.
+6. **Benchmark prices.** When a refinery has no price of its own and another company's price is used as a guide, that borrowed price carries no discount (the discount belongs to our dealings with the other refinery).
+7. **Saved quotations.** New quotations store basic, refinery discount, our price, margin, customer discount, rate and rate with GST. Quotations saved by an older version are recalculated with the new formula when you click **Revise**, and the app says so.
+
+**Credit cost.** If you have an interest / credit-days setting, the credit cost is still added into the customer rate as before (your formula did not mention it). To exclude it, set the interest rate in Settings to 0.
+
+**After deploying, check your saved prices.** Open Master File → 15-Day Refinery Rates: the *Refinery discount* column holds whatever earlier uploads managed to read (often 0). Upload the price list again with its discount (or type the discounts in the editor); the *Our price* column shows the result at once.
+
+**Deploy note.** Copy ALL files (`server.js`, `crm.js`, `auth.js`, `index.html`, `public/`), commit and let Render redeploy. No database change. The live site keeps working with the old version until you deploy.
+
+**Checked:** 42 browser checks of the new formula and uploads; 24 browser checks of picture and scanned-PDF upload (text recognition simulated with results from the real Tesseract engine, see below); all earlier suites rerun (uploads 43, roles 8, bitumen 10, cold start 5, login 6, per-user customers 42 browser + 124 server checks on PostgreSQL 16, auth 34).
+
+**What this version does NOT do (please read):**
+- Picture reading was tested here with the real Tesseract engine's output, but **tesseract.js itself running in a browser could not be run in the test environment**. Try one picture on the live site and compare the preview with the original before relying on it. Straight, sharp, well-lit pictures work best; a tilted or blurry phone photo may miss prices, or lose a digit (the preview is where you catch that).
+- Your own *Price List* PDF has no discount column (it holds basic, GST, total and difference), so uploading it gives discount 0 and the amber note. Add a Discount column (or a Net price column) to the file to bring the discount in.
+
+---
+
+# Version 3.3: every user has their own customers (user A never sees user B's customers)
+
+**What changed for you.** When a Sales user signs in they now see only the customers they created (and the quotations, emails, rate history and activity that belong to those customers). Another user's customers are not shown anywhere: not in Customer Master, not in Quotation History, not in Rate History, not in the customer drop-down of the quotation screen, and not in the Quote History / Saved Quotes lists. The **Admin sees everything**, with an **Owner** column and an **Owner** filter, and can move a customer to another user (**Change owner** on the customer page).
+
+1. **The rule is kept by the server, not by the page.** Before this version a request only said "I am user X" and the server believed it. Now the sign-in (`/api/auth/login`) hands the page a signed *session ticket*, the page sends it with every request, and the server checks the signature and looks the person up in the saved user list each time. A normal user who tries another person's customer (even by typing its id) gets "not found"; a user who is switched off or demoted loses access immediately. New file: `auth.js`.
+2. **Owners.** Every customer has an owner. Customers that already exist become owned by the person who created them. Customers with no known creator are **Unassigned**: only the Admin sees them, until the Admin gives them to somebody (Customers → Owner filter *Unassigned* → open the customer → **Change owner**). This one-time step runs by itself the first time the new `server.js` starts; it does not delete or change anything else.
+3. **Two users may keep the same company.** As you chose, user A and user B can each have their own copy of the same company (same GST number). A GST number or name is only checked against the *same user's* customers, so a duplicate warning never reveals that another user has the company. The Admin can see both copies (with their owners).
+4. **Other things that were private only on paper are now private too.**
+   - The shared data call (`/api/storage`) no longer sends other people's passwords, password-reset requests, saved quotes or quote log lines to a normal user. A normal user's page can no longer overwrite another person's entries, change roles or passwords, or approve its own sign-up; the only things a visitor can still do are *ask for an account* and *ask for a password reset*.
+   - The calculator's in-progress draft (customer name, address, GST, rates) is now saved **per person**, so it no longer shows up on somebody else's screen.
+   - When a different person uses the same browser, the previous person's quotes, quote log and draft are removed from that browser.
+5. **Forgot password with the Master Recovery Key is checked on the server.** The keys are no longer inside the page where anybody could read them. Behaviour for you is the same (right key: instant reset; wrong key: the request goes to the Admin). Optional: set `RECOVERY_PIN` in Render to replace the built-in keys with one of your own.
+6. **Signing in again after a page refresh is no longer needed.** After a refresh the page asks the server who the saved ticket belongs to and carries on; if the ticket is not valid (expired, account switched off) it shows *Please sign in again*. A request that was started before sign-in can no longer sign somebody out afterwards.
+
+**Everyone signs in once more after you deploy** (the old sessions have no ticket). The page says so with a short message.
+
+**Deploy note:** copy ALL files (`server.js`, `crm.js`, `auth.js` (new), `index.html`, and the `public/` folder), commit, and let Render redeploy. Make sure Render's *Build Command* is `npm install`. New optional environment variables (Render → Environment):
+
+| Variable | What it does |
+|---|---|
+| `SESSION_SECRET` | **Recommended.** Any long random text. Signs the sign-in tickets. If you do not set it, the server derives a key from `DATABASE_URL` / `SITE_PASSWORD`, which means everyone has to sign in again whenever you change the Neon password. |
+| `RECOVERY_PIN` | Optional. Replaces the built-in Master Recovery Keys (`GEPL2026`, `7256`) with your own key. |
+
+**Checked:** 34 checks of the new `auth.js`; 124 server checks on a real PostgreSQL 16 database (user A / user B / Admin / signed-out visitor / forged and expired tickets, an upgrade from the old table layout, reassigning, duplicates, saved quotes, activity, rate history, stats, e-mail records, storage hardening, switched-off accounts); 42 browser checks (A and B on the same computer, refresh, Admin Owner column and filter, reassign, forgot password, old session without a ticket); and the earlier suites (PDF upload 43, sign-in 6, role switch 8, bitumen repair 10, cold start 5, database hint 1) all still pass.
+
+**What this version does NOT do (please read):**
+- The shared **price data** (refinery rates, transport rates, catalog, settings) is still one shared set that any signed-in user's page can send back to the server, exactly as before. Only customers, quotations, emails, activity, saved quotes, passwords and drafts were made private. Making price data admin-only is a separate change that I can do next.
+- While the Admin is **previewing** a User view (the role switcher), the page is still the Admin's, so it still receives all customers. To see exactly what user A sees, sign in as user A.
+- The Master Recovery Keys are known to whoever knows them (they were readable in the old page, so treat them as known). Set `RECOVERY_PIN` to a new value to stop the old ones working.
+- Reset the Neon password you pasted earlier in this chat and update `DATABASE_URL` on Render.
+
+---
+
+# Version 3.2: price lists can be Excel, CSV or PDF (and a bitumen / product-matching fix)
+
+1. **One upload that reads whatever you give it.** Every upload button (Upload file, Smart Upload, drag and drop on the rates box, Transport and Transporters uploads) now accepts `.xlsx`, `.xls`, `.csv`, `.tsv`, `.txt` and `.pdf`. The file is turned into rows of cells first, then goes through the same "Check these prices / Save these rates" screen as before. Nothing is saved until you click Save, and only an Admin can upload.
+   - **PDF:** the page is read by layout with pdf.js (included in `public/vendor/pdfjs/`, no internet needed). Table lines are detected, merged cells (for example one *LDO* cell covering 8 refineries) are filled down the way Excel does it, multi-page tables are joined and repeated headers are removed. Your `PRICE_LIST_FUELS_new_1.pdf` reads as 18 priced rows with *Prices effective 16 Nov 2026*; the "0.00" rows are left out, like in the Excel flow.
+   - **CSV / TSV / TXT:** comma, semicolon, tab, `|` or 2+ spaces are detected automatically; Excel's `sep=;` line, quotes, UTF-8 / UTF-16 / Windows-1252 text and numbers like `1,07,720.50` are understood.
+   - **What it will not read:** scanned PDFs and photos (they contain no text; the app says so and imports nothing), password-protected PDFs, Word/PowerPoint files. A short message explains each case.
+   - **Always compare before saving.** PDFs are read by layout, so the preview shows an amber note asking you to check the numbers. PDFs without table lines work too, but merged cells can then land on the wrong row, so check those twice.
+2. **Product-matching fix (found while testing the PDF).** Names like `BIT (BULK) 80/100 (VG 10)`, `BIT (BULK) 60/70 (VG 30)` and `BIT (BULK) (VG 40)` all got the same internal id (`BULK`), so only one of the three prices survived the save. Same for `FURNACE OIL (MT)` and `RIL FURNACE OIL (MT)` (id `MT`). Fixed in two ways: new products always get an id that is unique inside the import, and a name now finds the product already in your list when the bracketed code matches (`(VG 10)` finds *Bitumen VG-10 (VG10)*) or when it differs only by a unit tag (`FURNACE OIL (MT)` finds *Furnace Oil (FO)*). If a name matches nothing, a new product is added as before.
+3. **Units from the price list.** A `UNIT` column (for example `RS/KL`) is now used when a new product is created, so LDO and MTO are created as KL, not MT.
+4. **Sign-in no longer gives up after 8 seconds.** On Render's free plan the server goes to sleep and takes up to a minute to wake, so the old sign-in showed *"Cannot reach authentication server"* even with the right password. Sign-in now waits up to 70 seconds, retries while the server or database is still starting, and shows *"still starting up"* / *"did not answer in time"* messages that say what is happening. A wrong password is still answered immediately.
+5. **"Back to Admin" can no longer be lost.** While an Admin previews the Edit or Quote view, a bar at the bottom of the screen always shows **Back to Admin**. The preview is never saved, so refreshing the page also returns to Admin.
+6. **The real reason the database is not connected is now shown.** `/health` (also `/api/health`) adds a plain-words `dbHint` when the database is not ready, for example *Neon rejected the database password...* (the usual result of changing the Neon password without updating `DATABASE_URL` on Render). The Customer screens and the "Could not save to the cloud" message show this hint instead of "retry in a few seconds". No password or connection string is ever shown.
+7. **Damaged bitumen / product data is repaired automatically.** If your catalog already contains products that share one id (the three `BIT (BULK) ... (VG 10 / VG 30 / VG 40)` rows saved by an older build), the page merges them into the existing *Bitumen VG-10 / VG-30 / VG-40* products, gives any other duplicate its own id, and removes the prices that were saved under the shared id (they could not be trusted). It shows a message; upload the latest price list again and all three bitumen grades save with their own prices. Product names such as `VG 10` now also match a product whose name is just that code.
+8. **Customer screens explain themselves.** Reading customers is retried while the server wakes up. If it still fails, the message says whether the server is asleep/offline, or running with its Neon database not connected (with the reason when the new `server.js` is deployed).
+9. **Database connection helper.** `npm run check-db` (file `check_db.js`) reads `DATABASE_URL` from your `.env`, tells you in plain words what is wrong with it (placeholder password, quotes, missing `?sslmode=require`, symbols in the password, wrong user) and then tries a real connection to Neon. The password is never printed. The server now also forgives common paste slips (quotes, spaces, the `psql '...'` prefix) and writes a line `Database target: host=... db=... user=...` to the Render Logs on start.
+10. **Customers survive Render's cold start and a wrong saved server address.** Reading customers now keeps trying for up to about a minute while a sleeping Render server wakes up (with a "Waking up the server" message). If an old *API Base URL* (for example `http://localhost:3000` from testing) is saved in the browser and does not answer while this website's own server does, it is removed automatically at start and whenever a Customers request needs it. The error message now names the address the page is talking to.
+
+Checked: 43 browser checks (real PDF, 5 other PDF layouts, 3-page PDF, 6 CSV/TXT variants, 7 refusal cases, save and re-upload, no console errors) plus the earlier server and screen checks. The real `.xlsx` binary reader (SheetJS) was not changed, but it could not be run in the test sandbox, so please try one Excel file after you deploy.
+
+**Deploy note:** copy ALL files of this folder (server.js, crm.js, index.html and the new `public/` folder), not only index.html, then commit. In particular `server.js` carries the database-reason messages. Commit the new folder `public/vendor/pdfjs/` (3 files, 1.8 MB) with the rest. If those files are missing the page falls back to loading pdf.js from jsDelivr, which needs internet.
+
+---
+
+# Version 3.1: two fixes (upload of the wrong file type, no-database message)
+
+1. **Uploading a PDF (or Word file, picture, empty file) as a price list.** The Excel importer used to read a PDF's raw bytes as if it were a table, which produced a "header mapper" with one column called `%PDF-1.5` and everything else ignored. Now every upload path (Smart Upload, sidebar *Upload .xlsx*, drag and drop on the rates box, Transport and Transporters uploads) first looks at what the file really is. A PDF, picture, Word/PowerPoint/zip file, binary junk or an empty file gets a clear message and nothing is imported. Real `.xlsx`, `.xls` and `.csv` files go to the normal reader exactly as before. Only the start of `uploadMaster` changed (one added line plus the new checking function next to it).
+   - The file chooser only lists Excel/CSV files, which is why a PDF does not show up in your Downloads folder when you click Upload. That is expected: the importer cannot read PDFs. Dragging a PDF onto the page used to bypass the chooser; now it gets the message instead of garbage.
+   - **A PDF price list still has to be converted to Excel first.** Reading PDF circulars directly would need a PDF reader built around your actual PDF layout. Send me the PDF and I can add that.
+2. **"This section could not load. Customer features need the Neon database."** This message means the server you are running has no `DATABASE_URL`. It is now a step-by-step panel (Render and VS Code versions) with an "I've done this, check again" button that works without reloading the page. The calculator, price lists and Saved Quotes work without a database, as before; only customers, quotation history and email records need it.
+
+Checked again after the changes: 133 server checks, 107 + 19 + 25 browser checks, and the same-steps comparison with your original `index.html` (120 price combinations, all 12 screens, Save Quotation, PDF) are all clean.
+
+---
+
+# Version 3: Customer Master, emailed quotations, quotation history and rate analysis
+
+New code is kept apart from the old code: one new file (`crm.js`), six new database tables (all start with `crm_`), and small additions to `server.js` and `index.html`. Nothing was removed or rewritten.
+
+## What you get
+
+| You asked for | Where it is |
+|---|---|
+| Customer Master: add, edit, search, history, no duplicates | **Customer Master**. Hard stop for a repeated GST number; a warning (you can still confirm) for the same email or a similar name in the same city. Edits are versioned; customers are archived, never deleted |
+| Pick an existing customer or add a new one while quoting | Calculator: *Pick customer* / *New* under the customer name box |
+| Best 3 options, select / deselect, preview, edit subject and message | Panel under the calculator result (*Review & email*). Best 3 are pre-ticked; up to 5 can be sent; preview is rendered by the server, so it is exactly what the customer receives |
+| Send to the registered email, resend, keep a copy | Two-step confirm. PDF is attached. Every attempt is stored with its full text, and *View copy* shows it again |
+| Quotation History with unique id, status, email record, remarks | **Quotation History**. IDs look like `QT-2026-00001`. One quotation holds all its options |
+| Customer timeline, revisions, remarks, filters | Open a customer. Filters: date range, product, refinery, employee, status |
+| Rate history and analysis per customer and product | **Rate History / Analysis**: lowest / highest / latest, change since last quote, chart. Internal only |
+| Dashboard numbers | Top of **Quotation History**: customers, quotations generated and sent, sent this month, failed emails, recently quoted customers, recent activity |
+| Activity log | **Activity Logs** (admin only). Permanent |
+
+## Rules the system enforces (not just the screens)
+
+- Numbers (`CUS-00001`, `QT-2026-00001`) come from the database in one transaction, so two people saving at the same moment can never get the same number.
+- A saved quotation's options are a **frozen snapshot** (refinery name, rate, GST, credit, quantity, customer details used). The database itself refuses to change or delete them, so later edits to the customer or the price list cannot alter an old quotation. The activity log is protected the same way.
+- A quotation is marked **Sent** only after the email service confirms it accepted the message. If the service rejects it, the quotation shows **Failed** with the reason. If the answer is lost (timeout, crash), it is marked **Not confirmed** and you are told to check before sending again.
+- Pressing Send twice, or retrying after a network error, never sends a second email: every send carries a one-time key and the server remembers it. *Resend* is a deliberate, separate action with its own warning.
+- Sending is blocked unless the customer has a valid email, the email service is configured and `SITE_PASSWORD` is set. The API key is read from environment variables only. Emails contain product, refinery, delivery town, rate, GST and credit; the internal cost breakdown (basic price, freight, margin) is stored for your reference but never put in an email.
+
+## What changed in your existing files
+
+`server.js`: 18 lines added, none removed (load `crm.js`, start it in the background after the database is ready, register its routes). If the new tables cannot be created, the server logs it and retries every 15 seconds; the old app is not affected.
+
+`index.html`: 3 existing lines were extended and everything else is additions:
+1. the list of screens (`TABS`) gained four names,
+2. the "admin only" check also covers Activity Logs,
+3. the screen table gained four entries,
+4. plus one line each in the calculator form, the result panel and the result-binding code that call the new panels, one line that clears the open customer when you click another menu, new menu links, CSS for the new windows, and the new code block placed just before `boot();`.
+
+Checked against your original file: the pricing results for 120 combinations of product, town, quantity, margin and discount, the text of all 12 existing screens, "add to quotation", Save Quotation, the Saved Quotes log and the PDF file are identical.
+
+## Decisions you should know about
+
+1. **New tables in Neon instead of the existing key-value store.** Unique numbers, permanent records and safe email retries need real database rules. Your old data is untouched.
+2. **The old "Saved Quotes Log" and its numbers (`GEPL-Q-26-27-0002`) are kept and still work.** New quotations use the new `QT-` numbers and live in Quotation History. They are two separate lists; I did not merge them because that would have changed existing behaviour.
+3. **One calculation = one quotation = one email**, with up to 5 options. A changed quantity or margin is a *Revise*: it gets a new number and the old one is marked Revised, never overwritten.
+4. **Email goes through an email service (Brevo or Resend), not Gmail/SMTP from the browser.** Keys cannot be kept safely in a web page.
+5. **`SITE_PASSWORD` is mandatory for sending.** Your app's own login runs in the browser, so without a site password anyone with the address could use the send button.
+
+## Not done / limits
+
+- **"Sent by" and "Created by" are the name of the person signed in on that browser.** The app's login is still browser-side (see the earlier list below), so the server cannot prove who clicked. This becomes reliable once the real server login is built.
+- The hard-coded admin passwords and recovery key from the earlier review are still in the page. Please set a real admin password and let me remove them next.
+- Not tested against a real Brevo or Resend account, or your real Neon database. See "How this was tested".
+
+## How this was tested
+
+- Server: 133 checks against a real PostgreSQL 16 database (numbering under 12 simultaneous saves, duplicates, frozen records, send success / rejection / timeout / crash, double-click, resend, revisions, filters, rate history, stats, secrets never logged). The email service was a stand-in.
+- Browser: 107 checks driving the real page against that server (create customer, duplicate warning, calculate, best 3, preview, edit, confirm, send, timeline, history, resend, failed email and retry, revise, rate history, activity log, permissions, phone width, dark mode), plus 19 checks with no database, email not set up, and a wrong API key.
+- Same-steps comparison between your original `index.html` and this one (see above).
+- The workspace cannot install the real `express` and `pg` packages, so tests used stand-ins; the stand-in `pg` speaks the real PostgreSQL protocol. Render will install the real packages.
+
+## Before you deploy
+
+1. Neon: make a backup or branch. GitHub: `git tag before-v3`.
+2. Replace `server.js`, `index.html`, `package.json`, `README.md`, `CHANGES.md`, `schema.sql` and add **`crm.js`**. Commit and push; Render redeploys.
+3. Check Render > Logs shows "Neon PostgreSQL hydrated and ready" and no "Customer module setup failed" line.
+4. Open Customer Master, add a customer with your own email, make a quotation, and send it to yourself.
+
+---
+
+# Earlier update: security and reliability (kept for reference)
+
+Only two files changed: `server.js` and `index.html`. About 120 lines of the 8,000-line page were touched; everything else is byte-for-byte the code you sent. The finding numbers (H-xx, S-xx) are from the review PDF.
+
+## Fixed in `server.js`
+
+| What | Finding |
+|---|---|
+| The project folder is no longer served. `server.js`, `package.json`, `schema.sql`, the README and the sample CSV can no longer be downloaded by URL. | S-03 |
+| **Optional site password** (`SITE_PASSWORD`). When set, nobody can load the page, read the data or open the live-sync stream without it. Off by default, so nothing changes until you switch it on. | S-01 (stop-gap) |
+| Saves go to Neon **first**. Memory and other devices are only updated after Neon confirms. If Neon fails, the page now gets an error instead of a false "success". Saves and reads run in one queue, so an old read can't overwrite a newer save. | S-04 |
+| While Neon is still waking up, the API answers 503 ("not ready") instead of an empty store, and keeps retrying the connection. This closes the path where a restart could wipe the database. | S-06, H-04 |
+| "Delete everything first" (`replaceAll`) is ignored by the server. | H-04 |
+| Only the 14 data keys the page really uses are accepted. Unknown keys, `__proto__` and `_meta` are refused. Save size limit 15 MB (was 50 MB). Live-sync connections capped at 200. | S-10, S-11, S-12 |
+| A client with a wrong clock can no longer push the sync revision far into the future. | S-05 (partly) |
+| Database pool: error handler (no crash when Neon drops an idle connection), 10-second connection timeout, 5 connections. Certificate check available with `DB_SSL_STRICT=true`. | S-09 |
+| `/api/auth/login` (not used by the page yet) refuses empty logins, pending/rejected accounts and locks an address out after 10 wrong tries in 15 minutes. | S-08 |
+| Generic error messages, shorter `/health`, safe handling of empty request bodies, clean shutdown on Render deploys (SIGTERM). Optional CORS lock (`CORS_ORIGINS`). | S-15, S-16 |
+
+## Fixed in `index.html`
+
+| What | Finding |
+|---|---|
+| The Master Recovery Key text is no longer shown on the Forgot Password screen or in the "request sent" message. | H-01 (text only, see below) |
+| A signed-out visitor's browser can no longer seed the database. "Push All" (both buttons) asks for confirmation first and no longer deletes anything. "Reset Default Master Data" needs you to type `RESET`. | H-04 |
+| Failed cloud saves are no longer silent. The sync label shows "Not saved to cloud yet, retrying", a message explains it, and the page retries every 10 seconds until it works. Saves wait up to 30 seconds (was 8) so a sleeping Render server can wake up. | H-05 |
+| Quote ids, units and user ids are escaped before being placed in the page. | H-12 |
+| The audit CSV export neutralises cells that start with `=`, `+`, `-` or `@`. | H-17 |
+| Only a signed-in editor uploads the auto-repaired catalog. | H-19 |
+| Re-price no longer crashes when the quote was deleted on another device. Editing a field in the Approved table no longer turns a rejected user into an approved one. | H-24 |
+
+## Deliberately NOT changed (needs a decision from you)
+
+- **Login still runs in the browser** (H-03, S-02, H-13). Passwords are still stored as plain text and the page still downloads the user list. Fixing this properly means a real server login with hashed passwords and changes to the login code. I did not do it in this round because it touches the login screen and could lock your team out. **`SITE_PASSWORD` is the protection until then.** Turn it on.
+- **The hard-coded passwords and the recovery key still work** (H-01 logic, H-02): `GEPL2026`, `7256`, `admin123`, `7256@Mk`. Only the on-screen text was removed. Removing them could lock the owner account out if it still uses one of them. Next step: set a new real admin password, then I remove the backdoors.
+- Duplicate quotation numbers, last-save-wins between devices, shared quotation draft, role-preview changing real users, audit-trail identity (H-06 to H-11, S-05, S-07). These need a data-model change (one row per quote and user, server-made numbers).
+- Pricing guards, location-lookup limits, CDN integrity hashes, 2.5-second polling, sign-out cleanup (H-14 to H-16, H-18, H-20 to H-23).
+
+## Before you deploy
+
+1. Make a Neon backup or branch.
+2. In GitHub, tag the current working version (`git tag before-security-update`) so you can go back in one step.
+3. Replace `server.js` and `index.html`, commit and push. Render redeploys by itself.
+4. In Render > Environment, add `SITE_PASSWORD` (a long password) and save.
+
+## After you deploy: 6 quick checks
+
+1. Open `https://YOUR-SITE/server.js`. It must **not** show code.
+2. Open the site. Your browser asks for the site password; after entering it, the normal login screen appears.
+3. Sign in as admin and save a quick quote. The label at the bottom should say it is synced, not "Not saved to cloud".
+4. Open the site on a second device or browser. The quote appears there.
+5. Open Forgot Password. The recovery key is no longer printed on it.
+6. In Render > Logs you should see "Neon PostgreSQL hydrated and ready".
+
+If any check fails, revert to the tagged version and tell me what you saw.
+
+## How this was tested
+
+The patched server and page were run together in a browser: 69 server checks and 39 browser checks pass (login, saving, a second device, reload, restart with a slow database, failed saves and retry, site password, escaping, CSV export, confirmations). Your original code passes the "regular use" checks and fails the security ones, so the tests do detect the problems.
+
+**Limit:** this workspace cannot install the real Express and Neon packages, so the tests ran on simple stand-ins for them. That is why the 6 checks above on your real deployment matter. Nothing was tested against your real Neon database or a real Render deployment.

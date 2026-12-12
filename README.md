@@ -1,1 +1,125 @@
-# Price-calculator
+# RefineCalc Pro — Internal Refinery & Transport Price Calculator
+
+An enterprise price calculation and logistics optimization engine for industrial petroleum/chemical distribution.
+
+## Formula Implementation:
+- **Our Price** = `Basic Price − Refinery Discount` (the discount the refinery gives us, from the price list)
+- **Customer Rate** (before GST) = `Our Price + Margin − Customer Discount + Transport Freight Cost` (+ credit cost if an interest rate is set)
+- **Customer Rate with GST** = `Customer Rate × (1 + GST%)` (18% by default, Settings)
+- **Total Order Value** = `Customer Rate with GST × Order Quantity (MT)`
+
+Margin and Customer Discount are typed on the calculator (empty = none) and are added on **our price**.
+
+## Deployment Guide (GitHub + Neon + Render):
+
+### Step 1: Set up Neon Database
+1. Go to [Neon.tech](https://neon.tech) and create a free PostgreSQL project.
+2. Open the **SQL Editor** in your Neon dashboard.
+3. Paste and execute the contents of `schema.sql`.
+4. Copy your PostgreSQL connection string (`postgresql://user:pass@ep-xxxx.neon.tech/neondb?sslmode=require`).
+
+### Step 2: Push to GitHub
+1. Create a new GitHub repository (e.g. `refinecalc-app`).
+2. Commit all files in this project:
+   ```bash
+   git init
+   git add .
+   git commit -m "Initial commit for RefineCalc internal app"
+   git remote add origin <your-repo-url>
+   git push -u origin main
+   ```
+
+### Step 3: Deploy on Render
+1. Go to [Render.com](https://render.com) and click **New + > Web Service**.
+2. Connect your GitHub repository.
+3. Settings:
+   - **Environment**: `Node`
+   - **Build Command**: `npm install`
+   - **Start Command**: `node server.js`
+4. Under **Environment Variables**, add:
+   - `DATABASE_URL`: *(Your Neon Connection String)*
+   - `PORT`: `10000`
+5. Click **Create Web Service**. Your live URL will be ready in 1-2 minutes!
+
+## Customers, emailed quotations and history (version 3)
+
+New menu group **Customers & Quotations**: Customer Master, Create & Email Quotation, Quotation History, Rate History / Analysis, and (admin only) Activity Logs under the admin section. Your calculator, price lists and the old "Saved Quotes Log" work exactly as before.
+
+**Needs:** the Neon database (`DATABASE_URL`). The new tables are created automatically on the first start; you do not run any SQL. Without the database the old app works as before and the new screens say "needs the database".
+
+### Turn on sending email (3 steps)
+
+Sending is **off** until all of this is set, so nothing can be emailed by accident.
+
+1. Make a free account with an email service. Brevo (brevo.com) and Resend (resend.com) are supported. Add and verify the address you want quotations to come *from*, and create an **API key**. (Menu names change from time to time; look for "Senders" and "API keys".)
+2. In Render > Environment add:
+
+| Variable | What it is |
+|---|---|
+| `EMAIL_PROVIDER` | `brevo` or `resend` |
+| `EMAIL_API_KEY` | the API key from step 1. It lives only on the server; the web page never sees it |
+| `EMAIL_FROM_ADDRESS` | the verified sender address, for example `quotes@yourcompany.com` |
+| `EMAIL_FROM_NAME` | optional, the name customers see, for example `Goverdhan Energy & Petrochemicals` |
+| `EMAIL_REPLY_TO` | optional, where customer replies should go |
+| `EMAIL_BCC` | optional, an internal address that gets a hidden copy of every quotation |
+| `EMAIL_MAX_PER_HOUR` | optional safety limit, default `60` |
+| `SITE_PASSWORD` | **required for sending** (see the optional settings below). Without it anyone who finds the web address could send email from your address, so the server refuses |
+| `APP_TIMEZONE_OFFSET` | optional, default `+05:30`; decides the year in `QT-2026-00001` and "this month" |
+
+3. Save, let Render redeploy, then send **one test quotation to yourself** before using it with customers.
+
+Tip: a company-domain sender (with the service's SPF/DKIM setup) reaches inboxes far more reliably than a free Gmail/Yahoo address.
+
+### How to use it
+
+1. **Customer Master**: add each customer once (name/company, contact person, mobile, email, billing address, city, state, GST, type, notes). The app warns before you create a customer that looks like one you already have, and refuses a GST number that exists already.
+2. **Create & Email Quotation**: in the calculator, click *Pick customer* (or *New*), then calculate as usual. A panel shows the **best 3 refineries**; click *Review & email*. Tick or untick refineries (up to 5), edit subject and message, check the exact preview, then press *Send* and confirm. Nothing is ever sent without that second confirmation.
+3. **Quotation History**: every quotation with its number, customer, refineries and exact rates, sent date/time, who sent it, status (Draft / Sent / Failed / Revised) and the saved email copy. Use *Resend*, *Revise* (makes a new numbered quotation and marks the old one Revised) or *PDF*.
+4. **Customer profile** (open a customer): full timeline with filters for date, product, refinery, employee and status, and internal remarks per quotation.
+5. **Rate History / Analysis**: pick a customer and product to see lowest / highest / latest rates, changes since the last quotation, and a chart. Reference only; it never changes how prices are calculated.
+6. **Activity Logs** (admin): who created, edited, emailed or revised what. Entries cannot be changed or deleted from the app.
+
+## Uploading a price list (Excel, CSV, PDF or a picture)
+
+Master File → **Upload file** (or drag a file onto the rates box). Accepted: `.xlsx`, `.xls`, `.csv`, `.tsv`, `.txt`, `.pdf`, and pictures (`.png`, `.jpg`, `.webp`, `.bmp`, `.gif`). You get the **Check these prices** screen first, showing **Basic | Refinery discount | Our price**; nothing is saved until you click **Save these rates**. Admin only.
+
+- **The discount must be in the file**: a *Discount* column, or a *Net price* column (the app works out Basic − Net). If neither is found, the amber note says so and our price equals the basic price.
+- PDFs with real text (saved from Excel or Word) are read by layout. Scanned PDFs and pictures are read with text recognition (OCR); this needs an internet connection the first time (the reader is loaded from jsDelivr, or from `public/vendor/tesseract/tesseract.min.js` if you add it) and can misread digits, so compare the preview with the original.
+- The reader files for PDFs are in `public/vendor/pdfjs/`. Commit that folder to GitHub with the rest of the app.
+- **Calculator inputs:** Margin (added) and Customer Discount (taken off) are two separate optional cards. Credit days: empty = the default, 0 or the **Cash** button = a cash sale (no credit cost).
+- **Manual price entry** lists each product once with all its refineries under it.
+- **Several dates in one sheet** (a "Basic Price | Discount" pair under each date, e.g. 16 Sep … 1 Dec): every date is saved as its own revision and the **newest date is the current price**. If a refinery has no price in the newest date, its last price is still used, with a visible warning (*No new price in the 01 Dec revision. Using ₹… from 16 Sep*). A "–" in the Discount column means "no new discount": shown as "–", worked out with the last discount given. In the editor an empty discount box means "–", and 0 means no discount.
+- A price list written as a circular (a line saying *EFF. 16.11.2026*, then a table with refinery, product, basic, discount) is understood directly. Other layouts go through the advanced column mapper under **Show advanced options**.
+
+## Each user's own customers (version 3.3)
+
+Sales users see only the customers they created, and the quotations, emails and rate history of those customers. The Admin sees everyone's, with an **Owner** column and filter, and can move a customer to another user (**Change owner**). Customers created before this version belong to whoever created them; ones with no known creator show as **Unassigned** (Admin only) until the Admin assigns them. Two users may each keep their own copy of the same company.
+
+How it works: sign-in returns a signed ticket (`auth.js`); the page sends it in the `X-Session-Token` header; the server checks it on every request. Everyone signs in once more after deploying this version. Deploy **all** files, including the new `auth.js`.
+
+## Refineries and duplicates (version 3.7)
+
+A refinery is one company in one city. A sheet cell like "Mumbai, Maharashtra" makes **one** refinery (Mumbai); the state is only a note. RIL / Reliance Industries, HPC / HPCL and Vizag / Visakhapatnam count as the same.
+
+Existing repeats that are clearly the same refinery (same company and city, a state-named entry when the company has only one city there, odd spellings of a company name) are **merged automatically** when an editor or admin opens the app, with a green "Cleaned automatically" banner and an **Undo** button (version 3.7.1). Unclear ones (for example HPCL (Maharashtra) when HPCL has both Mumbai and Pune) stay for **Master File -> Refineries -> Fix duplicate refineries**: check the suggested merges and press the button. All saved prices move to the refinery you keep. You can undo right after.
+
+A refinery is always named after its **town**, never a state. A price that is left on a refinery that no longer exists (it used to show in small letters in the price editor, e.g. *bpcl-gujarat*) is moved to the right refinery automatically (version 3.7.2); if the app cannot tell, it shows the refinery name with an amber "not in refinery list" mark and **Fix duplicate refineries** lets you choose.
+
+Every product shows a small vial in its real liquid colour (amber LDO, straw HSD, clear solvents, black furnace oil and bitumen). It moves gently and stays still if your device is set to reduce motion.
+
+## Optional settings (added in the security update)
+
+Add these under **Environment Variables** in Render. None of them is required; the app works as before without them.
+
+| Variable | What it does |
+|---|---|
+| `SITE_PASSWORD` | **Recommended.** Puts a password in front of the whole site (page, data and live sync). Browsers show their normal user name / password box once. Share the password only with your team. |
+| `SITE_USER` | Optional. If set, the box must also have this exact user name. If empty, any user name is accepted and only the password is checked. |
+| `CORS_ORIGINS` | Optional. Your site address, for example `https://refinecalc.onrender.com`. Other websites can then no longer call the data API from a browser. Separate several addresses with commas. |
+| `EXTRA_STORAGE_KEYS` | Only needed if a future version of the page saves a new kind of data. Comma-separated key names the server should accept. |
+| `BODY_LIMIT` | Largest save the server accepts. Default `15mb` (it was 50 MB). |
+| `SESSION_SECRET` | **Recommended.** Long random text that signs sign-in tickets. If not set, a key derived from `DATABASE_URL` / `SITE_PASSWORD` is used (changing the Neon password then signs everyone out once). |
+| `RECOVERY_PIN` | Optional. Replaces the built-in Master Recovery Keys used by *Forgot password*. Checked on the server. |
+| `DB_SSL_STRICT` | Set to `true` to also verify Neon's security certificate. Off by default; turn it on, redeploy, and check that saving still works. |
+
+See `CHANGES.md` for everything that changed and what was left alone.

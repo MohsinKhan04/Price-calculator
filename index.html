@@ -6884,6 +6884,7 @@ function viewRefineries(passedHost) {
           ${canEdit && brandGroups.length > 0 ? `<button type="button" id="btn-fix-dupes" class="btn btn-sm ${dupN ? "" : "btn-ghost"}" ${dupN ? 'style="background:#fffbeb;border-color:#fcd34d;color:#78350f;font-weight:700"' : ""}>🧹 ${dupN ? `Fix duplicate refineries (${dupN})` : "Check for duplicates"}</button>` : ""}
           ${brandGroups.length > 0 ? `<button type="button" id="btn-delete-all-sources" class="btn btn-sm btn-ghost text-rose-600 border-rose-200 hover:bg-rose-50">🗑️ Delete All Refineries (${brandGroups.length})</button>` : ""}
           <button type="button" id="btn-upload-refineries-step2" class="btn btn-sm btn-ghost">⬆ Upload Refineries (.xlsx)</button>
+          <button type="button" id="btn-show-add-depot-top" class="btn btn-sm btn-primary">🏬 Add Depot</button>
           <button type="button" id="btn-toggle-catalog-drawer" class="btn btn-sm ${rm.showCatalogDrawer ? 'btn-primary' : 'btn-ghost'}">
             📦 Central Product Catalogue (${namedProds.length})
           </button>
@@ -7371,7 +7372,7 @@ function viewRefineries(passedHost) {
         <button type="button" data-depot-rm-prod class="btn btn-sm btn-ghost text-rose-600 text-xs" aria-label="Remove product row">✕</button>
       </div>`;
     const depotHtml = !canEdit ? "" : (rm.showAddDepot ? `
-      <div class="mt-4 border border-indigo-200 bg-indigo-50/70 rounded-xl p-4">
+      <div id="depot-panel" class="mt-4 border border-indigo-200 bg-indigo-50/70 rounded-xl p-4">
         <div class="font-bold text-xs text-indigo-950 uppercase tracking-wider mb-3">Add Depot — products, prices &amp; transport rate</div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
@@ -7430,6 +7431,11 @@ function viewRefineries(passedHost) {
     `;
 
     $("#btn-show-add-depot")?.addEventListener("click", () => { rm.showAddDepot = true; viewRefineries(); });
+    $("#btn-show-add-depot-top")?.addEventListener("click", () => {
+      rm.showAddDepot = true;
+      viewRefineries();
+      $("#depot-panel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
     $("#btn-cancel-depot")?.addEventListener("click", () => { rm.showAddDepot = false; viewRefineries(); });
     $("#btn-depot-add-prod")?.addEventListener("click", () => {
       $("#depot-prod-rows")?.insertAdjacentHTML("beforeend", depotProdRowHtml());

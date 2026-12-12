@@ -3610,7 +3610,9 @@ function inferProductUnit(prodName, rawUnit = "") {
 }
 
 function extractCleanCityFromRefineryName(refName, rawLoc = "") {
-  if (rawLoc && norm(rawLoc) !== norm(refName)) return String(rawLoc).trim();
+  const loc = String(rawLoc || "").trim();
+  // a state is not a place: the town has to come from the refinery's own name or the sheet's city column
+  if (loc && norm(loc) !== norm(refName) && !splitLocationCities(loc).stateOnly) return loc;
   const s = String(refName || "").trim();
   const words = s.split(/[\s,/-]+/).filter(Boolean);
   for (const w of words) {
@@ -3619,8 +3621,8 @@ function extractCleanCityFromRefineryName(refName, rawLoc = "") {
     }
   }
   const stripped = s.replace(/\b(IOCL|BPCL|HPCL|HPC|BPC|IOC|RIL|RELIANCE|NAYARA|CPCL|MRPL|HMEL|ONGC|REFINERY|DEPOT|TERMINAL)\b/gi, "").trim();
-  if (stripped) return stripped;
-  return rawLoc || s;
+  if (stripped && !splitLocationCities(stripped).stateOnly) return stripped;
+  return "";
 }
 
 // Automatically heal any products that were wrongly defaulted to "White liquid" and group refinery products/locations cleanly
@@ -3742,7 +3744,12 @@ function splitLocationCities(raw) {
     if (c && !out.cities.some(x => x.toLowerCase() === c.toLowerCase())) out.cities.push(c);
   }
   out.state = states[0] || "";
-  if (!out.cities.length && parts.length) { out.cities.push(prettyCity(parts[0])); out.stateOnly = true; out.state = stateOfToken(parts[0]); }
+  // A state ("Gujarat") is not a place: it is kept as a note only, never used as the refinery's city.
+  if (!out.cities.length && parts.length) {
+    const st = stateOfToken(parts[0]);
+    if (st) { out.stateOnly = true; out.state = st; }
+    else out.cities.push(prettyCity(parts[0]));
+  }
   return out;
 }
 const CITY_SYN = {
@@ -3768,15 +3775,6 @@ const BRAND_KEYS = [
 ];
 const BRAND_DISPLAY = { bpcl: "BPCL", hpcl: "HPCL", iocl: "IOCL", ril: "RIL", hmel: "HMEL", cpcl: "CPCL", mrpl: "MRPL", nrl: "NRL", ongc: "ONGC" };
 const BRAND_CANON = new Set(["BPCL", "HPCL", "IOCL", "RIL", "HMEL", "CPCL", "MRPL", "NRL", "ONGC", "NAYARA", "NAYARA ENERGY"]);
-// Where a company's refinery / loading point really is, per state. Used only when something is named after a STATE ("HPCL (Maharashtra)",
-// "bpcl-gujarat") so it can be put on the real town. Only states with exactly ONE such town are listed (RIL in Gujarat has two, so it is left out).
-const REFINERY_TOWN = {
-  iocl: { "Gujarat": "Koyali", "Uttar Pradesh": "Mathura", "Haryana": "Panipat", "West Bengal": "Haldia", "Bihar": "Barauni", "Odisha": "Paradip", "Chhattisgarh": "Raipur" },
-  bpcl: { "Maharashtra": "Mumbai", "Kerala": "Kochi", "Madhya Pradesh": "Bina" },
-  hpcl: { "Maharashtra": "Mumbai", "Andhra Pradesh": "Visakhapatnam", "Rajasthan": "Barmer", "Chhattisgarh": "Raipur" },
-  nayara: { "Gujarat": "Vadinar" }, mrpl: { "Karnataka": "Mangalore" }, nrl: { "Assam": "Numaligarh" }, hmel: { "Punjab": "Bathinda" }
-};
-const knownTown = (bk, state) => (REFINERY_TOWN[bk] && REFINERY_TOWN[bk][state]) || "";
 function brandKeyOf(str) {
   const t = " " + String(str || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
   for (const [k, al] of BRAND_KEYS) if (al.some(a => t.includes(" " + a + " "))) return k;
@@ -3789,13 +3787,14 @@ function parseSupplyPoint(refName, locName) {
   const cleanRef = String(refName || "").replace(/\s+/g, " ").trim();
   const rawLoc = cleanRef ? extractCleanCityFromRefineryName(cleanRef, locName) : "";
   const sp = splitLocationCities(rawLoc);
-  const city = sp.cities[0] || "";
+  const city = sp.stateOnly ? "" : (sp.cities[0] || "");   // a state is never used as the city
   const cityWords = new Set();
   sp.cities.forEach(c => c.toLowerCase().split(/[^a-z0-9]+/).forEach(w => { if (w.length >= 3) cityWords.add(w); }));
   const refTxt = stripBrackets(cleanRef).replace(/\b(madhya pradesh|tamil nadu|andhra pradesh|west bengal|uttar pradesh|himachal pradesh)\b/gi, " ");
   const words = refTxt.split(/[\s,/-]+/).filter(Boolean).filter(w => !cityWords.has(w.toLowerCase()) && !stateOfToken(w) && !LEGACY_CITY_RX.test(w));
   const brand = shortBrand(words.join(" ").trim() || stripBrackets(cleanRef));
-  return { cleanRef, brand, bkey: brandKeyOf(brand), city, ckey: city ? canonCityKey(city) : "", state: sp.state, stateOnly: sp.stateOnly, refHasPlace: words.length < refTxt.split(/[\s,/-]+/).filter(Boolean).length };
+  const locState = splitLocationCities(locName).state;   // the sheet's state column, kept as a note only
+  return { cleanRef, brand, bkey: brandKeyOf(brand), city, ckey: city ? canonCityKey(city) : "", state: sp.state || locState, stateOnly: sp.stateOnly, refHasPlace: words.length < refTxt.split(/[\s,/-]+/).filter(Boolean).length };
 }
 const srcCityOf = s => {
   const loc = s && (s.loading || (s.locations && s.locations[0]));
@@ -3844,7 +3843,7 @@ function ensureSourceInCatalog(C, refName, locName, prodId) {
   }
   if (!s) {
     s = {
-      id: sourceIdFor(`${brand}-${city || uid().slice(0, 4)}`),
+      id: sourceIdFor(`${brand}-${city || sp.state || uid().slice(0, 4)}`),
       brandName: brand,
       company: brand.split(/\s+/)[0] || "Refinery",
       name: fullName,
@@ -3917,7 +3916,7 @@ function findRefineryDuplicates() {
   const ids = real.map(refineryIdentity);
   const buckets = new Map();
   ids.forEach(x => {
-    const k = x.bkey + "|" + (x.stateOnly ? "~" + x.state : x.ckey);
+    const k = x.bkey + "|" + (x.stateOnly || !x.ckey ? "~" + x.state : x.ckey);   // no town: grouped by its state
     if (!buckets.has(k)) buckets.set(k, []);
     buckets.get(k).push(x);
   });
@@ -3927,27 +3926,21 @@ function findRefineryDuplicates() {
   const company = arr => (BRAND_KEYS.some(([k]) => k === arr[0].bkey) ? ({ nayara: "Nayara" }[arr[0].bkey] || arr[0].bkey.toUpperCase()) : srcBrandOf(arr[0].s));
   for (const arr of buckets.values()) {
     const f = arr[0];
-    if (f.stateOnly) {
+    if (f.stateOnly || !f.ckey) {
+      // an entry with no town of its own: only the towns that are really in your list can be offered.
+      // Nothing is guessed from the state name — with more than one town the choice stays yours.
       const cands = (cityBuckets[f.bkey] || []).filter(b => f.state && b.some(x => x.states.includes(f.state))).map(b => bestSource(b.map(x => x.s)));
       if (cands.length) {
-        let bestT = bestSource(cands), safe = cands.length === 1;
-        if (!safe) {
-          // several towns of this company in the state: the company's real refinery town is the one the state name stands for (HPCL + Maharashtra = Mumbai)
-          const town = knownTown(f.bkey, f.state);
-          const hit = town ? cands.filter(c => canonCityKey(srcCityOf(c).cities[0] || "") === canonCityKey(town)) : [];
-          if (hit.length === 1) { bestT = hit[0]; safe = true; }
-        }
-        res.groups.push({ gid: "g" + (n++), kind: "state", title: `${company(arr)}: prices saved under the state name "${f.city}"`,
-          reason: `"${f.city}" is a state, not a refinery. Its prices belong to one of the ${f.state} refineries below.`, members: arr.map(x => x.s.id), targets: cands.map(c => c.id), target: bestT.id, safe });
+        const bestT = bestSource(cands), safe = cands.length === 1;
+        res.groups.push({ gid: "g" + (n++), kind: "state", title: `${company(arr)}: no town set${f.state ? ` (${f.state})` : ""}`,
+          reason: `This line is not tied to a town, and "${f.state || "the state"}" is a state, not a place. Choose the refinery it belongs to below.`, members: arr.map(x => x.s.id), targets: cands.map(c => c.id), target: bestT.id, safe });
         continue;
       }
-      const town = knownTown(f.bkey, f.state);
-      if (town && arr.length === 1) { res.renames.push({ id: arr[0].s.id, bk: f.bkey, state: f.state, city: town, from: arr[0].s.name }); continue; }
     }
     if (arr.length > 1) {
       const bestT = bestSource(arr.map(x => x.s));
       res.groups.push({ gid: "g" + (n++), kind: "same", title: `${company(arr)} — ${f.city || "(no city)"}`,
-        reason: `${arr.length} entries for the same refinery`, members: arr.map(x => x.s.id), targets: arr.map(x => x.s.id), target: bestT.id, safe: true });
+        reason: `${arr.length} entries for the same refinery`, members: arr.map(x => x.s.id), targets: arr.map(x => x.s.id), target: bestT.id, safe: !!f.ckey });
     }
   }
   // the same company written in different ways (RIL / Reliance Industries / RIL MH HAZIRA) shows as separate companies
@@ -4030,10 +4023,9 @@ function resolveOrphan(o) {
   const byCity = new Map();
   ids.filter(x => !x.stateOnly && x.ckey && x.states.includes(p.state)).forEach(x => { if (!byCity.has(x.ckey)) byCity.set(x.ckey, []); byCity.get(x.ckey).push(x.s); });
   const cands = [...byCity.values()].map(bestSource);
-  const town = knownTown(p.bkey, p.state);
+  // only a town that is already in your list can be used; nothing is guessed from the state name
   if (cands.length === 1) return { target: cands[0] };
-  if (cands.length > 1) { const hit = town ? cands.filter(c => canonCityKey(srcCityOf(c).cities[0] || "") === canonCityKey(town)) : []; return hit.length === 1 ? { target: hit[0] } : {}; }
-  return town ? { create: { bk: p.bkey, city: town, state: p.state } } : {};
+  return {};
 }
 function findOrphanPrices() {
   return orphanPriceIds().map(o => {
@@ -4098,7 +4090,7 @@ function renameRefineryBrand(bk, target, onlyIf) {
     if (s._companyPlaceholder) return;
     const b = srcBrandOf(s).trim();
     if (brandKeyOf(b) !== bk || b === target || (onlyIf && !onlyIf(b))) return;
-    const city = srcCityOf(s).cities[0] || String(s.loading || "");
+    const city = srcCityOf(s).cities[0] || "";   // a state is not a city
     s.aliases = [...new Set([...(s.aliases || []), String(s.name || "").toUpperCase()].filter(Boolean))];
     s.brandName = target;
     s.company = target.split(/\s+/)[0] || target;
@@ -4370,7 +4362,7 @@ function autoHealCatalogAndRoutes() {
     for (const s of S.catalog.sources) {
       const brand = getSourceBrandName(s);
       let rawLocs = getRefineryLocations(s).map(l => norm(l) === norm(s.name) ? extractCleanCityFromRefineryName(s.name, l) : l).map(stripBrackets).filter(Boolean);
-      { const nonState = rawLocs.filter(l => !stateOfToken(l)); if (nonState.length && nonState.length < rawLocs.length) rawLocs = nonState; }
+      rawLocs = rawLocs.filter(l => !stateOfToken(l));   // a state is not a place, so it never becomes a refinery city
 
       if (rawLocs.length > 1) {
         // Split into 1 record per location under the same brandName
@@ -4394,16 +4386,24 @@ function autoHealCatalogAndRoutes() {
         });
         changed = true;
       } else {
-        const singleLoc = rawLocs[0] || String(s.loading || "").trim();
+        const singleLoc = rawLocs[0] || "";
         const cleanLoc = singleLoc ? (singleLoc.charAt(0).toUpperCase() + singleLoc.slice(1)) : "";
-        const desiredName = cleanLoc ? formatSupplyPointDisplayName(brand, cleanLoc) : (s.name || brand);
+        const oldLocs = getRefineryLocations(s);
+        const locsOnlyStates = !cleanLoc && oldLocs.length > 0 && oldLocs.every(l => stateOfToken(stripBrackets(String(l))));
+        const desiredName = cleanLoc ? formatSupplyPointDisplayName(brand, cleanLoc) : brand;
         if (!s.brandName) { s.brandName = brand; changed = true; }
         if (cleanLoc && (s.loading !== cleanLoc || (s.locations || []).length !== 1)) {
           s.loading = cleanLoc;
           s.locations = [cleanLoc];
           changed = true;
+        } else if (locsOnlyStates) {
+          // the entry only had a state as its location: the state stays in its own field, it is not a city
+          s.aliases = [...new Set([...(s.aliases || []), String(s.name || "").toUpperCase()].filter(Boolean))];
+          s.loading = "";
+          s.locations = [];
+          changed = true;
         }
-        if (desiredName && s.name !== desiredName && cleanLoc) {
+        if (desiredName && s.name !== desiredName && (cleanLoc || locsOnlyStates)) {
           s.name = desiredName;
           changed = true;
         }
@@ -7011,8 +7011,9 @@ function viewRefineries(passedHost) {
                   : activeCount > 0;
                 const isEditing = rm.editingCompanyKey === grp.brandKey && canEdit;
                 const citiesPreview = realItems.map(it => {
-                  const c = (it.s.loading || (it.s.locations && it.s.locations[0]) || it.s.name || "").trim();
+                  const c = srcCityOf(it.s).cities[0] || "";   // only a town is shown, never a state
                   const st = (it.s.state || inferStateForCity(c)).trim();
+                  if (!c) return _safeBrandName(it.s) || "Refinery";
                   return st ? `${c} (${st})` : c;
                 }).filter(Boolean);
 
@@ -7121,9 +7122,10 @@ function viewRefineries(passedHost) {
           ` : `
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               ${realRefineries.map(({ s }) => {
-                const city = (s.loading || (s.locations && s.locations[0]) || "").trim() || s.name || "Location";
+                const city = srcCityOf(s).cities[0] || "";   // only a town is shown, never a state
+                const cityLabel = city || _safeBrandName(s) || "Refinery";
                 const state = (s.state || inferStateForCity(city)).trim();
-                const refTitle = (s.refineryName || `${selectedCompany.brandName} (${city})`).trim();
+                const refTitle = (s.refineryName || (city ? `${selectedCompany.brandName} (${city})` : selectedCompany.brandName)).trim();
                 const isRefActive = s.active !== false;
                 const isEditingRef = rm.editingRefineryId === s.id && canEdit;
                 const assignedPids = _safeRefineryProducts(s).filter(pid => P[pid] && (P[pid].name || "").trim());
@@ -7165,7 +7167,7 @@ function viewRefineries(passedHost) {
                         <div class="flex items-start justify-between gap-2">
                           <div>
                             <div class="text-base font-bold text-slate-900">
-                              ${esc(city)}${state ? ` <span class="text-slate-400 font-normal">—</span> <span class="text-slate-600 font-medium">${esc(state)}</span>` : ""}
+                              ${esc(cityLabel)}${state ? ` <span class="text-slate-400 font-normal">—</span> <span class="text-slate-600 font-medium">${esc(state)}</span>` : ""}
                             </div>
                             <div class="text-xs text-slate-500 mt-0.5">${esc(refTitle)}</div>
                           </div>
@@ -7176,7 +7178,7 @@ function viewRefineries(passedHost) {
 
                         <div class="mt-3 pt-2.5 border-t border-slate-100">
                           <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-                            Products at ${esc(city)} (${availCount} Available)
+                            Products at ${esc(cityLabel)} (${availCount} Available)
                           </div>
                           ${assignedPids.length === 0 ? `
                             <span class="text-xs italic text-slate-400">No products assigned yet</span>
@@ -7217,7 +7219,8 @@ function viewRefineries(passedHost) {
       `;
     } else if (selectedCompany && selectedRefineryItem) {
       const s = selectedRefineryItem.s;
-      const city = (s.loading || (s.locations && s.locations[0]) || "").trim() || s.name || "Location";
+      const city = srcCityOf(s).cities[0] || "";   // only a town is shown, never a state
+      const cityLabel = city || _safeBrandName(s) || "Refinery";
       const state = (s.state || inferStateForCity(city)).trim();
       const assignedPids = _safeRefineryProducts(s).filter(pid => P[pid] && (P[pid].name || "").trim());
       const unassignedProds = namedProds.filter(p => !assignedPids.includes(p.id));
@@ -7234,14 +7237,14 @@ function viewRefineries(passedHost) {
               <div>
                 <div class="flex items-center gap-2">
                   <h3 class="text-base font-bold text-slate-900">
-                    ${esc(selectedCompany.brandName)} — ${esc(city)}${state ? ` (${esc(state)})` : ""}
+                    ${esc(selectedCompany.brandName)} — ${esc(cityLabel)}${state ? ` (${esc(state)})` : ""}
                   </h3>
                   <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${s.active !== false ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-200 text-slate-600'}">
                     ${s.active !== false ? 'Active' : 'Inactive'}
                   </span>
                 </div>
                 <p class="text-xs text-slate-500 mt-0.5">
-                  Products assigned below apply <b>only</b> to <b>${esc(selectedCompany.brandName)} — ${esc(city)}</b>. Removing or editing a product here does not affect any other refinery.
+                  Products assigned below apply <b>only</b> to <b>${esc(selectedCompany.brandName)} — ${esc(cityLabel)}</b>. Removing or editing a product here does not affect any other refinery.
                 </p>
               </div>
             </div>
@@ -7254,7 +7257,7 @@ function viewRefineries(passedHost) {
             <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 mb-5">
               <div class="flex items-center justify-between mb-2">
                 <div class="font-bold text-xs text-indigo-950 uppercase tracking-wider">
-                  Add Product to ${esc(selectedCompany.brandName)} — ${esc(city)}
+                  Add Product to ${esc(selectedCompany.brandName)} — ${esc(cityLabel)}
                 </div>
                 <button type="button" id="btn-cancel-add-product" class="text-xs text-slate-500 hover:text-slate-800">✕ Close</button>
               </div>
@@ -7273,7 +7276,7 @@ function viewRefineries(passedHost) {
                 </div>
                 <div class="flex items-center gap-2">
                   <button type="button" id="btn-confirm-add-product" class="btn btn-sm btn-primary flex-1 justify-center" ${filteredUnassigned.length === 0 ? "disabled" : ""}>
-                    ＋ Add to ${esc(city)}
+                    ＋ Add to ${esc(cityLabel)}
                   </button>
                 </div>
               </div>
@@ -7295,7 +7298,7 @@ function viewRefineries(passedHost) {
 
           ${assignedPids.length === 0 ? `
             <div class="text-center py-10 text-slate-400 text-sm border border-dashed border-slate-200 rounded-xl">
-              No products assigned to <b>${esc(selectedCompany.brandName)} — ${esc(city)}</b> yet.<br/>
+              No products assigned to <b>${esc(selectedCompany.brandName)} — ${esc(cityLabel)}</b> yet.<br/>
               Click <b>+ Add Product</b> above to assign products to this refinery.
             </div>
           ` : `
@@ -7314,7 +7317,7 @@ function viewRefineries(passedHost) {
                           <span class="text-xs font-normal text-slate-500 ml-1">(${esc(prod.unit || "MT")})</span>
                         </div>
                         <div class="text-xs text-slate-500">
-                          ${esc(selectedCompany.brandName)} — ${esc(city)}${state ? `, ${esc(state)}` : ""}
+                          ${esc(selectedCompany.brandName)} — ${esc(cityLabel)}${state ? `, ${esc(state)}` : ""}
                         </div>
                       </div>
                     </div>
@@ -7322,7 +7325,7 @@ function viewRefineries(passedHost) {
                     <div class="flex flex-wrap items-center gap-3">
                       <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1">
                         <span class="text-[11px] font-semibold text-slate-500">Basic ₹/${esc(prod.unit || "MT")}:</span>
-                        <input type="number" step="1" data-ref-basic-pid="${esc(pid)}" value="${prRow.basic ?? ""}" placeholder="Rate at ${esc(city)}" class="input input-sm w-28 font-mono text-right bg-white" ${!canEdit ? "disabled" : ""} />
+                        <input type="number" step="1" data-ref-basic-pid="${esc(pid)}" value="${prRow.basic ?? ""}" placeholder="Rate at ${esc(cityLabel)}" class="input input-sm w-28 font-mono text-right bg-white" ${!canEdit ? "disabled" : ""} />
                       </div>
                       <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1">
                         <span class="text-[11px] font-semibold text-slate-500" title="Discount the refinery gives us. Our price = basic − discount">Refinery discount ₹:</span>
@@ -8166,6 +8169,9 @@ function extractSheetDataWithMapping(sheetRows, headerIdx, colMap, defaultDate) 
   const dataRows = sheetRows.slice(headerIdx + 1);
   const textGrid = Array.isArray(sheetRows.__text) ? sheetRows.__text : null;      // the sheet as Excel displays it (used to see dashes)
   const idxOf = f => colMap.findIndex(m => m.field === f);
+  // Several columns can be a location ("Source-Location" and "Ex.Locations"): the first one is used,
+  // the others name the town when the first one only has a state.
+  const locCols = colMap.map((m, i) => m.field === "location" ? i : -1).filter(i => i >= 0);
 
   const iRef = idxOf("refinery");
   const iLoc = idxOf("location");
@@ -8217,7 +8223,15 @@ function extractSheetDataWithMapping(sheetRows, headerIdx, colMap, defaultDate) 
     if (/^(total|grand total|sub total|average|note:|terms)/i.test(firstCell)) continue;
 
     const rawRef = iRef >= 0 ? String(r[iRef] ?? "").trim() : "";
-    const rawLoc = iLoc >= 0 ? String(r[iLoc] ?? "").trim() : "";
+    let rawLoc = iLoc >= 0 ? String(r[iLoc] ?? "").trim() : "";
+    // "Gujarat" is a state, not a town: when the same row's other location column names the town
+    // ("Vadinar, Gujarat"), use that instead, so a refinery is never named after a state.
+    if (rawLoc && splitLocationCities(rawLoc).stateOnly) {
+      const alt = locCols.filter(j => j !== iLoc)
+        .map(j => String(r[j] ?? "").trim())
+        .find(v => { const sp = splitLocationCities(v); return sp.cities.length && !sp.stateOnly; });
+      if (alt) rawLoc = alt;
+    }
     const rawDel = iDel >= 0 ? String(r[iDel] ?? "").trim() : "";
     const rawProd = iProd >= 0 ? String(r[iProd] ?? "").trim() : "";
     const rawUnit = iUnit >= 0 ? String(r[iUnit] ?? "").trim().toUpperCase() : "";
@@ -8255,7 +8269,7 @@ function extractSheetDataWithMapping(sheetRows, headerIdx, colMap, defaultDate) 
       for (const pItem of (prodList.length ? prodList : ["Standard Product"])) {
         extracted.rateRows.push({
           refName: effRef || "General Refinery",
-          locName: effLoc || extractCleanCityFromRefineryName(effRef, ""),
+          locName: effLoc && !splitLocationCities(effLoc).stateOnly ? effLoc : extractCleanCityFromRefineryName(effRef, effLoc),
           prodName: pItem,
           unit: inferProductUnit(pItem, rawUnit),
           cls: inferProductType(pItem, rawType),

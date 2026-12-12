@@ -613,8 +613,8 @@
       <!-- TAB 3: FORGOT / RESET PASSWORD FORM -->
       <form id="form-gate-forgot" hidden class="space-y-3.5">
         <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 text-xs space-y-1">
-          <div><b>Forgot your password?</b> Enter your Gmail/username and your new password below:</div>
-          <div class="text-[11px] text-indigo-800">• <b>Admin Instant Reset:</b> Enter the Master Recovery Key to reset and log in immediately.<br>• <b>Team Member Reset:</b> Leave Recovery Key blank to send a 1-click password reset request to Admin.</div>
+          <div><b>Forgot your password?</b> Enter your Gmail/username below.</div>
+          <div class="text-[11px] text-indigo-800">• <b>Admin Instant Reset:</b> Enter the Master Recovery Key and a new password to reset and log in immediately.<br>• <b>Team Member Reset:</b> Leave the Recovery Key blank to send a request to your Admin — they will set a new password for you.</div>
         </div>
         <div class="field">
           <label class="lbl" for="gate-forgot-email">Your Gmail Address or Username</label>
@@ -1239,7 +1239,14 @@ async function pushKeyToNeon(k, val) {
     });
     ok = res.ok;
     if (!res.ok) retryable = res.status >= 500;
-    if (res.ok) cloudConnected = true;
+    if (res.ok) {
+      cloudConnected = true;
+      // The server stores only a hash. The browser does not need to keep the password it just sent either.
+      if (k === "users") {
+        S.users = (S.users || []).map(u => { const { password, requestedNewPassword, ...rest } = u; return rest; });
+        saveLocal("users", S.users);
+      }
+    }
     return res.ok;
   } catch (e) {
     return false;
@@ -1982,11 +1989,10 @@ async function handleForgotPasswordSubmission(identifier, newPassword, recoveryP
   const cleanPass = String(newPassword || "").trim();
   const cleanPin = String(recoveryPin || "").trim();
   if (!cleanId) return { ok: false, error: "Please enter your Gmail address or username." };
-  if (cleanPass.length < 4) return { ok: false, error: "New password must be at least 4 characters." };
-
   S.users = S.users || [];
   // The Master Recovery Key is checked by the server now (it is no longer written inside this page)
   if (cleanPin) {
+    if (cleanPass.length < 4) return { ok: false, error: "New password must be at least 4 characters." };
     try {
       const rr = await apiRequest("/api/auth/recover", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier: cleanId, newPassword: cleanPass, pin: cleanPin }), timeoutMs: 70000 });
       const jj = await rr.json().catch(() => ({}));
@@ -2006,19 +2012,16 @@ async function handleForgotPasswordSubmission(identifier, newPassword, recoveryP
       return { ok: false, error: "Could not reach the server. It may be waking up (Render's free plan sleeps): wait a minute and try again." };
     }
   }
-  const u = findMatchingUserAccount(cleanId);
-  if (!u) {
-    return { ok: false, error: "No account found with that Gmail/username. Use the 'Sign Up' tab to request a new account." };
+  // Otherwise queue the request for the Admin to approve. No password is sent: the Admin sets one when approving, so
+  // nobody can pick a password for somebody else's account. The account list stays on the server.
+  try {
+    const rr = await apiRequest("/api/auth/reset-request", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier: cleanId }), timeoutMs: 70000 });
+    const jj = await rr.json().catch(() => ({}));
+    if (rr.ok && jj.success) return { ok: true, instant: false, user: null };
+    return { ok: false, error: jj.error || ([502, 503, 504].includes(rr.status) ? "The server is still starting up. Please wait a minute and try again." : "Could not send the request. Please try again.") };
+  } catch (e) {
+    return { ok: false, error: "Could not reach the server. It may be waking up (Render's free plan sleeps): wait a minute and try again." };
   }
-
-  // Otherwise queue Password Reset Request for Admin approval!
-  u.resetRequested = true;
-  u.requestedNewPassword = cleanPass;
-  u.resetRequestedAt = new Date().toISOString();
-  saveLocal("users", S.users);
-  await pushKeyToNeon("users", S.users);
-  updateSidebarStats();
-  return { ok: true, instant: false, user: u };
 }
 
 function signOutCurrentUser(reason) {
@@ -2265,21 +2268,8 @@ async function myId() {
 
 function initAuthState() {
   S.users = loadLocal("users", DEFAULT_USERS);
-  let mohsinAcc = S.users.find(u => (u.email || "").toLowerCase() === "dmegepl@gmail.com" || (u.username || "").toLowerCase() === "dmegepl");
-  if (!mohsinAcc) {
-    mohsinAcc = { id: "u-mohsin", username: "dmegepl", email: "dmegepl@gmail.com", password: "admin123", name: "Mohsin Khan", role: "admin", canEditMaster: true, canQuote: true, active: true, status: "approved" };
-    S.users.unshift(mohsinAcc);
-    saveLocal("users", S.users);
-  } else if (!loadLocal("dmegepl_pw_reset_v1", false)) {
-    mohsinAcc.password = "admin123";
-    mohsinAcc.role = "admin";
-    mohsinAcc.canEditMaster = true;
-    mohsinAcc.canQuote = true;
-    mohsinAcc.active = true;
-    mohsinAcc.status = "approved";
-    saveLocal("dmegepl_pw_reset_v1", true);
-    saveLocal("users", S.users);
-  }
+  // Accounts are never created or given a password inside the page: the server holds every account and checks each
+  // sign-in against a salted hash, so there is no built-in login to know.
   S.authSettings = loadLocal("authSettings", { allowQuickSwitch: false });
   syncUserNamesMap();
 
@@ -2962,6 +2952,7 @@ function renderGlobalAdminPendingBanner(pendUsers, resetUsers) {
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-1.5">
+          <input type="text" data-reset-pw="${idx}" placeholder="New password" autocomplete="new-password" class="px-2 py-1 rounded-lg border border-indigo-300 text-xs font-mono" style="min-width:150px">
           <button type="button" data-global-pwapprove="${idx}" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold cursor-pointer">✅ Approve New Password</button>
           <button type="button" data-global-pwreject="${idx}" class="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 text-xs font-bold cursor-pointer">✕ Dismiss</button>
         </div>
@@ -3007,7 +2998,11 @@ function renderGlobalAdminPendingBanner(pendUsers, resetUsers) {
     const idx = +btn.getAttribute("data-global-pwapprove");
     const u = S.users[idx];
     if (!u) return;
-    u.password = u.requestedNewPassword || u.password;
+    // The Admin chooses the new password (the person who asked never gets to pick one for somebody else's account)
+    const pwEl = document.querySelector(`[data-reset-pw="${idx}"]`);
+    const newPw = (pwEl?.value || "").trim();
+    if (newPw.length < 4) { toast("Type the new password to give this person (at least 4 characters)."); pwEl?.focus(); return; }
+    u.password = newPw;
     delete u.resetRequested;
     delete u.requestedNewPassword;
     u.updatedAtMs = Date.now();
@@ -3490,7 +3485,7 @@ function viewMap() {
           iconAnchor: [45, 14]
         });
         const m = L.marker(coords, { icon }).addTo(map);
-        m.bindPopup(`<b>🏭 ${esc(s.name)}</b><br>Location: ${esc(locs.join(", ") || s.loading)}<br>Products: ${esc(getRefineryProducts(s).join(", "))}`);
+        m.bindPopup(`<b>🏭 ${esc(s.name)}</b><br>Location: ${esc(locs.join(", ") || s.loading)}<br>Products: ${esc(_safeRefineryProducts(s).join(", "))}`);
         m.on("click", () => { ms.sourceId = s.id; viewMap(); });
         if (isSel) boundsPts.push(coords);
       });
@@ -6061,7 +6056,7 @@ function viewTransporters() {
                     <div class="flex items-center gap-1">
                       <span class="text-[11px] text-slate-400">🚚</span>
                       <input type="text" data-t="${ti}" data-v="${vi}" data-f="category" value="${esc(v.category)}" placeholder="20 KL Tanker" style="font-size:11.5px;padding:3px 6px;flex:1;min-width:0" ${dis}>
-                      <input type="number" step="any" data-t="${ti}" data-v="${vi}" data-f="capacity" value="${v.capacity ?? ""}" placeholder="Cap" style="width:56px;font-size:11.5px;padding:3px 5px" class="font-mono" ${dis}>
+                      <input type="number" step="any" data-t="${ti}" data-v="${vi}" data-f="capacity" value="${esc(v.capacity ?? "")}" placeholder="Cap" style="width:56px;font-size:11.5px;padding:3px 5px" class="font-mono" ${dis}>
                       <select data-t="${ti}" data-v="${vi}" data-f="unit" style="width:54px;font-size:11.5px;padding:3px 3px" ${dis}>
                         <option ${v.unit === "KL" ? "selected" : ""}>KL</option>
                         <option ${v.unit === "MT" ? "selected" : ""}>MT</option>
@@ -7901,6 +7896,10 @@ const SH = { rates: "Refinery rates", transport: "Transport rates", credit: "Cre
 async function downloadMaster() {
   if (!window.XLSX) { toast("Spreadsheet library didn't load. Please reload."); return; }
   const SM = srcMap(), P = prodMap(), T = trMap(), st = settings(), lc = latestCycle();
+  // A cell that starts with = + - @ (or a tab/line break) would be run as a formula by Excel, so it gets a leading
+  // apostrophe and stays plain text. Uploaded price lists and customer names can contain anything.
+  const xlsxSafe = v => (typeof v === "string" && /^[=+\-@\t\r\n]/.test(v) ? "'" + v : v);
+  const safeRows = rows => rows.map(r => (Array.isArray(r) ? r.map(xlsxSafe) : xlsxSafe(r)));
   const wb = XLSX.utils.book_new();
   const readme = [
     ["Goverdhan Energy & Petrochemicals · Refinery Quote Desk · Master file"], [],
@@ -7914,10 +7913,10 @@ async function downloadMaster() {
   const ws0 = XLSX.utils.aoa_to_sheet(readme); ws0["!cols"] = [{ wch: 18 }, { wch: 120 }]; XLSX.utils.book_append_sheet(wb, ws0, SH.readme);
   const r1 = [["Effective date", lc ? lc.effectiveDate : todayISO(), "(yyyy-mm-dd)"], [], ["Refinery", "Company", "Loading point", "Product", "Unit", "Basic price (₹)", "Discount (₹)", "Note"]];
   (lc?.prices || []).forEach(p => r1.push([SM[p.sourceId]?.name || orphanInfo(p.sourceId).name, SM[p.sourceId]?.company || orphanInfo(p.sourceId).company || "", SM[p.sourceId]?.loading || "", P[p.productId]?.name || p.productId, P[p.productId]?.unit || "", num(p.basic) ?? "", num(p.maxDiscount) ?? "", [p.variant, p.note].filter(Boolean).join("; ")]));
-  const ws1 = XLSX.utils.aoa_to_sheet(r1); ws1["!cols"] = [{ wch: 22 }, { wch: 10 }, { wch: 14 }, { wch: 30 }, { wch: 6 }, { wch: 16 }, { wch: 16 }, { wch: 30 }]; XLSX.utils.book_append_sheet(wb, ws1, SH.rates);
+  const ws1 = XLSX.utils.aoa_to_sheet(safeRows(r1)); ws1["!cols"] = [{ wch: 22 }, { wch: 10 }, { wch: 14 }, { wch: 30 }, { wch: 6 }, { wch: 16 }, { wch: 16 }, { wch: 30 }]; XLSX.utils.book_append_sheet(wb, ws1, SH.rates);
   const r2 = [["Sr. No.", "Loading Point", "Delivery Point", "Product", "Transport Rates"]];
   (S.routes?.rows || []).forEach((r, idx) => r2.push([idx + 1, r.loading, r.delivery, P[r.productId]?.name || r.productId, num(r.rate) ?? ""]));
-  const ws2 = XLSX.utils.aoa_to_sheet(r2); ws2["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 18 }, { wch: 16 }, { wch: 18 }]; XLSX.utils.book_append_sheet(wb, ws2, SH.transport);
+  const ws2 = XLSX.utils.aoa_to_sheet(safeRows(r2)); ws2["!cols"] = [{ wch: 8 }, { wch: 18 }, { wch: 18 }, { wch: 16 }, { wch: 18 }]; XLSX.utils.book_append_sheet(wb, ws2, SH.transport);
   const r3 = [
     ["Setting", "Value", "Meaning"],
     ["Interest rate % a year", st.interestPct, "Cost of money used for credit cost"],
@@ -7929,14 +7928,14 @@ async function downloadMaster() {
     [], ["Refinery", "Free credit days", "Days of credit the refinery gives us"]
   ];
   S.catalog.sources.forEach(s => r3.push([s.name, s.creditDays || 0, ""]));
-  const ws3 = XLSX.utils.aoa_to_sheet(r3); ws3["!cols"] = [{ wch: 28 }, { wch: 14 }, { wch: 40 }]; XLSX.utils.book_append_sheet(wb, ws3, SH.credit);
+  const ws3 = XLSX.utils.aoa_to_sheet(safeRows(r3)); ws3["!cols"] = [{ wch: 28 }, { wch: 14 }, { wch: 40 }]; XLSX.utils.book_append_sheet(wb, ws3, SH.credit);
   const r4 = [["Transporter", "Phone", "Notes", "Vehicle category", "Capacity", "Unit"]];
   (S.transporters?.list || []).forEach(t => { const vs = t.vehicles?.length ? t.vehicles : [{}]; vs.forEach(v => r4.push([t.name, t.phone || "", t.notes || "", v.category || "", num(v.capacity) ?? "", v.unit || ""])); });
-  const ws4 = XLSX.utils.aoa_to_sheet(r4); ws4["!cols"] = [{ wch: 24 }, { wch: 16 }, { wch: 26 }, { wch: 22 }, { wch: 10 }, { wch: 6 }]; XLSX.utils.book_append_sheet(wb, ws4, SH.transporters);
+  const ws4 = XLSX.utils.aoa_to_sheet(safeRows(r4)); ws4["!cols"] = [{ wch: 24 }, { wch: 16 }, { wch: 26 }, { wch: 22 }, { wch: 10 }, { wch: 6 }]; XLSX.utils.book_append_sheet(wb, ws4, SH.transporters);
   const cyc = cyclesAsc(); const keys = [...new Set(cyc.flatMap(c => c.prices.map(p => p.sourceId + "|" + p.productId)))];
   const r5 = [["Refinery", "Product", ...cyc.map(c => c.effectiveDate)]];
   keys.forEach(k => { const [s, p] = k.split("|"); r5.push([SM[s]?.name || s, P[p]?.name || p, ...cyc.map(c => { const x = c.prices.find(y => y.sourceId === s && y.productId === p); return num(x?.basic) ?? ""; })]); });
-  const ws5 = XLSX.utils.aoa_to_sheet(r5); ws5["!cols"] = [{ wch: 22 }, { wch: 30 }, ...cyc.map(() => ({ wch: 12 }))]; XLSX.utils.book_append_sheet(wb, ws5, SH.history);
+  const ws5 = XLSX.utils.aoa_to_sheet(safeRows(r5)); ws5["!cols"] = [{ wch: 22 }, { wch: 30 }, ...cyc.map(() => ({ wch: 12 }))]; XLSX.utils.book_append_sheet(wb, ws5, SH.history);
   const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" });
   await triggerBlobDownload(`Goverdhan_Master_File_${todayISO()}.xlsx`, new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
   toast("Master Excel file (.xlsx) downloaded!");
@@ -10415,7 +10414,7 @@ function viewUsersAdmin() {
             <tr>
               <td><b>${esc(u.name)}</b></td>
               <td class="font-mono text-xs">${esc(u.email || u.username)}</td>
-              <td class="font-mono text-xs font-bold text-indigo-700">${esc(u.requestedNewPassword)}</td>
+              <td><input type="text" data-reset-pw="${i}" placeholder="New password" autocomplete="new-password" class="font-mono text-xs" style="min-width:150px"></td>
               <td class="tiny">${u.resetRequestedAt ? new Date(u.resetRequestedAt).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "Just now"}</td>
               <td class="n">
                 <button type="button" class="btn small primary" data-approve-pwreset="${i}">✅ Approve New Password</button>
@@ -10490,7 +10489,7 @@ function viewUsersAdmin() {
               <td><input type="text" data-u="${i}" data-uf="name" value="${esc(u.name)}" placeholder="Full Name" style="min-width:145px" ${dis}></td>
               <td><input type="text" data-u="${i}" data-uf="email" value="${esc(u.email || (u.username ? u.username + "@gmail.com" : ""))}" placeholder="user@gmail.com" style="min-width:175px" class="font-mono" ${dis}></td>
               <td><input type="text" data-u="${i}" data-uf="username" value="${esc(u.username)}" style="min-width:95px" class="font-mono" ${dis}></td>
-              <td><input type="text" data-u="${i}" data-uf="password" value="${esc(u.password || "")}" style="min-width:95px" class="font-mono" ${dis}></td>
+              <td><input type="password" data-u="${i}" data-uf="password" value="" placeholder="•••• set new" autocomplete="new-password" style="min-width:95px" class="font-mono" ${dis}></td>
               <td>
                 <select data-u="${i}" data-uf="role" ${dis}>
                   <option value="admin" ${u.role === "admin" ? "selected" : ""}>👑 Admin</option>
@@ -10524,11 +10523,16 @@ function viewUsersAdmin() {
   // Approve / Dismiss Password Reset Requests
   document.querySelectorAll("[data-approve-pwreset]").forEach(btn => btn.onclick = async () => {
     if (!isAdmin) return;
-    const u = S.users[+btn.getAttribute("data-approve-pwreset")];
+    const idx = +btn.getAttribute("data-approve-pwreset");
+    const u = S.users[idx];
     if (!u) return;
-    u.password = u.requestedNewPassword || u.password;
+    const pwEl = document.querySelector(`[data-reset-pw="${idx}"]`);
+    const newPw = (pwEl?.value || "").trim();
+    if (newPw.length < 4) { toast("Type the new password to give this person (at least 4 characters)."); pwEl?.focus(); return; }
+    u.password = newPw;
     delete u.resetRequested;
     delete u.requestedNewPassword;
+    u.updatedAtMs = Date.now();
     saveLocal("users", S.users);
     await pushKeyToNeon("users", S.users);
     updateSidebarStats();
@@ -10541,6 +10545,7 @@ function viewUsersAdmin() {
     if (!u) return;
     delete u.resetRequested;
     delete u.requestedNewPassword;
+    u.updatedAtMs = Date.now();
     saveLocal("users", S.users);
     await pushKeyToNeon("users", S.users);
     updateSidebarStats();
@@ -10623,7 +10628,7 @@ function viewUsersAdmin() {
   document.querySelectorAll("[data-copy-invite]").forEach(btn => btn.onclick = () => {
     const u = S.users[+btn.getAttribute("data-copy-invite")];
     if (!u) return;
-    const text = `Goverdhan Quote Desk Login:\nLink: ${location.origin}\nGmail: ${u.email || u.username}\nPassword: ${u.password}`;
+    const text = `Goverdhan Quote Desk Login:\nLink: ${location.origin}\nGmail: ${u.email || u.username}\nPassword: (the one you set for this account)`;
     navigator.clipboard?.writeText(text).then(() => toast(`📋 Copied login invite for ${u.email || u.name}!`), () => toast("Login: " + (u.email || u.username)));
   });
 
@@ -10893,7 +10898,7 @@ async function boot() {
     // Flip effortlessly between Admin and User (preserving user's configured canEditMaster or toggling to User Editor)
     if (isCurrentlyAdmin) {
       const salesUser = (S.users || []).find(u => u.role === "user");
-      switchRoleMode(salesUser?.canEditMaster ? "user-edit" : "user-edit");
+      switchRoleMode(salesUser?.canEditMaster ? "user-edit" : "user-quote");
     } else {
       switchRoleMode("admin");
     }
@@ -10963,7 +10968,7 @@ async function boot() {
       toast(`🔑 Password reset successful! Signed in as ${res.user.name}.`);
     } else if (msgEl) {
       msgEl.hidden = false;
-      msgEl.textContent = "✅ Password Reset Request Sent! Ask your Admin to click 'Approve New Password' in User & Admin Options.";
+      msgEl.textContent = "✅ Password Reset Request Sent! Ask your Admin to approve it — they will set a new password for you.";
       msgEl.className = "p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-300 text-emerald-900";
     }
   });

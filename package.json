@@ -1,13 +1,11 @@
 {
   "name": "refinecalc-pro",
   "version": "1.7.3",
-  "version": "1.7.2",
   "description": "Internal Refinery & Transport Price Optimizer for Render & Neon DB (with Customer Master, emailed quotations and Excel / CSV / PDF price-list upload, and a separate customer list for every user)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "check-db": "node check_db.js",
-    "dev": "nodemon server.js"
     "dev": "nodemon server.js",
     "test": "node --test test/auth.test.js",
     "test:api": "node --test --test-force-exit test/api.test.js"

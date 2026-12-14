@@ -1014,8 +1014,12 @@ const productFamily = name => {
   const core = productCore(name);
   if (!core) return "";
   if (core === "FO" || core === "FURNACEOIL") return "FURNACEOIL";
+  // "MIX XYLENE", "MIXED XYLENE" and the typo "MIX XYLEE" are one product; para/ortho xylene stay separate.
+  if (core === "XYLENE" || core === "XYLEEN" || /^MIX(ED)?XYL/.test(core)) return "MIXEDXYLENE";
   return core + "#" + productBrackets(name).sort().join("|");
 };
+// The spelling a merged product is shown under, when the catalog's own name differs from what a price list wrote.
+const PRODUCT_FAMILY_NAME = { MIXEDXYLENE: "Mix Xylene" };
 function looseProductMatch(products, name) {
   const list = (products || []).filter(p => (p.name || "").trim());
   const core = productCore(name);
@@ -4368,6 +4372,8 @@ function autoMergeSafeRefineries() {
       g.keeper.aliases = [...new Set([...(g.keeper.aliases || []), String(p.name || "").toUpperCase(), String(p.id || "").toUpperCase()].filter(Boolean))];
       S.catalog.products = (S.catalog.products || []).filter(x => x !== p);
     }));
+    // the entry that survives takes the catalog's own spelling, not whichever duplicate happened to be busiest
+    sameProds.forEach(g => { const canon = PRODUCT_FAMILY_NAME[productFamily(g.keeper.name)]; if (canon) g.keeper.name = canon; });
     if (touched.length) S._cyclesRepaired = true;
     for (let pass = 0; pass < 3; pass++) {
       const dd = pass ? findRefineryDuplicates() : d;

@@ -1008,6 +1008,14 @@ const key = s => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 const PRODUCT_TAG_WORDS = new Set(["MT", "MTS", "KL", "KLS", "BULK", "DRUM", "DRUMS", "BARREL", "PACKED", "LOOSE", "TANKER"]);
 const productBrackets = name => [...String(name || "").matchAll(/\(([^)]+)\)/g)].map(m => key(m[1])).filter(k => k && !PRODUCT_TAG_WORDS.has(k));
 const productCore = name => key(String(name || "").replace(/\([^)]*\)/g, " "));
+// "FO" and "FURNACE OIL" are one product, and a unit/packing tag ("(MT)") never makes a second product.
+// Meaningful codes in brackets ("(VG30)") still keep two bitumens apart.
+const productFamily = name => {
+  const core = productCore(name);
+  if (!core) return "";
+  if (core === "FO" || core === "FURNACEOIL") return "FURNACEOIL";
+  return core + "#" + productBrackets(name).sort().join("|");
+};
 function looseProductMatch(products, name) {
   const list = (products || []).filter(p => (p.name || "").trim());
   const core = productCore(name);
@@ -1016,6 +1024,11 @@ function looseProductMatch(products, name) {
     if (hit.length === 1) return hit[0];
     const byId = list.filter(p => key(p.id) === core);
     if (byId.length === 1) return byId[0];
+  }
+  const fam = productFamily(name);
+  if (fam) {
+    const hit = list.filter(p => productFamily(p.name) === fam);
+    if (hit.length === 1) return hit[0];
   }
   for (const code of productBrackets(name).reverse()) {
     if (code.length < 2) continue;
@@ -4258,16 +4271,102 @@ function openRefineryMerge(opts = {}) {
 // the same company in the same city, an entry named after a state when exactly one refinery of that company is in that state,
 // and company names written with the city in them or in a long form (RIL Hazira, Reliance Industries, HPC). Anything that needs a choice stays for the dialog.
 const isJunkBrand = v => { const p = parseSupplyPoint(v, ""); return key(p.brand) !== key(v); };
+// Two catalog products that are really one product ("FO" and "FURNACE OIL (MT)"): the busiest entry keeps its name,
+// the other one becomes an alias and every saved price moves across.
+const productPriceCount = id => { let n = 0; (S.cycles || []).forEach(c => (c.prices || []).forEach(p => { if (p.productId === id && num(p.basic) > 0) n++; })); return n; };
+function findSameProducts() {
+  const prods = ((S.catalog && S.catalog.products) || []).filter(p => (p.name || "").trim());
+  const byFam = new Map();
+  prods.forEach(p => { const f = productFamily(p.name); if (!f) return; if (!byFam.has(f)) byFam.set(f, []); byFam.get(f).push(p); });
+  const out = [];
+  for (const [, list] of byFam) {
+    if (list.length < 2) continue;
+    const keeper = list.slice().sort((a, b) => productPriceCount(b.id) - productPriceCount(a.id) || String(a.name || "").length - String(b.name || "").length)[0];
+    out.push({ keeper, rest: list.filter(p => p !== keeper) });
+  }
+  return out;
+}
+function mergeProductInto(fromId, intoId) {
+  const out = { moved: 0, clashes: 0, touched: [] };
+  (S.cycles || []).forEach(c => {
+    const rows = c.prices;
+    if (!Array.isArray(rows)) return;
+    let changed = false;
+    const keep = [];
+    for (const r of rows) {
+      if (r.productId !== fromId) { keep.push(r); continue; }
+      const tgt = rows.find(x => x !== r && x.productId === intoId && x.sourceId === r.sourceId && (x.variant || "") === (r.variant || ""));
+      changed = true;
+      if (!tgt) { r.productId = intoId; out.moved++; keep.push(r); continue; }
+      if (!(num(tgt.basic) > 0) && num(r.basic) > 0) { tgt.basic = r.basic; tgt.maxDiscount = r.maxDiscount; out.moved++; }
+      else out.clashes++;
+    }
+    if (changed) { rows.length = 0; keep.forEach(r => rows.push(r)); out.touched.push(c); }
+  });
+  (S.routes?.rows || []).forEach(r => { if (r.productId === fromId) r.productId = intoId; });
+  (S.transporters?.list || []).forEach(t => { if (Array.isArray(t.products)) t.products = [...new Set(t.products.map(p => p === fromId ? intoId : p))]; });
+  ((S.catalog && S.catalog.sources) || []).forEach(s => {
+    if (Array.isArray(s.products)) s.products = [...new Set(s.products.map(p => p === fromId ? intoId : p))];
+    if (s.productStatus && typeof s.productStatus === "object" && fromId in s.productStatus) {
+      if (!(intoId in s.productStatus)) s.productStatus[intoId] = s.productStatus[fromId];
+      delete s.productStatus[fromId];
+    }
+    if (s.locationProducts && typeof s.locationProducts === "object") {
+      Object.keys(s.locationProducts).forEach(k => {
+        const v = s.locationProducts[k];
+        if (Array.isArray(v)) s.locationProducts[k] = [...new Set(v.map(p => p === fromId ? intoId : p))];
+      });
+    }
+  });
+  return out;
+}
+// A company line with no town (an older upload or an "Add company" left a bare "RIL") belongs to the one town
+// that company already has in the list, so it is merged there instead of showing as a second refinery.
+function findCitylessRefineries() {
+  const srcs = (S.catalog && S.catalog.sources) || [];
+  const townsByBrand = new Map();
+  srcs.forEach(s => {
+    if (s._companyPlaceholder) return;
+    const sp = srcCityOf(s);
+    const city = sp.cities[0] || "";
+    if (!city || sp.stateOnly) return;
+    const bk = brandKeyOf(srcBrandOf(s));
+    if (!bk) return;
+    if (!townsByBrand.has(bk)) townsByBrand.set(bk, []);
+    townsByBrand.get(bk).push(s);
+  });
+  const out = [];
+  srcs.forEach(s => {
+    const sp = srcCityOf(s);
+    if (sp.cities[0] && !sp.stateOnly) return;              // it already names a town
+    const towns = townsByBrand.get(brandKeyOf(srcBrandOf(s))) || [];
+    if (towns.length !== 1) return;                         // more than one town: the choice stays yours
+    if (!pricedCountOf(s.id) && !(s.products || []).length) return;   // an empty company line is not a refinery
+    out.push({ id: s.id, target: towns[0].id });
+  });
+  return out;
+}
 function autoMergeSafeRefineries() {
   if (!S.canWrite || S._noAutoMerge || S._autoMerging || !S.catalog || !Array.isArray(S.catalog.sources)) return false;
-  let d, orph;
-  try { d = findRefineryDuplicates(); orph = findOrphanPrices(); } catch (e) { return false; }
+  let d, orph, sameProds, cityless;
+  try { d = findRefineryDuplicates(); orph = findOrphanPrices(); sameProds = findSameProducts(); cityless = findCitylessRefineries(); } catch (e) { return false; }
   const junk = dd => dd.brands.filter(b => BRAND_DISPLAY[b.bk] && b.variants.some(v => v !== BRAND_DISPLAY[b.bk] && isJunkBrand(v)));
-  if (!d.groups.some(g => g.safe) && !d.renames.length && !junk(d).length && !orph.some(o => o.target || o.create)) return false;
+  if (!d.groups.some(g => g.safe) && !d.renames.length && !junk(d).length && !orph.some(o => o.target || o.create) && !sameProds.length && !cityless.length) return false;
   S._autoMerging = true;
   try {
     const snap = { catalog: JSON.parse(JSON.stringify(S.catalog)), cycles: JSON.parse(JSON.stringify(S.cycles || [])) };
-    const res = { merged: 0, moved: 0, clashes: 0, renamed: 0, towns: 0, orphans: 0, created: 0 }; const touched = [];
+    const res = { merged: 0, moved: 0, clashes: 0, renamed: 0, towns: 0, orphans: 0, created: 0, products: 0, cityless: 0 }; const touched = [];
+    cityless.forEach(c => {
+      const r = mergeSourceInto(c.id, c.target);
+      if (r.done) { res.cityless++; res.moved += r.moved; res.clashes += r.clashes; touched.push(...r.touched); }
+    });
+    sameProds.forEach(g => g.rest.forEach(p => {
+      const r = mergeProductInto(p.id, g.keeper.id);
+      res.products++; res.moved += r.moved; res.clashes += r.clashes; touched.push(...r.touched);
+      g.keeper.aliases = [...new Set([...(g.keeper.aliases || []), String(p.name || "").toUpperCase(), String(p.id || "").toUpperCase()].filter(Boolean))];
+      S.catalog.products = (S.catalog.products || []).filter(x => x !== p);
+    }));
+    if (touched.length) S._cyclesRepaired = true;
     for (let pass = 0; pass < 3; pass++) {
       const dd = pass ? findRefineryDuplicates() : d;
       let did = 0;
@@ -4286,7 +4385,7 @@ function autoMergeSafeRefineries() {
       if (!tgt && o.create) { tgt = createTownSource(o.create); if (tgt) res.created++; }
       if (tgt) moveOrphanPrices(o.id, tgt, touched, res);
     });
-    if (!res.merged && !res.renamed && !res.towns && !res.orphans) return false;
+    if (!res.merged && !res.renamed && !res.towns && !res.orphans && !res.products && !res.cityless) return false;
     UI.lastMerge = snap; UI.autoMerged = res;
     if (touched.length) S._cyclesRepaired = true;
     persistCatalogAndCycles(touched);
@@ -4308,6 +4407,8 @@ function autoMergeNoticeHtml() {
   if (r.merged) parts.push(`${r.merged} repeated refiner${r.merged === 1 ? "y was" : "ies were"} merged (${r.moved} saved price${r.moved === 1 ? "" : "s"} moved)`);
   if (r.renamed) parts.push(`${r.renamed} name${r.renamed === 1 ? "" : "s"} now use one company spelling`);
   if (r.towns) parts.push(`${r.towns} refiner${r.towns === 1 ? "y" : "ies"} named after a state renamed to the real town`);
+  if (r.cityless) parts.push(`${r.cityless} refiner${r.cityless === 1 ? "y" : "ies"} with no town joined the one town of that company`);
+  if (r.products) parts.push(`${r.products} duplicate product${r.products === 1 ? "" : "s"} merged (one product written two ways)`);
   if (r.orphans) parts.push(`${r.orphans} saved price${r.orphans === 1 ? "" : "s"} left behind by removed refineries moved back to their refinery${r.created ? ` (${r.created} refinery added)` : ""}`);
   return `<div id="am-note" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;background:#f0fdf4;border:1px solid #86efac;color:#14532d;font-size:12.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 260px"><b>🧹 Cleaned automatically:</b> ${parts.join("; ")}. Old names still work in uploads; saved quotations are unchanged.</span>${UI.lastMerge ? '<button type="button" class="btn small" id="am-undo">↩ Undo</button>' : ""}<button type="button" class="btn small btn-ghost" id="am-ok">OK</button></div>`;
 }

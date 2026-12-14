@@ -11053,9 +11053,18 @@ function viewUsersAdmin() {
               <td class="text-center"><input type="checkbox" data-u="${i}" data-uf="canQuote" ${(u.role !== "viewer" || u.canQuote) ? "checked" : ""} ${u.role === "admin" || !isAdmin ? "disabled" : ""}></td>
               <td class="text-center"><input type="checkbox" data-u="${i}" data-uf="active" ${u.active !== false ? "checked" : ""} ${(u.email || "").toLowerCase() === "dmegepl@gmail.com" || !isAdmin ? "disabled" : ""}></td>
               <td class="n" style="white-space:nowrap">
-                <button class="btn small" type="button" data-copy-invite="${i}" title="Copy login link & credentials">📋 Copy Invite</button>
-                <button class="btn small" type="button" data-use-acc="${esc(u.id)}">Switch To</button>
-                ${(u.email || "").toLowerCase() !== "dmegepl@gmail.com" ? `<button class="btn small danger" type="button" data-udel="${i}" ${dis}>✕</button>` : ""}
+                <div class="flex items-center gap-1 justify-end" data-pw-open="${i}">
+                  <button class="btn small" type="button" data-set-pw="${i}" title="Set or reset this account's password" ${dis}>🔑 Set Password</button>
+                  <button class="btn small" type="button" data-copy-invite="${i}" title="Copy login link & credentials">📋 Copy Invite</button>
+                  <button class="btn small" type="button" data-use-acc="${esc(u.id)}">Switch To</button>
+                  ${(u.email || "").toLowerCase() !== "dmegepl@gmail.com" ? `<button class="btn small danger" type="button" data-udel="${i}" ${dis}>✕</button>` : ""}
+                </div>
+                <div class="flex items-center gap-1 justify-end" data-pw-edit="${i}" hidden>
+                  <input type="text" data-pw-input="${i}" placeholder="New password" autocomplete="new-password" class="font-mono text-xs" style="width:150px">
+                  <button class="btn small primary" type="button" data-pw-save="${i}">Save</button>
+                  <button class="btn small" type="button" data-pw-gen="${i}" title="Generate a random password and email it to this person">✉️ Email New</button>
+                  <button class="btn small" type="button" data-pw-cancel="${i}" title="Cancel">✕</button>
+                </div>
               </td>
             </tr>
           `).join("")}
@@ -11188,6 +11197,55 @@ function viewUsersAdmin() {
     if (!u) return;
     const text = `Goverdhan Quote Desk Login:\nLink: ${location.origin}\nGmail: ${u.email || u.username}\nPassword: (the one emailed to this address — use Forgot Password if it is lost)`;
     navigator.clipboard?.writeText(text).then(() => toast(`📋 Copied login invite for ${u.email || u.name}!`), () => toast("Login: " + (u.email || u.username)));
+  });
+
+  // Admin sets (or resets) any account's password — their own included. The server stores only the salted hash, so the
+  // typed value never lands in the browser's saved copy of the account list. "Email New" generates one and mails it instead.
+  const setAccountPassword = async (u, newPw) => {
+    const res = await apiRequest("/api/auth/users/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: u.id, password: newPw || "" }),
+      timeoutMs: 70000
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) { toast(data.error || "Could not change the password. Please retry."); return; }
+    await pullFromNeon(false, true);
+    if (UI.tab === "admin-users") viewUsersAdmin();
+    if (newPw) toast(`✅ Password changed for ${u.name}. Give them the new password.`);
+    else if (data.passwordEmailed) toast(`✅ New password generated and emailed to ${u.email || u.name}.`);
+    else toast(`⚠️ New password generated, but the email failed: ${data.emailError || "email not set up"}. Use "Set Password" and type one instead.`);
+  };
+  const showPwEditor = (idx, show) => {
+    const open = document.querySelector(`[data-pw-open="${idx}"]`);
+    const edit = document.querySelector(`[data-pw-edit="${idx}"]`);
+    if (!open || !edit) return;
+    open.hidden = show; edit.hidden = !show;
+    if (show) edit.querySelector(`[data-pw-input="${idx}"]`)?.focus();
+  };
+  document.querySelectorAll("[data-set-pw]").forEach(btn => btn.onclick = () => {
+    if (!isAdmin) return;
+    showPwEditor(+btn.getAttribute("data-set-pw"), true);
+  });
+  document.querySelectorAll("[data-pw-cancel]").forEach(btn => btn.onclick = () => showPwEditor(+btn.getAttribute("data-pw-cancel"), false));
+  document.querySelectorAll("[data-pw-save]").forEach(btn => btn.onclick = async () => {
+    if (!isAdmin) return;
+    const idx = +btn.getAttribute("data-pw-save");
+    const u = S.users[idx];
+    if (!u) return;
+    const newPw = (document.querySelector(`[data-pw-input="${idx}"]`)?.value || "").trim();
+    if (newPw.length < 4) { toast("Type the new password (at least 4 characters), or use “Email New” to generate one."); return; }
+    btn.disabled = true;
+    try { await setAccountPassword(u, newPw); }
+    catch (err) { toast("Cannot reach the server. Please retry."); btn.disabled = false; }
+  });
+  document.querySelectorAll("[data-pw-gen]").forEach(btn => btn.onclick = async () => {
+    if (!isAdmin) return;
+    const u = S.users[+btn.getAttribute("data-pw-gen")];
+    if (!u) return;
+    btn.disabled = true;
+    try { await setAccountPassword(u, ""); }
+    catch (err) { toast("Cannot reach the server. Please retry."); btn.disabled = false; }
   });
 
   document.querySelectorAll("[data-use-acc]").forEach(b => b.onclick = () => {

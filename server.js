@@ -637,6 +637,56 @@ app.post('/api/auth/users/invite', requireDb, async (req, res) => {
   }
 });
 
+// An Admin sets a new password for any account, their own included. The Admin either types the password or leaves it empty,
+// in which case one is generated and emailed to the account's Gmail. Only the salted hash is stored, exactly as on invite.
+// Sign-in tickets are not touched, so nobody (the Admin included) is signed out by this.
+app.post('/api/auth/users/password', requireDb, async (req, res) => {
+  try {
+    const me = meOf(req);
+    if (!me || !me.isAdmin) return res.status(403).json({ success: false, error: 'Only an Admin can change passwords.' });
+    const body = req.body || {};
+    const id = String(body.userId || '').trim();
+    const ident = String(body.identifier || '').trim().toLowerCase();
+    const typed = String(body.password || '').trim();
+    if (!id && !ident) return res.status(400).json({ success: false, error: 'Choose the account first.' });
+    if (typed && typed.length < 4) return res.status(400).json({ success: false, error: 'New password must be at least 4 characters.' });
+
+    let saved = null;
+    let generated = ''; // the plain password exists only while this request sends it by email
+    await serialize(async () => {
+      const list = Array.isArray(memoryStore.users) ? memoryStore.users.map(u => ({ ...u })) : [];
+      const u = list.find(x => x && (String(x.id) === id || (ident && (String(x.email || '').toLowerCase() === ident || String(x.username || '').toLowerCase() === ident))));
+      if (!u) return;
+      generated = typed ? '' : generatedPassword();
+      u.password = authLib.hashPassword(typed || generated);
+      u.active = true; u.status = 'approved'; u.updatedAtMs = Date.now();
+      delete u.resetRequested; delete u.requestedNewPassword; delete u.resetRequestedAt;
+      const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
+      if (pool) await persistToDb([['users', list]], metaObj);
+      memoryStore.users = list; memoryStore._meta = metaObj;
+      latestServerMs = Math.max(latestServerMs, Date.now());
+      saved = u;
+    });
+    if (!saved) return res.status(404).json({ success: false, error: 'That account no longer exists. Refresh the list and retry.' });
+    broadcastSyncEvent({ key: 'users' });
+
+    let emailed = false, emailError = '';
+    if (generated) {
+      const settings = memoryStore.settings || {};
+      const r = await crmLib.sendAccountEmail({
+        toEmail: saved.email, toName: saved.name, companyName: settings.companyName,
+        loginUrl: `${req.protocol}://${req.get('host')}/`, username: saved.username || saved.email, password: generated
+      });
+      emailed = !!r.ok; emailError = r.error || '';
+    }
+    const { password: _p, requestedNewPassword: _r, ...safe } = saved;
+    res.json({ success: true, generated: !!generated, passwordEmailed: emailed, emailError, user: safe });
+  } catch (err) {
+    console.error('Error in POST /api/auth/users/password:', err.message);
+    res.status(500).json({ success: false, error: 'Server error, please retry.' });
+  }
+});
+
 // Forgot password with the Master Recovery Key. The key is checked here on the server (it used to be checked inside the page,
 // where anybody could read it). RECOVERY_PIN in Render > Environment replaces the built-in keys. A wrong key is answered with
 // 403 bad_pin so the page can fall back to "ask the Admin to approve the new password", exactly as before.

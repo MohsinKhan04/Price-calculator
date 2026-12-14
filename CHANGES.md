@@ -1,3 +1,17 @@
+# Version 3.9.3: the Admin can set any password, their own included
+
+**What you saw.** Once an account's emailed password was lost there was no way to give that person a new one — the only route was *Forgot Password* and the recovery key, and an Admin who forgot their own password had no option in the panel at all.
+
+**What is changed**
+1. **Every row in *Approved Team Accounts* has a 🔑 Set Password button.** It opens a small editor in that row: type the new password (at least 4 characters) and press *Save*.
+2. **✉️ Email New** generates a random password, stores only its hash and emails it to that person's Gmail — the same way an invite does.
+3. **The Admin's own row works too**, so a forgotten Admin password can be replaced from the panel without signing out. Sessions are untouched by a password change.
+4. **Only an Admin can do it.** A signed-out visitor or a normal user gets 403, and a password shorter than 4 characters is refused.
+
+**Checked:** in the running app, signed in as the Admin — a new password was typed for a test account through the row editor and the toast confirmed it; signing in with it returned HTTP 200 while the previous password returned 401; *Email New* reported the mail failure plainly (no mail provider in this environment) and the typed password stopped working. Non-admin and signed-out calls get 403, a 3-character password gets 400, and the database holds only `scrypt$…` hashes. `npm test` 15/15 and `npm run test:api` 15/15 (2 new tests for this endpoint) pass. The test accounts were removed afterwards.
+
+---
+
 # Version 3.9.2: a team member's password is created once and emailed, never asked for again
 
 **What you saw.** Every time something changed on GitHub the accounts page asked for a password again — the *Set Password* box in *Invite & Pre-Approve User* (with the browser's password manager offering a strong one) and the empty *Password* box in every row of *Approved Team Accounts*.

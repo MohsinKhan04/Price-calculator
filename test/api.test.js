@@ -191,3 +191,33 @@ test('an old plain-text password still signs in and is upgraded to a hash on tha
   const again = await call('/api/auth/login', { method: 'POST', body: { username: SALES.email, password: 'LegacyPass1' } });
   assert.strictEqual(again.status, 200, 'the hash works on the next sign-in');
 });
+
+test('the Admin sets a new password for an account and only a hash is stored', async () => {
+  const r = await call('/api/auth/users/password', { method: 'POST', token: adminToken, body: { identifier: SALES.email, password: 'FreshPass9' } });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.json.user.password, undefined, 'the hash is never sent back');
+
+  const c = await db();
+  try {
+    const { rows } = await c.query("SELECT value FROM app_kv_store WHERE key = 'users'");
+    const u = rows[0].value.find(x => x.email === SALES.email);
+    assert.ok(u.password.startsWith('scrypt$'), 'the new password is stored as a hash');
+    assert.ok(!JSON.stringify(u).includes('FreshPass9'));
+  } finally { await c.end(); }
+
+  const login = await call('/api/auth/login', { method: 'POST', body: { username: SALES.email, password: 'FreshPass9' } });
+  assert.strictEqual(login.status, 200, 'the new password signs the person in');
+  const old = await call('/api/auth/login', { method: 'POST', body: { username: SALES.email, password: 'LegacyPass1' } });
+  assert.strictEqual(old.status, 401, 'the previous password stops working');
+});
+
+test('only an Admin can set a password, and too short a password is refused', async () => {
+  const sales = await call('/api/auth/users/password', { method: 'POST', token: salesToken, body: { identifier: ADMIN.email, password: 'Hijack123' } });
+  assert.strictEqual(sales.status, 403);
+  const anon = await call('/api/auth/users/password', { method: 'POST', body: { identifier: ADMIN.email, password: 'Hijack123' } });
+  assert.strictEqual(anon.status, 403);
+  const short = await call('/api/auth/users/password', { method: 'POST', token: adminToken, body: { identifier: SALES.email, password: 'abc' } });
+  assert.strictEqual(short.status, 400);
+  const login = await call('/api/auth/login', { method: 'POST', body: { username: ADMIN.email, password: 'Hijack123' } });
+  assert.strictEqual(login.status, 401, 'a non-admin cannot change a password');
+});

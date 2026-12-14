@@ -1562,7 +1562,7 @@ async function pullFromNeon(notify = false, force = false) {
 
     // The repair is applied on this device for everyone, but only a signed-in editor may upload the repaired catalog
     if (autoHealCatalogAndRoutes()) { saveLocal("catalog", S.catalog); if (S.canWrite) pushKeyToNeon("catalog", S.catalog); changed = true; }
-    if (S._cyclesRepaired) { saveLocal("cycles", S.cycles); if (S.canWrite) { pushKeyToNeon("cycles", S.cycles); S._cyclesRepaired = false; } changed = true; }
+    if (S._cyclesRepaired) { saveLocal("cycles", S.cycles); if (S.canWrite) pushKeyToNeon("cycles", S.cycles); S._cyclesRepaired = false; changed = true; }
     syncUserNamesMap();
     if (changed) dataChanged();
     setSync();
@@ -4347,7 +4347,9 @@ function findCitylessRefineries() {
   return out;
 }
 function autoMergeSafeRefineries() {
-  if (!S.canWrite || S._noAutoMerge || S._autoMerging || !S.catalog || !Array.isArray(S.catalog.sources)) return false;
+  // Runs on every device so a read-only viewer never sees one product (or refinery) written two ways;
+  // only a signed-in editor uploads the cleaned catalog.
+  if (S._noAutoMerge || S._autoMerging || !S.catalog || !Array.isArray(S.catalog.sources)) return false;
   let d, orph, sameProds, cityless;
   try { d = findRefineryDuplicates(); orph = findOrphanPrices(); sameProds = findSameProducts(); cityless = findCitylessRefineries(); } catch (e) { return false; }
   const junk = dd => dd.brands.filter(b => BRAND_DISPLAY[b.bk] && b.variants.some(v => v !== BRAND_DISPLAY[b.bk] && isJunkBrand(v)));
@@ -4388,7 +4390,7 @@ function autoMergeSafeRefineries() {
     if (!res.merged && !res.renamed && !res.towns && !res.orphans && !res.products && !res.cityless) return false;
     UI.lastMerge = snap; UI.autoMerged = res;
     if (touched.length) S._cyclesRepaired = true;
-    persistCatalogAndCycles(touched);
+    if (S.canWrite) persistCatalogAndCycles(touched);
     return true;
   } finally { S._autoMerging = false; }
 }

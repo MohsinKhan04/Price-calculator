@@ -1,3 +1,54 @@
+# Version 3.9.1: price history shows the moves, not just the newest fortnight
+
+**What you saw.** In *Price History & Trends* a refinery that is missing from some revisions showed no change at all — BPCL (Hazira) read ₹72,770 → ₹88,762 with the jump blank, and *Last change* said **no change** whenever the two newest revisions happened to match, even though the price had moved a fortnight earlier.
+
+**What is changed**
+1. **Every price is compared with that refinery's last real price.** A jump across revisions that skipped it now shows, marked with the revision it came from (*+15,992 since 16 Sep*).
+2. **Last change is the last revision that actually moved the price**, with the two dates under it (*▼ −15,992 · 01 Nov 2026 → 01 Dec 2026*). A refinery whose price never moved still reads **no change**, and one with a single price reads **—**.
+
+**Checked:** the attached `GEPL_Prices_Upload1.xlsx` was read with the app's own upload parser (6 revisions: 16 Sep, 01 Oct, 16 Oct, 01 Nov, 16 Nov, 01 Dec) and the trends table was rendered from it. BPCL (Hazira) now shows *₹88,762 +15,992 since 16 Sep* with *▲ +15,992 · 16 Sept 2026 → 01 Nov 2026*; HPCL (Mumbai) keeps its step-by-step changes (*+7,620 … −16,330*); a single-price refinery shows **—**; a flat line shows **no change**; no console errors. The signed-in screen itself was not re-captured because the preview browser has no session and the app's login gate needs real credentials.
+
+---
+
+# Version 3.9.0: a depot knows what it bought, what it makes, and what delivery costs
+
+**What you saw.** *Add Depot* could only pick a product and type one basic price, so a depot could not say that a product came from BPCL, could not add a product we manufacture ourselves, and did not carry the transport that brought the stock in.
+
+**What is changed**
+1. **Every product row says where it came from.** *Bought from* lists our own plant and every refinery; choosing a refinery shows its products as **product — refinery** (e.g. *Light Diesel Oil (LDO) — BPCL (Mumbai)*).
+2. **The depot price is built from the purchase.** For a refinery product the form reads that refinery's price in the current cycle, takes the discount off and adds *Transport to depot*: refinery ₹55,200 − ₹1,500 + ₹2,000 = **depot ₹55,700**. A manufactured product just takes our own cost and discount.
+3. **Own products can be created on the spot.** *Own product not listed?* creates the product in the central catalogue as part of the depot, so it is available everywhere afterwards.
+4. **Delivery rates from the depot** can be entered for as many delivery points as needed; on a sale the quotation adds that depot → delivery transport on top of the depot price.
+5. **Saved depots are listed** with each product, its refinery source, the depot price and the delivery rates.
+
+**Checked:** in the running app, signed in as the admin — a depot was saved buying LDO from BPCL (Mumbai) with ₹2,000 inbound transport (depot price ₹55,700) and a manufactured *GEPL Special Solvent* at ₹41,000, with delivery rates Nagpur ₹4,500 and Pune ₹2,800. The saved depot, its two price lines and both routes reached the database; the depot list showed *Light Diesel Oil (LDO) — BPCL (Mumbai)* and *GEPL Special Solvent — manufactured here*; and a quotation for LDO delivered to Nagpur priced the depot at ₹55,700 + ₹4,500 transport (landed ₹60,901), i.e. the sale adds the depot → delivery freight. The test depot, its products, routes and the test account were removed afterwards.
+
+---
+
+# Version 3.8.3: tabs and modules react when the pointer moves over them
+
+**What you saw.** Hovering a tab or module did nothing beyond a border colour change, so the navigation felt flat.
+
+**What is changed.** Every navigation surface now has a hover animation: sidebar tabs slide 4px to the right with a soft indigo shadow, a light sweep runs across the tab and its emoji icon pops; the six module tabs on the Master screens lift 3px with a sweep and their title turns indigo; the mobile pills lift and scale slightly; and the sign-in / sign-up / reset tabs lift on hover. Everything is switched off when the visitor's system asks for reduced motion.
+
+**Checked:** the app served the Master → Refinery rates route with the six module tabs and 17 sidebar tabs present, the new hover declarations were read back from the parsed stylesheet (tab lift, sidebar slide, sweeps, keyframes `navSheen` / `navPop`), resting state stayed `transform: none`, and no console errors appeared. The hover gesture itself could not be driven by the preview browser (it is signed out, and the click helper does not leave the pointer over an element), so the motion still needs a hand hover in the preview.
+
+---
+
+# Version 3.8.2: one product written two ways, and a refinery with no town, are merged
+
+**What you saw.** The Refinery rates screen listed the same product twice (*FO* and *FURNACE OIL (MT)*) and the same refinery twice (*RIL* and *RIL (Jamnagar)*), with the prices split between the two lines.
+
+**Why.** The price list writes a product as *FO* one fortnight and *FURNACE OIL (MT)* the next, and the catalog treated the packing tag in brackets as a different product. A company line saved without a town (*RIL*) was also kept beside the same company's town line (*RIL (Jamnagar)*).
+
+**What is changed**
+1. **FO and Furnace Oil are one product.** A unit or packing tag in brackets ("(MT)", "(BULK)") never makes a second product, and a meaningful code ("(VG30)") still keeps two bitumens apart. An existing duplicate is merged on load: the entry with more saved prices keeps its name, the other becomes an alias, and every saved price, route, transporter and refinery reference moves across.
+2. **A refinery with no town joins its company's only town.** A bare company line beside exactly one town of that company is merged into it. When the company has more than one town the line is left alone, and *Fix duplicate refineries* still offers the choice.
+
+**Checked:** reproduced the reported rows in a fresh database (products *FO* + *FURNACE OIL (MT)*; refineries *RIL* with no town + *RIL (Jamnagar)*) and loaded the app signed in as an editor. The cleanup ran on load and left a single *FO* product (the other's prices moved across) and a single *RIL (Jamnagar)* refinery (the bare line's ₹72,475 moved across); the rates table showed one *FO MT · 5 refinery prices* group and one RIL row, with no console errors. The test data was removed afterwards.
+
+---
+
 # Version 3.8.1: every refinery shows its city, even when the saved location only held a state
 
 **What you saw.** Some refineries still appeared with no city name — for example a line whose saved location was a state (*Maharashtra*) even though its own name carried the town (*HPCL (Mumbai)*).

@@ -1,3 +1,18 @@
+# Version 3.9.0: a depot knows what it bought, what it makes, and what delivery costs
+
+**What you saw.** *Add Depot* could only pick a product and type one basic price, so a depot could not say that a product came from BPCL, could not add a product we manufacture ourselves, and did not carry the transport that brought the stock in.
+
+**What is changed**
+1. **Every product row says where it came from.** *Bought from* lists our own plant and every refinery; choosing a refinery shows its products as **product — refinery** (e.g. *Light Diesel Oil (LDO) — BPCL (Mumbai)*).
+2. **The depot price is built from the purchase.** For a refinery product the form reads that refinery's price in the current cycle, takes the discount off and adds *Transport to depot*: refinery ₹55,200 − ₹1,500 + ₹2,000 = **depot ₹55,700**. A manufactured product just takes our own cost and discount.
+3. **Own products can be created on the spot.** *Own product not listed?* creates the product in the central catalogue as part of the depot, so it is available everywhere afterwards.
+4. **Delivery rates from the depot** can be entered for as many delivery points as needed; on a sale the quotation adds that depot → delivery transport on top of the depot price.
+5. **Saved depots are listed** with each product, its refinery source, the depot price and the delivery rates.
+
+**Checked:** in the running app, signed in as the admin — a depot was saved buying LDO from BPCL (Mumbai) with ₹2,000 inbound transport (depot price ₹55,700) and a manufactured *GEPL Special Solvent* at ₹41,000, with delivery rates Nagpur ₹4,500 and Pune ₹2,800. The saved depot, its two price lines and both routes reached the database; the depot list showed *Light Diesel Oil (LDO) — BPCL (Mumbai)* and *GEPL Special Solvent — manufactured here*; and a quotation for LDO delivered to Nagpur priced the depot at ₹55,700 + ₹4,500 transport (landed ₹60,901), i.e. the sale adds the depot → delivery freight. The test depot, its products, routes and the test account were removed afterwards.
+
+---
+
 # Version 3.8.3: tabs and modules react when the pointer moves over them
 
 **What you saw.** Hovering a tab or module did nothing beyond a border colour change, so the navigation felt flat.

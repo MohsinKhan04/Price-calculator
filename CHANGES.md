@@ -1,3 +1,19 @@
+# Version 3.7.3: delete a customer (Customer Master)
+
+**What you asked for.** A demo customer (Kunal) could not be deleted. The Customer Master only had **Archive**, which hides a customer but keeps it.
+
+**What is new.** A **Delete** button next to Archive on every customer's page.
+- **A customer with no quotations** can be deleted by the person who owns it, or by the Admin. A confirmation window shows the name; nothing else to type.
+- **A customer that already has quotations** can only be deleted by the **Admin**, who has to type the customer's name. The customer, **all of its quotations, their lines and their e-mail records** are removed, and the window says how many. Quotation numbers are not reused. Other customers and their quotations are not touched.
+- **For everybody else** the Delete button is greyed out on a customer with quotations ("archive it, or ask the Admin"). Nobody can delete another person's customer (it is not even visible to them).
+- **One line stays in the Activity log** (*Customer deleted*: who, when, how many quotations went with it, plus the name, city and GST number). The activity log itself can never be deleted. If the quote form was still pointing at that customer, it is cleared.
+
+**Database.** The server still refuses every delete except this one action: the database guard (`crm_protect_rows`) is updated at start-up to allow deletes only inside this action's own transaction, never on the activity log, and never edits. No data changes and no action is needed on Render or Neon: deploy as usual.
+
+**Files changed:** `crm.js` (new route `POST /api/crm/customers/:id/delete`, the guard) and `index.html` (button, confirmation window, activity label).
+
+---
+
 # Version 3.7.2: no more lowercase ids in the price editor, state-named refineries become the real town, HPCL Maharashtra merges into Mumbai
 
 **What you saw.** In Master File -> Refinery rates -> New / Edit revision, some lines were written in small letters (*bpcl-gujarat*, *hpcl-cg*, *iocl-gujarat*) with no company badge, and HPCL was listed twice (*HPCL (Maharashtra)* and *HPCL (Mumbai)*).

@@ -97,6 +97,10 @@ Sales users see only the customers they created, and the quotations, emails and 
 
 How it works: sign-in returns a signed ticket (`auth.js`); the page sends it in the `X-Session-Token` header; the server checks it on every request. Everyone signs in once more after deploying this version. Deploy **all** files, including the new `auth.js`.
 
+## Deleting a customer (version 3.7.3)
+
+Open a customer in the Customer Master and press **Delete** (next to Archive). A customer with no quotations can be deleted by its owner or the Admin. A customer with quotations can only be deleted by the Admin, who must type its name; the customer's quotations, their lines and e-mail records are removed with it. One line (*Customer deleted*: who, when, how many quotations) stays in the Activity log, which can never be deleted. Use **Archive** when you only want a customer out of the way.
+
 ## Refineries and duplicates (version 3.7)
 
 A refinery is one company in one city. A sheet cell like "Mumbai, Maharashtra" makes **one** refinery (Mumbai); the state is only a note. RIL / Reliance Industries, HPC / HPCL and Vizag / Visakhapatnam count as the same.

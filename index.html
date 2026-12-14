@@ -3835,47 +3835,56 @@ function tidySource(s) {
 function ensureSourceInCatalog(C, refName, locName, prodId) {
   const sp = parseSupplyPoint(refName, locName);
   if (!sp.cleanRef) return null;
-  const { cleanRef, brand, bkey, city, ckey } = sp;
+  const { cleanRef, bkey, city, ckey } = sp;
+  // The sheet's own wording is kept: the refinery name exactly as the file writes it ("Nayara Energy", "RIL",
+  // "Reliance Industries") and the town exactly as its Ex.Locations column gives it ("Raipur,CG", "Vizag", "Bhatinda").
+  const exactLoc = String(locName || "").replace(/\s+/g, " ").trim();
+  const locOf = x => String((x && (x.loading || (x.locations && x.locations[0]))) || "").replace(/\s+/g, " ").trim();
   const real = (C.sources || []).filter(x => !x._companyPlaceholder);
-  const fullName = formatSupplyPointDisplayName(brand, city);
-  let s = null;
-  if (ckey) {
-    // the same company in the same city is the same refinery, whatever the spelling (RIL / Reliance, Vizag / Visakhapatnam) or brackets
-    const hits = real.filter(x => brandKeyOf(srcBrandOf(x)) === bkey && canonCityKey(srcCityOf(x).cities[0] || "") === ckey);
-    s = hits.find(x => !/[()\[\]]/.test(String(x.loading || ""))) || hits[0] || null;
-  } else {
-    s = real.find(x => norm(x.name) === norm(cleanRef)) || null;
+  // 1. the same refinery written the same way is the same entry
+  let s = real.find(x => norm(x.name) === norm(cleanRef) && norm(locOf(x)) === norm(exactLoc)) || null;
+  // 2. an older entry still named "BPCL (Mumbai)" is the same refinery: it takes this sheet's wording
+  if (!s && ckey) {
+    const legacy = real.filter(x => /[()\[\]]/.test(String(x.name || "")) && brandKeyOf(srcBrandOf(x)) === bkey && canonCityKey(srcCityOf(x).cities[0] || "") === ckey);
+    s = legacy.find(x => !/[()\[\]]/.test(locOf(x))) || legacy[0] || null;
   }
+  // 3. the file uses the refinery's exact name, id or a saved alias (e.g. "IOCL Koyali") — that is the same refinery, not a new one.
+  // A bare brand ("HPCL") names no refinery on its own, so it never matches this way: the Ex.Locations town decides.
   if (!s && sp.refHasPlace) {
-    // the file uses the refinery's exact name, id or a saved alias (e.g. "IOCL Koyali") — that is the same refinery, not a new one.
-    // A bare brand ("HPCL") names no refinery (every HPCL source carries it as an alias), so it never matches this way: the city decides.
     s = real.find(x => brandKeyOf(srcBrandOf(x)) === bkey && (key(x.name) === key(cleanRef) || key(x.id) === key(cleanRef) || (x.aliases || []).some(a => key(a) === key(cleanRef)))) || null;
   }
-  if (!s) {
-    // a refinery is a company AT a town: a row that names only a company (no city, or a state name) is not a refinery.
-    // If you want a supply point with no town, add it yourself from the Refineries page.
-    if (!city) return null;
-    s = {
-      id: sourceIdFor(`${brand}-${city}`),
-      brandName: brand,
-      company: brand.split(/\s+/)[0] || "Refinery",
-      name: fullName,
-      loading: city,
-      locations: city ? [city] : [],
-      state: inferStateForCity(city, sp.state),
-      creditDays: 0,
-      active: true,
-      products: prodId ? [prodId] : [],
-      aliases: [fullName.toUpperCase(), cleanRef.toUpperCase()]
-    };
-    C.sources.push(s);
-  } else {
-    tidySource(s);
+  if (s) {
+    // same refinery, written the way this sheet writes it — the old wording is kept as an alias so old prices still match
+    if (s.name !== cleanRef || (city && locOf(s) !== exactLoc)) {
+      s.aliases = [...new Set([...(s.aliases || []), String(s.name || "").toUpperCase(), locOf(s).toUpperCase()].filter(Boolean))];
+    }
+    s.name = cleanRef;
+    s.brandName = cleanRef;
+    s.company = cleanRef;
+    if (city) { s.loading = exactLoc || city; s.locations = [s.loading]; s.state = inferStateForCity(city, sp.state) || s.state; }
     if (prodId) {
       s.products = Array.isArray(s.products) ? s.products : [];
       if (!s.products.includes(prodId)) s.products.push(prodId);
     }
+    return s;
   }
+  // a refinery is a company AT a town: a row that names only a company (no city, or a state name) is not a refinery.
+  // If you want a supply point with no town, add it yourself from the Refineries page.
+  if (!city) return null;
+  s = {
+    id: sourceIdFor(`${cleanRef}-${exactLoc || city}`),
+    brandName: cleanRef,
+    company: cleanRef,
+    name: cleanRef,
+    loading: exactLoc || city,
+    locations: [exactLoc || city],
+    state: inferStateForCity(city, sp.state),
+    creditDays: 0,
+    active: true,
+    products: prodId ? [prodId] : [],
+    aliases: [cleanRef.toUpperCase()]
+  };
+  C.sources.push(s);
   return s;
 }
 
@@ -8311,12 +8320,14 @@ function extractSheetDataWithMapping(sheetRows, headerIdx, colMap, defaultDate) 
   const dataRows = sheetRows.slice(headerIdx + 1);
   const textGrid = Array.isArray(sheetRows.__text) ? sheetRows.__text : null;      // the sheet as Excel displays it (used to see dashes)
   const idxOf = f => colMap.findIndex(m => m.field === f);
-  // Several columns can be a location ("Source-Location" and "Ex.Locations"): the first one is used,
-  // the others name the town when the first one only has a state.
-  const locCols = colMap.map((m, i) => m.field === "location" ? i : -1).filter(i => i >= 0);
+  // The sheet's "Ex.Locations" column holds the town a refinery is listed under ("Raipur,CG", "Vizag", "Bhatinda"):
+  // it is read first, and any other location column ("Source-Location") only names the town when it is empty.
+  const isExLocCol = m => /^ex\b|ex\s*[.\-]?\s*loc|ex\s*plant/i.test(norm((m && m.header) || ""));
+  const locCols = colMap.map((m, i) => m.field === "location" ? i : -1).filter(i => i >= 0)
+    .sort((a, b) => (isExLocCol(colMap[b]) ? 1 : 0) - (isExLocCol(colMap[a]) ? 1 : 0));
 
   const iRef = idxOf("refinery");
-  const iLoc = idxOf("location");
+  const iLoc = locCols.length ? locCols[0] : -1;
   const iDel = idxOf("delivery");
   const iProd = idxOf("product");
   const iUnit = idxOf("unit");

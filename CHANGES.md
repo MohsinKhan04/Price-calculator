@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Version 3.7.3: delete a customer (Customer Master)
 
 **What you asked for.** A demo customer (Kunal) could not be deleted. The Customer Master only had **Archive**, which hides a customer but keeps it.
@@ -11,6 +12,83 @@
 **Database.** The server still refuses every delete except this one action: the database guard (`crm_protect_rows`) is updated at start-up to allow deletes only inside this action's own transaction, never on the activity log, and never edits. No data changes and no action is needed on Render or Neon: deploy as usual.
 
 **Files changed:** `crm.js` (new route `POST /api/crm/customers/:id/delete`, the guard) and `index.html` (button, confirmation window, activity label).
+=======
+# Version 3.8.1: every refinery shows its city, even when the saved location only held a state
+
+**What you saw.** Some refineries still appeared with no city name — for example a line whose saved location was a state (*Maharashtra*) even though its own name carried the town (*HPCL (Mumbai)*).
+
+**Why.** The refinery list read the city from the saved location only, and stopped there when that location was a state or empty, so the town written in the refinery's own name was never used. The automatic cleanup had the same blind spot: it cleared a state-only location down to the company name, which dropped a town that was recoverable from the name.
+
+**What is changed**
+1. **The town is always found when the refinery names one.** The city is read from the saved loading point or any saved location; when none of them names a town, it is taken from the refinery's own name, its saved display name or an alias ("HPCL (Mumbai)" → Mumbai, "RIL Hazira" → Hazira, "HPCL Raipur" → Raipur). A name that is only the company ("RIL") still names no town and is never turned into a city.
+2. **The cleanup now saves the recovered town.** On the next load an entry whose location was a state is written as its town (loading point, locations and name), so the city stays on the refinery instead of being lost. Companies added with no refinery yet keep no town by design.
+
+**Checked:** in the running app — the city lookup now returns Mumbai / Hazira / Vadodara / Raipur for state-only locations with the town in the name, and still returns nothing for a company-only line and for a company placeholder; a state-only test refinery healed to loading = Pune, name = HPCL (Pune), and the test entry was removed afterwards; the Refineries page still lists the 17 refineries with their cities (Vadodara, Mumbai, Jamnagar, Vadinar, Mathura, Panipat, Bina, Visakhapatnam, Kochi, Raipur, Hazira, Patalganga, Chennai, Bathinda) and the quote page renders with no console errors. The signed-in screens could not be checked automatically because the preview browser is signed out.
+
+---
+
+# Version 3.8.0: sign-in is required for data, passwords are hashed, and the audit findings are closed
+
+**What you saw.** A full security audit of the app found that the data API answered anybody who asked, that passwords were stored and compared as plain text, that a built-in Admin login existed inside the page, that the Master Recovery Key had built-in values, and that the server trusted the page for Admin-only edits.
+
+**What is changed**
+1. **Sign-in is required.** `GET /api/storage` and every customer/quotation route answer `401` without a valid sign-in ticket, so prices, customers and quotations are no longer readable by a visitor who has not signed in. The page itself, `/health` and `/public/*` stay open (the page is the sign-in screen). A visitor may still send a sign-up request or a password-reset request; those can only add a pending account or flag a reset.
+2. **Passwords are salted scrypt hashes.** Existing plain-text passwords keep working and are replaced by a hash on that person's next successful sign-in — no forced reset, no lockout, no email. A hash is never sent to any browser, not even the Admin's.
+3. **No built-in accounts or keys.** The `dmegepl` / `admin123` account the page used to create on load is gone, and *Forgot password* no longer accepts `GEPL2026` / `7256`; only `RECOVERY_PIN` (or a key saved in the app) counts.
+4. **A reset request cannot choose a password.** The Admin types the new password when approving, so nobody can queue a reset on another person's account with a password of their choosing.
+5. **The server enforces the Admin role.** Prices, refineries, transport rates, settings and branding are Admin-only writes; a sales user may write their own draft, their own quotations and the quotation counter. Quotation numbers only move forward.
+6. **Smaller fixes:** CORS is same-origin unless `CORS_ORIGINS` is set; database certificates are verified by default (`DB_SSL_STRICT=false` only for a local self-signed database); `/health` answers `503 degraded` when the database is down; security headers are sent on refusals too; attempt counters are trimmed; the per-person quote cap can no longer push other people's quotations out of the list; a user named "admin" can no longer own the Admin's activity rows; the refinery map no longer throws on an undefined helper; the master Excel export escapes cell text that Excel would run as a formula (the audit CSV already did); and the role-preview toggle no longer shows a quote-only user as an editor.
+
+**Checked:** 28 automated tests pass (`node --test test/auth.test.js`, `node --test --test-force-exit test/api.test.js`): hashing and salted output, legacy plain-text migration on sign-in, forged/expired tickets, scoped data, sign-up and reset restrictions, the first-account bootstrap, anonymous `401`s, non-admin master-data writes being ignored, and reset requests storing no password. In the running app the sign-in screen loads with no console errors and a wrong password is refused with "Invalid username or password". The signed-in screens could not be checked automatically because the preview browser is signed out — please sign in once and look at *User & Admin Options*.
+
+**Operational notes:** set `SESSION_SECRET` and `SITE_PASSWORD` in Render; on a brand-new empty database the first account created becomes the Admin (do it immediately, or set `SITE_PASSWORD` first). Sign-in tickets last 30 days and are not revoked when a password changes — ask an Admin to switch an account off if a device is lost.
+
+---
+
+# Version 3.7.5: an upload never creates a refinery without a town, and one option adds a depot
+
+**What you saw.** In Master File -> Refinery rates a line was named *RIL* with no state and no city, next to *RIL (Hazira)*, and there was no single place to add a depot with its products, prices and transport rate.
+
+**Why.** An uploaded row whose refinery column held only a company name (*RIL* / *Reliance*) with no city — and no state either — was saved as a refinery of its own. With no state, **Fix duplicate refineries** had nothing to narrow to, so that entry could never be placed on a real town.
+
+**What is changed**
+1. **A row that names only a company creates nothing.** An upload needs a town: when the row has no city (or only a state) and matches no refinery already in your list, no refinery and no price is saved for it, and the upload summary says how many rows were skipped. A supply point with no town is only created when you add it yourself.
+2. **One "Add a Depot" option** at the bottom of *Refineries & Supply Points*: depot name, city, state, its products with basic price & discount, and one transport rate (delivery point + rate). Saving writes the depot into your refinery list, its prices into the current rate revision, and the rate into *Transport rates*.
+
+**Checked:** in the running app — *RIL* with no city and *HPCL | Gujarat* both create nothing, while *RIL (Hazira)* still creates RIL (Hazira); the depot form was filled and saved (depot + 1 product price + 1 transport rate appeared, the depot showed in the companies list) and the test depot, its price and its rate were removed afterwards, leaving your 17 refineries and 42 transport rates unchanged. An entry already saved without a town (like the *RIL* you saw) is not deleted automatically — remove it on the Refineries page and type its prices on *RIL (Hazira)*.
+
+---
+
+# Version 3.7.4: a refinery's place is only ever a town from your own sheet — nothing is guessed
+
+**What you saw.** Refinery lines were still named after a state, and the notes talked about a town called *Asoj* that is not in your list.
+
+**Where "Asoj" came from.** It was only an example in the test sheet used while checking the 3.7.3 fix (that sheet's *Ex.Locations* column read "Asoj, Gujarat"). It was never taken from your city/state list, and it is not saved in your refineries.
+
+**What is changed**
+1. **A state is never used as a refinery's town.** The town comes from your sheet's city column. A state in the location column is kept only in the refinery's *State* field. When the row's other location column names the town ("Vadinar, Gujarat"), or the refinery's own name does ("RIL Hazira"), that town is used. If there is no town anywhere, the refinery is shown by its company name only (*RIL*), never *RIL (Gujarat)*.
+2. **Nothing is guessed.** The built-in company+state -> town table (HPCL + CG = Raipur, BPCL + Gujarat = Hazira, ...) and the "its products decide the town" rule are removed. A line with no town is only placed on a town that is already in your list, and only when exactly one such town exists in that state; otherwise it stays for you in **Fix duplicate refineries**.
+3. **Existing entries** whose location is only a state are cleaned up the same way (the state stays in the *State* field, the name becomes the company name) and are offered in **Fix duplicate refineries** with the towns that really exist in your list.
+
+**Checked:** in the running app — a location of "Gujarat" gives no city; a sheet row *RIL | Gujarat* creates **RIL** (no city, state Gujarat), *RIL | Hazira, Gujarat* creates **RIL (Hazira)**, *Nayara | Vadinar, Gujarat* creates **Nayara (Vadinar)**; the duplicate finder with *RIL (Hazira)* + *RIL (Gujarat)* offers Hazira, and a *BPCL (Gujarat)* line with no BPCL town in Gujarat is left for you to choose. Your saved refinery list (17 entries) is unchanged. The signed-in screens could not be checked automatically because the preview browser is signed out.
+
+---
+
+# Version 3.7.3: a refinery is never named after a state — the price list's own town is used
+
+**What you saw.** In Master File -> Refinery rates -> New / Edit revision a line was named after a state (*RIL (Gujarat)*) next to the real town (*RIL (Hazira)*), so it was unclear where a typed price belonged.
+
+**Why.** Two reasons.
+1. A price list writes the state in the *Source-Location* column and the town in *Ex.Locations* ("Gujarat" / "Hazira, Gujarat"). The reader only used the first column, so a row that had only a state became a refinery called "RIL (Gujarat)".
+2. 3.7.2 does not guess a state when the company has more than one town there (RIL in Gujarat = Jamnagar and Hazira), so that entry stayed.
+
+**What is changed**
+1. **Uploads use the town from the same row.** When the location column holds only a state, the other location column of that row ("Ex.Locations" -> "Asoj, Gujarat") is used, so the refinery is saved as IOCL (Asoj) / RIL (Hazira), never as a state.
+2. **Existing state-named entries are placed by their products.** When the refinery-town table cannot decide (two towns in the state), the products saved under the state name decide: a "RIL (Gujarat)" line priced for C9 belongs to RIL (Hazira) because Jamnagar does not sell C9. It is merged automatically (with the usual green banner and Undo); if its products belong to more than one town it is still left for **Fix duplicate refineries**.
+3. Saved prices move to the kept refinery; the manual price editor then lists every refinery by its town only.
+
+**Checked:** reproduced first (a row with "Gujarat" + "Hazira, Gujarat" produced RIL (Gujarat) next to RIL (Hazira)), then after the fix the existing entry merged into RIL (Hazira) with its ₹80,000 price kept and a fresh upload of the same sheet created IOCL (Asoj) with no state name anywhere in the editor.
+>>>>>>> origin/file-reader
 
 ---
 

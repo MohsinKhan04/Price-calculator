@@ -162,11 +162,17 @@ DROP INDEX IF EXISTS crm_customers_gst_uq;
 CREATE UNIQUE INDEX IF NOT EXISTS crm_customers_gst_owner_uq ON crm_customers (owner_id, gst_key) WHERE gst_key <> '';
 CREATE INDEX IF NOT EXISTS crm_customers_owner_idx ON crm_customers (owner_id);
 
+<<<<<<< HEAD
 -- The audit trail and the quoted lines can never be edited. Nothing can be deleted through the application either, with ONE exception:
 -- the Admin's "Delete customer" action switches crm.purge on for its own transaction only. The activity log can never be deleted.
 CREATE OR REPLACE FUNCTION crm_protect_rows() RETURNS trigger AS $fn$
 BEGIN
   IF TG_OP = 'DELETE' AND TG_TABLE_NAME <> 'crm_activity_log' AND current_setting('crm.purge', true) = 'on' THEN RETURN OLD; END IF;
+=======
+-- The audit trail and the quoted lines can never be edited, and nothing here can be deleted through the application.
+CREATE OR REPLACE FUNCTION crm_protect_rows() RETURNS trigger AS $fn$
+BEGIN
+>>>>>>> origin/file-reader
   RAISE EXCEPTION 'crm: rows in % are permanent and cannot be % through the application', TG_TABLE_NAME, lower(TG_OP);
 END;
 $fn$ LANGUAGE plpgsql;
@@ -507,6 +513,7 @@ function createCrm({ pool, siteProtected, authenticate, getUsers }) {
     });
   }
 
+<<<<<<< HEAD
   // Permanently removes a customer. A customer with no quotations can be deleted by its owner or the Admin. A customer that already has
   // quotations can only be deleted by the Admin, who must type its name; its quotations, their lines and e-mail records go with it.
   // One line stays in the activity log (who, when, what and how many) because the log itself is never deleted.
@@ -534,6 +541,8 @@ function createCrm({ pool, siteProtected, authenticate, getUsers }) {
     });
   }
 
+=======
+>>>>>>> origin/file-reader
   async function listCustomers(query, me) {
     const q = qb(); const w = [];
     const scope = custCond(me, q, 'c', query.owner); if (scope) w.push(scope);
@@ -982,7 +991,10 @@ function createCrm({ pool, siteProtected, authenticate, getUsers }) {
     }));
     app.patch(R('/customers/:id'), guard(async (req, res) => res.json({ ok: true, ...(await updateCustomer(req.params.id, req.body || {}, req.ip, req.me)) })));
     app.post(R('/customers/:id/archive'), guard(async (req, res) => res.json({ ok: true, customer: await setCustomerStatus(req.params.id, 'archived', req.body || {}, req.ip, req.me) })));
+<<<<<<< HEAD
     app.post(R('/customers/:id/delete'), guard(async (req, res) => res.json({ ok: true, ...(await deleteCustomer(req.params.id, req.body || {}, req.ip, req.me)) })));
+=======
+>>>>>>> origin/file-reader
     app.post(R('/customers/:id/restore'), guard(async (req, res) => res.json({ ok: true, customer: await setCustomerStatus(req.params.id, 'active', req.body || {}, req.ip, req.me) })));
 
     app.post(R('/email-preview'), guard(async (req, res) => {

@@ -320,6 +320,43 @@ async function deliver(cfg, { toEmail, toName, subject, html, text, attachment, 
   return { outcome: 'failed', error: `Email service refused it (HTTP ${r.status}): ${String(msg).slice(0, 300)}` };
 }
 
+/* ------------------------------------------------------------------ account emails */
+// Sent once, when an account is created (or first given a password). The generated password is written in this email and
+// nowhere else: only its salted hash is stored, so the mail is the person's one copy until they change it.
+async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, username, password }) {
+  const cfg = emailConfig();
+  if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Add EMAIL_PROVIDER, EMAIL_API_KEY and EMAIL_FROM_ADDRESS in Render > Environment (see README).' };
+  const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
+  const subject = `${company} — your login password`;
+  const html = `<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:#f3f5f0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:#1b2414">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f3f5f0"><tr><td align="center" style="padding:24px 10px">
+<table role="presentation" width="560" cellspacing="0" cellpadding="0" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #d5decb;border-radius:8px;overflow:hidden">
+  <tr><td style="background:#17633F;padding:20px 26px;font-size:19px;font-weight:700;color:#ffffff">${esc(company)}</td></tr>
+  <tr><td style="padding:24px 26px;font-size:14px;line-height:1.55">
+    <p style="margin:0 0 12px 0">Hello ${esc(oneLine(toName, 120) || 'there')},</p>
+    <p style="margin:0 0 14px 0">A team account has been created for you. Sign in with the details below — this password stays valid until you change it yourself.</p>
+    <table role="presentation" cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-size:14px">
+      <tr><td style="padding:6px 14px 6px 0;color:#5f6b59">Gmail / username</td><td style="padding:6px 0;font-family:monospace;font-weight:700">${esc(oneLine(username || toEmail, 160))}</td></tr>
+      <tr><td style="padding:6px 14px 6px 0;color:#5f6b59">Password</td><td style="padding:6px 0;font-family:monospace;font-weight:700;letter-spacing:.04em">${esc(password)}</td></tr>
+      <tr><td style="padding:6px 14px 6px 0;color:#5f6b59">Sign in at</td><td style="padding:6px 0"><a href="${esc(loginUrl)}" style="color:#17633F">${esc(loginUrl)}</a></td></tr>
+    </table>
+    <p style="margin:16px 0 0 0;color:#5f6b59;font-size:12px">Please keep this email private. If you did not expect it, tell your Admin and do not sign in.</p>
+  </td></tr>
+</table></td></tr></table></body></html>`;
+  const text = [
+    company, '', `Hello ${oneLine(toName, 120) || 'there'},`, '',
+    'A team account has been created for you. Sign in with the details below — this password stays valid until you change it yourself.', '',
+    `Gmail / username: ${oneLine(username || toEmail, 160)}`, `Password: ${password}`, `Sign in at: ${loginUrl}`, '',
+    'Please keep this email private.'
+  ].join('\n');
+  let res;
+  try { res = await deliver(cfg, { toEmail, toName: oneLine(toName, 120), subject, html, text, idempotencyKey: 'ACC-' + crypto.randomUUID() }); }
+  catch (e) { return { ok: false, error: 'Unexpected error while sending: ' + String(e.message).slice(0, 200) }; }
+  return res.outcome === 'sent' ? { ok: true } : { ok: false, error: res.error || 'The email service did not confirm delivery. Check its dashboard before retrying.' };
+}
+
 /* ------------------------------------------------------------------ the module */
 function createCrm({ pool, siteProtected, authenticate, getUsers }) {
   let ready = false;
@@ -998,4 +1035,4 @@ function createCrm({ pool, siteProtected, authenticate, getUsers }) {
   return { init, register, isReady: () => ready };
 }
 
-module.exports = { createCrm, renderEmail, nameKey, CUSTOMER_TYPES };
+module.exports = { createCrm, renderEmail, sendAccountEmail, nameKey, CUSTOMER_TYPES };

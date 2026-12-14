@@ -1,3 +1,17 @@
+# Version 3.8.1: every refinery shows its city, even when the saved location only held a state
+
+**What you saw.** Some refineries still appeared with no city name — for example a line whose saved location was a state (*Maharashtra*) even though its own name carried the town (*HPCL (Mumbai)*).
+
+**Why.** The refinery list read the city from the saved location only, and stopped there when that location was a state or empty, so the town written in the refinery's own name was never used. The automatic cleanup had the same blind spot: it cleared a state-only location down to the company name, which dropped a town that was recoverable from the name.
+
+**What is changed**
+1. **The town is always found when the refinery names one.** The city is read from the saved loading point or any saved location; when none of them names a town, it is taken from the refinery's own name, its saved display name or an alias ("HPCL (Mumbai)" → Mumbai, "RIL Hazira" → Hazira, "HPCL Raipur" → Raipur). A name that is only the company ("RIL") still names no town and is never turned into a city.
+2. **The cleanup now saves the recovered town.** On the next load an entry whose location was a state is written as its town (loading point, locations and name), so the city stays on the refinery instead of being lost. Companies added with no refinery yet keep no town by design.
+
+**Checked:** in the running app — the city lookup now returns Mumbai / Hazira / Vadodara / Raipur for state-only locations with the town in the name, and still returns nothing for a company-only line and for a company placeholder; a state-only test refinery healed to loading = Pune, name = HPCL (Pune), and the test entry was removed afterwards; the Refineries page still lists the 17 refineries with their cities (Vadodara, Mumbai, Jamnagar, Vadinar, Mathura, Panipat, Bina, Visakhapatnam, Kochi, Raipur, Hazira, Patalganga, Chennai, Bathinda) and the quote page renders with no console errors. The signed-in screens could not be checked automatically because the preview browser is signed out.
+
+---
+
 # Version 3.8.0: sign-in is required for data, passwords are hashed, and the audit findings are closed
 
 **What you saw.** A full security audit of the app found that the data API answered anybody who asked, that passwords were stored and compared as plain text, that a built-in Admin login existed inside the page, that the Master Recovery Key had built-in values, and that the server trusted the page for Admin-only edits.

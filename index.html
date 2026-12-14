@@ -1087,7 +1087,11 @@ const prodMap = () => Object.fromEntries((S.catalog?.products || []).map(p => [p
 const srcMap = () => Object.fromEntries((S.catalog?.sources || []).map(s => [s.id, s]));
 const trMap = () => Object.fromEntries((S.transporters?.list || []).map(t => [t.id, t]));
 const cyclesAsc = () => [...S.cycles].sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate));
-const latestCycle = () => { const c = cyclesAsc(); return c[c.length - 1] || null; };
+// A price revision only starts on its effective date: one dated in the future waits (the earlier revision stays in use) until that day.
+// If every saved revision is still in the future, they are all shown rather than nothing.
+const cyclesInUse = () => { const a = cyclesAsc(), t = todayISO(), live = a.filter(c => c.effectiveDate <= t); return live.length ? live : a; };
+const isFutureCycle = c => !!c && c.effectiveDate > todayISO() && cyclesInUse().every(x => x.id !== c.id);
+const latestCycle = () => { const c = cyclesInUse(); return c[c.length - 1] || null; };
 
 function toast(t) {
   const el = $("#toast");
@@ -2714,7 +2718,7 @@ function staleShort(st) {
 /* The price list as it applies today: for every refinery + product, the newest revision that has a real price.
    A dash discount carries the last stated one. st = what staleOf says (null when the price is from the newest revision). */
 function effectivePriceRows() {
-  const cyc = cyclesAsc().reverse();
+  const cyc = cyclesInUse().reverse();
   const out = { newest: cyc[0] || null, rows: [] };
   if (!cyc.length) return out;
   const P0 = prodMap(), SM0 = srcMap(), keys = new Set();
@@ -2735,8 +2739,8 @@ function effectivePriceRows() {
 function findLatestPriceEntryForSource(s, prodId, preferredCycle) {
   const SM = srcMap(), P = prodMap();
   const orderedCycles = preferredCycle
-    ? [preferredCycle, ...cyclesAsc().reverse().filter(c => c.id !== preferredCycle.id)]
-    : cyclesAsc().reverse();
+    ? [preferredCycle, ...cyclesInUse().reverse().filter(c => c.id !== preferredCycle.id)]
+    : cyclesInUse().reverse();
 
   const sBrand = getSourceBrandName(s);
   const sLoc = s.loading || (getRefineryLocations(s)[0]) || s.name;
@@ -4684,7 +4688,7 @@ function viewQuote() {
       <div class="flex items-center gap-2">
         <label class="text-xs font-semibold text-slate-500" for="q-cyc">Refinery Revision:</label>
         <select id="q-cyc" class="text-xs font-bold bg-slate-100 text-slate-800 border border-slate-300 rounded-xl px-3 py-1.5" style="width:auto">
-          ${cyclesAsc().reverse().map((c, i) => `<option value="${c.id}" ${(q.cycleId || latestCycle()?.id) === c.id ? "selected" : ""}>${fmtDate(c.effectiveDate)}${i === 0 ? " (Latest)" : ""}</option>`).join("")}
+          ${cyclesInUse().reverse().map((c, i) => `<option value="${c.id}" ${(q.cycleId || latestCycle()?.id) === c.id ? "selected" : ""}>${fmtDate(c.effectiveDate)}${i === 0 ? " (Latest)" : ""}</option>`).join("")}
         </select>
       </div>
     </div>
@@ -5431,7 +5435,8 @@ function niceStep(raw) { const p = Math.pow(10, Math.floor(Math.log10(raw))); co
 function viewCycles() {
   if (UI.editor) { viewEditor(); return; }
   const cyc = cyclesAsc().reverse();
-  const lc0 = cyc[0] || null;
+  const lc0 = latestCycle();
+  const upcoming = cyc.filter(isFutureCycle);
   const P0 = prodMap(), SM0 = srcMap();
   const curRows = lc0 ? effectivePriceRows().rows : [];          // the newest price of every line; lines the newest revision does not price keep their last price (flagged)
   curRows.sort((x, y) => String(x.p.name).localeCompare(String(y.p.name)) || String(x.s.name).localeCompare(String(y.s.name)));
@@ -5444,6 +5449,7 @@ function viewCycles() {
   });
   const ro = S.canWrite ? "" : "opacity:.5;pointer-events:none;";
   V().innerHTML = `
+   ${upcoming.length ? `<div id="cyc-upcoming" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;font-size:12.5px"><b>🕒 Waiting for its start date:</b> the ${upcoming.map(c => "<b>" + fmtDate(c.effectiveDate) + "</b>").join(", ")} revision${upcoming.length === 1 ? " is" : "s are"} saved but not in use yet. Prices and quotations keep using the ${lc0 ? "<b>" + fmtDate(lc0.effectiveDate) + "</b>" : "earlier"} revision until then. If the date is wrong, open <i>Revision history</i> below and edit it.</div>` : ""}
    <div class="panel pad" style="margin-bottom:14px;border:2px solid var(--accent)">
      <h3 style="margin:0 0 4px">Update refinery rates</h3>
      <p class="tiny" style="margin:0 0 12px">${lc0 ? `Current prices are effective <b>${fmtDate(lc0.effectiveDate)}</b> (${curRows.length - carriedN} prices${carriedN ? `, ${carriedN} more carried from older revisions` : ""}). Next revision is due around <b>${fmtDate(nextRevision(lc0.effectiveDate))}</b>.` : "No prices saved yet. Upload your first price list below."}</p>
@@ -5482,7 +5488,7 @@ function viewCycles() {
          const prev = cyc[i + 1]; const pi = priceIndex(prev);
          const ch = prev ? c.prices.filter(p => { const o = num(pi[p.sourceId + "|" + p.productId]?.basic); return num(p.basic) > 0 && o > 0 && Math.abs(num(p.basic) - o) >= .5; }) : [];
          const up = ch.filter(p => num(p.basic) > num(pi[p.sourceId + "|" + p.productId].basic)).length;
-         return `<tr><td><b>${fmtDate(c.effectiveDate)}</b>${i === 0 ? ' <span class="pill info">current</span>' : ""}</td><td class="n">${c.prices.filter(p => num(p.basic) > 0).length}</td><td class="n">${prev ? `<span class="d-up">${up} up</span> · <span class="d-down">${ch.length - up} down</span>` : "—"}</td><td class="tiny">${esc(c.note || "")}${c.by && S.names[c.by] ? ` · by ${esc(S.names[c.by])}` : ""}</td><td class="n"><button class="btn small" data-edit="${c.id}">${S.canWrite ? "Edit" : "View"}</button> <button class="btn small danger" data-del="${c.id}" ${S.canWrite ? "" : "disabled"}>Delete</button></td></tr>`;
+         return `<tr><td><b>${fmtDate(c.effectiveDate)}</b>${lc0 && c.id === lc0.id ? ' <span class="pill info">current</span>' : isFutureCycle(c) ? ' <span class="pill warn">starts ' + fmtDate(c.effectiveDate) + ' · not in use yet</span>' : ""}</td><td class="n">${c.prices.filter(p => num(p.basic) > 0).length}</td><td class="n">${prev ? `<span class="d-up">${up} up</span> · <span class="d-down">${ch.length - up} down</span>` : "—"}</td><td class="tiny">${esc(c.note || "")}${c.by && S.names[c.by] ? ` · by ${esc(S.names[c.by])}` : ""}</td><td class="n"><button class="btn small" data-edit="${c.id}">${S.canWrite ? "Edit" : "View"}</button> <button class="btn small danger" data-del="${c.id}" ${S.canWrite ? "" : "disabled"}>Delete</button></td></tr>`;
        }).join("") || `<tr><td colspan="5" class="empty">No cycles yet.</td></tr>`}
        </tbody></table></div>
      </div>

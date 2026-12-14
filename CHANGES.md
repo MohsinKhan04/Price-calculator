@@ -1,3 +1,18 @@
+# Version 3.9.4: a price revision dated in the future is not "current" until its date arrives
+
+**What you saw.** The header (and the phone) showed *Current prices effective 01 Jan 2027* while today is in December, because a revision dated 01 Jan 2027 had been saved.
+
+**Why.** "Current" meant the newest-dated revision, whatever its date.
+
+**What is changed**
+1. A revision becomes current on its effective date. Until then the previous revision stays the current one everywhere: the header and phone chip, *Next revision*, the Master File page, the calculator's price lookup, the quotation "Refinery Revision" list and quotation validity.
+2. If every saved revision is still in the future, they are all shown rather than nothing.
+3. The Master File page lists such a revision as *starts 01 Jan 2027 · not in use yet* with a blue notice, so a wrongly dated upload can be found and its date edited under *Revision history*. Nothing is deleted or changed in the saved data; on its start date the revision takes over by itself.
+
+**Checked** on the running app with a real server: with revisions 01 Dec 2026 and 01 Jan 2027 saved, the header shows 01 Dec / next 16 Dec, prices are the December ones, and on 02 Jan 2027 the 01 Jan revision becomes current.
+
+---
+
 # Version 3.9.3: the Admin can set any password, their own included
 
 **What you saw.** Once an account's emailed password was lost there was no way to give that person a new one — the only route was *Forgot Password* and the recovery key, and an Admin who forgot their own password had no option in the panel at all.

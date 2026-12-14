@@ -1,3 +1,15 @@
+# Version 3.9.5: tanker labels follow the real capacity, and only the Admin can touch accounts
+
+**Tanker capacity.** A transporter card showed the tanker's *name* (for example "20 KL Tanker"), which could disagree with its saved capacity, and every new tanker was given 20 KL without being asked. Now the card shows the real capacity when the name is a plain "NN KL/MT Tanker" that disagrees with it (a custom name such as "Insulated" is kept), editing the capacity updates such a plain name, and a new transporter or tanker starts with no capacity instead of 20. Saved capacities are never changed by the app.
+
+**Who can change what.** The server now gives a user whom the Admin allowed to *edit master files* the right to save prices, refineries, transport rates, settings and the quotation template. (Before, such an editor's changes looked saved on screen but the server ignored them.) Accounts, roles, passwords, sign-in settings and branding remain Admin-only on the server (`403` / ignored), and the page itself no longer opens the accounts screen for anybody who is not an Admin.
+
+**Checked** against a running server with an editor account: master data saves; adding an account, making herself Admin, changing another person's password, `authSettings` and `brand_settings` are all refused; `node --test test/auth.test.js` passes (15).
+
+**Deploy note:** this needs `server.js` and `auth.js` as well as `index.html` on Render. If the live site still lets an editor change passwords, the live server is older than the repo.
+
+---
+
 # Version 3.9.4: a price revision dated in the future is not "current" until its date arrives
 
 **What you saw.** The header (and the phone) showed *Current prices effective 01 Jan 2027* while today is in December, because a revision dated 01 Jan 2027 had been saved.

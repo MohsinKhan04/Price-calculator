@@ -1145,6 +1145,15 @@ function normalizeCycleDates() {
   });
   return true;
 }
+// A tanker's name must not disagree with its capacity: "20 KL Tanker" left on a 25 KL tanker made every card look like 20 KL.
+const GENERIC_TANKER = /^\s*(\d+(?:\.\d+)?)\s*(KL|MT)\b[\w\s.-]*$/i;
+function vehicleLabel(v) {
+  const cap = num(v && v.capacity), cat = String((v && v.category) || "").trim();
+  if (!(cap > 0)) return cat;
+  const m = GENERIC_TANKER.exec(cat);
+  if (!cat || (m && Number(m[1]) !== cap)) return cap + " " + ((v && v.unit) || "KL") + " Tanker";
+  return cat;
+}
 function nextRevision(iso) { const [y, m, d] = iso.split("-").map(Number); return isoOf(d < 16 ? new Date(y, m - 1, 16) : new Date(y, m, 1)); }
 function dayBefore(iso) { const [y, m, d] = iso.split("-").map(Number); return isoOf(new Date(y, m - 1, d - 1)); }
 function todayISO() { return isoOf(new Date()); }
@@ -6146,7 +6155,7 @@ function viewTransporters() {
               </div>
               <div>
                 <label class="lbl">First Tanker (Optional)</label>
-                <input id="new-tr-vehicle" class="input input-sm bg-white" value="20 KL Tanker" />
+                <input id="new-tr-vehicle" class="input input-sm bg-white" value="" placeholder="e.g. 24 KL Tanker" />
               </div>
               <div class="flex items-center gap-2">
                 <button type="button" id="btn-save-new-transporter" class="btn small primary">Save Transporter</button>
@@ -6169,7 +6178,7 @@ function viewTransporters() {
               const carried = (t.products || []).filter(pid => PM[pid]);
               const lGroups = t.locationGroups || [];
               const delCount = lGroups.reduce((n, lg) => n + (lg.deliveries || []).length, 0);
-              const vehicles = (t.vehicles || []).map(v => (v.category || "").trim()).filter(Boolean);
+              const vehicles = (t.vehicles || []).map(v => vehicleLabel(v).trim()).filter(Boolean);
               const vehText = vehicles.length ? [...new Set(vehicles)].join(", ") : "No vehicles added";
               const shown = carried.slice(0, 6);
               const more = carried.length - shown.length;
@@ -6404,7 +6413,7 @@ function viewTransporters() {
       name,
       phone,
       notes: "",
-      vehicles: veh ? [{ category: veh, capacity: capMatch ? Number(capMatch[1]) : 20, unit }] : [],
+      vehicles: veh ? [{ category: veh, capacity: capMatch ? Number(capMatch[1]) : null, unit }] : [],
       products: [],
       locationGroups: []
     };
@@ -6431,7 +6440,16 @@ function viewTransporters() {
     if (!t) return;
     const k = inp.dataset.f;
     const val = k === "capacity" ? num(e.target.value) : e.target.value;
-    if (inp.dataset.v !== undefined) t.vehicles[+inp.dataset.v][k] = val;
+    if (inp.dataset.v !== undefined) {
+      const v = t.vehicles[+inp.dataset.v]; v[k] = val;
+      if (k === "capacity" || k === "unit") {
+        const lab = vehicleLabel(v);
+        if (lab !== v.category && (!v.category || GENERIC_TANKER.test(v.category))) {
+          v.category = lab;
+          const ci = document.querySelector(`[data-t="${inp.dataset.t}"][data-v="${inp.dataset.v}"][data-f="category"]`); if (ci) ci.value = lab;
+        }
+      }
+    }
     else t[k] = val;
     saveT(500);
   }));
@@ -6442,7 +6460,7 @@ function viewTransporters() {
     const list = (S.transporters = S.transporters || { list: [] }).list;
     const t = list[+b.dataset.vadd];
     if (!t) return;
-    (t.vehicles = t.vehicles || []).push({ category: "20 KL Tanker", capacity: 20, unit: "KL" });
+    (t.vehicles = t.vehicles || []).push({ category: "", capacity: null, unit: "KL" });
     saveT(0);
     viewTransporters();
   });
@@ -10908,6 +10926,7 @@ function viewSaved() {
 /* ================= VIEW 10: USER & ADMIN MANAGEMENT PANEL ================= */
 function viewUsersAdmin() {
   const isAdmin = S.currentUser?.role === "admin";
+  if (!isAdmin) { toast("Only the Admin can manage accounts and passwords."); navigateToTab("quote"); return; }
   const dis = isAdmin ? "" : "disabled";
   const allUsers = S.users || [];
   const pendingUsers = allUsers.map((u, i) => ({ u, i })).filter(({ u }) => u.status === "pending");

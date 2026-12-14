@@ -374,6 +374,7 @@ app.get('/api/events', (req, res) => {
 // Everybody else can still send a sign-up or a password-reset request, and can save/delete THEIR OWN quotes and quote log
 // entries, but cannot change accounts, roles, passwords or other people's quotes. SKIP = nothing to store.
 const SKIP = Symbol('skip');
+const MASTER_DATA_KEYS = new Set(['catalog', 'routes', 'transporters', 'settings', 'template', 'cycles', 'mlMappings']);
 function resolveWrite(key, value, me, authSettingsForMerge) {
   const admin = !!(me && me.isAdmin);
   if (key === 'workspaceState') return me ? authLib.withDraft(memoryStore.workspaceState, me, value ?? null) : SKIP; // the calculator draft is private to each person
@@ -384,6 +385,9 @@ function resolveWrite(key, value, me, authSettingsForMerge) {
     return JSON.stringify(merged) === JSON.stringify(memoryStore.users) ? SKIP : authLib.hashUserSecrets(merged);
   }
   if (admin) return value ?? null;
+  // A user the Admin has given "edit master files" may change prices, refineries, transport rates and the quotation setup.
+  // Accounts, passwords, roles, sign-in settings and branding stay with the Admin only (handled above and below).
+  if (me && me.canEditMaster && MASTER_DATA_KEYS.has(key)) return value ?? null;
   if (key === 'authSettings') return (!Array.isArray(memoryStore.users) || !memoryStore.users.length) ? (value ?? null) : SKIP; // only while the database is brand new
   if (key === 'quotes' || key === 'quoteLogs') {
     if (!me) return SKIP;

@@ -91,7 +91,7 @@ const isLoginAllowed = u => !!u && u.active !== false && u.status !== 'pending' 
 
 // the saved user record -> the small identity the rest of the server works with (role always comes from the saved record)
 function identityOf(u) {
-  return { id: String(u.id), name: clean(u.name || u.username || u.email, 120) || 'User', email: lc(u.email), username: lc(u.username), role: u.role === 'admin' ? 'admin' : 'user', isAdmin: u.role === 'admin' };
+  return { id: String(u.id), name: clean(u.name || u.username || u.email, 120) || 'User', email: lc(u.email), username: lc(u.username), role: u.role === 'admin' ? 'admin' : 'user', isAdmin: u.role === 'admin', canEditMaster: u.role === 'admin' || u.canEditMaster === true };
 }
 
 // token string + current saved users -> identity, or null when the ticket is missing, forged, expired, or the account is gone / switched off

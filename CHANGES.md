@@ -1,3 +1,17 @@
+# Version 3.8.2: one product written two ways, and a refinery with no town, are merged
+
+**What you saw.** The Refinery rates screen listed the same product twice (*FO* and *FURNACE OIL (MT)*) and the same refinery twice (*RIL* and *RIL (Jamnagar)*), with the prices split between the two lines.
+
+**Why.** The price list writes a product as *FO* one fortnight and *FURNACE OIL (MT)* the next, and the catalog treated the packing tag in brackets as a different product. A company line saved without a town (*RIL*) was also kept beside the same company's town line (*RIL (Jamnagar)*).
+
+**What is changed**
+1. **FO and Furnace Oil are one product.** A unit or packing tag in brackets ("(MT)", "(BULK)") never makes a second product, and a meaningful code ("(VG30)") still keeps two bitumens apart. An existing duplicate is merged on load: the entry with more saved prices keeps its name, the other becomes an alias, and every saved price, route, transporter and refinery reference moves across.
+2. **A refinery with no town joins its company's only town.** A bare company line beside exactly one town of that company is merged into it. When the company has more than one town the line is left alone, and *Fix duplicate refineries* still offers the choice.
+
+**Checked:** reproduced the reported rows in a fresh database (products *FO* + *FURNACE OIL (MT)*; refineries *RIL* with no town + *RIL (Jamnagar)*) and loaded the app signed in as an editor. The cleanup ran on load and left a single *FO* product (the other's prices moved across) and a single *RIL (Jamnagar)* refinery (the bare line's ₹72,475 moved across); the rates table showed one *FO MT · 5 refinery prices* group and one RIL row, with no console errors. The test data was removed afterwards.
+
+---
+
 # Version 3.8.1: every refinery shows its city, even when the saved location only held a state
 
 **What you saw.** Some refineries still appeared with no city name — for example a line whose saved location was a state (*Maharashtra*) even though its own name carried the town (*HPCL (Mumbai)*).

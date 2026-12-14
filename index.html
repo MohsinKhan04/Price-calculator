@@ -7017,7 +7017,10 @@ function viewRefineries(passedHost) {
       editingRefineryId: null,
       showAddProduct: false,
       productSearch: "",
-      showCatalogDrawer: false
+      showCatalogDrawer: false,
+      quickAdd: true,      // product + source refinery + price, open on first visit
+      qaProduct: "",
+      qaPrice: ""
     };
     const rm = UI.refMgr;
 
@@ -7057,7 +7060,8 @@ function viewRefineries(passedHost) {
           ${canEdit && brandGroups.length > 0 ? `<button type="button" id="btn-fix-dupes" class="btn btn-sm ${dupN ? "" : "btn-ghost"}" ${dupN ? 'style="background:#fffbeb;border-color:#fcd34d;color:#78350f;font-weight:700"' : ""}>🧹 ${dupN ? `Fix duplicate refineries (${dupN})` : "Check for duplicates"}</button>` : ""}
           ${brandGroups.length > 0 ? `<button type="button" id="btn-delete-all-sources" class="btn btn-sm btn-ghost text-rose-600 border-rose-200 hover:bg-rose-50">🗑️ Delete All Refineries (${brandGroups.length})</button>` : ""}
           <button type="button" id="btn-upload-refineries-step2" class="btn btn-sm btn-ghost">⬆ Upload Refineries (.xlsx)</button>
-          <button type="button" id="btn-show-add-depot-top" class="btn btn-sm btn-primary">🏬 Add Depot</button>
+          <button type="button" id="btn-quick-add-product" class="btn btn-sm btn-primary">＋ Add Product (Source + Price)</button>
+          <button type="button" id="btn-show-add-depot-top" class="btn btn-sm btn-ghost">🏬 Add Depot</button>
           <button type="button" id="btn-toggle-catalog-drawer" class="btn btn-sm ${rm.showCatalogDrawer ? 'btn-primary' : 'btn-ghost'}">
             📦 Central Product Catalogue (${namedProds.length})
           </button>
@@ -7094,6 +7098,64 @@ function viewRefineries(passedHost) {
         </div>
       </div>
     `;
+
+    // ── Quick add: product + source refinery + price in one step ──────────────────────────────────
+    // Same product (LDO, MTO…) can come from several refineries, so the source is chosen here and the
+    // price is written for that refinery only — no need to drill Company → Refinery → Products first.
+    const quickAddSources = (S.catalog.sources || [])
+      .filter(s => !s.isDepot && !s._companyPlaceholder)
+      .map(s => {
+        const city = srcCityOf(s).cities[0] || "";
+        const brand = _safeBrandName(s) || s.company || "Refinery";
+        return { s, brand, label: city ? `${brand} — ${city}` : brand };
+      })
+      .sort((a, b) => a.brand.localeCompare(b.brand) || a.label.localeCompare(b.label));
+    const quickAddGroups = [];
+    quickAddSources.forEach(x => {
+      let g = quickAddGroups.find(g => g.brand === x.brand);
+      if (!g) { g = { brand: x.brand, items: [] }; quickAddGroups.push(g); }
+      g.items.push(x);
+    });
+
+    const quickAddHtml = (rm.quickAdd && canEdit) ? `
+      <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 mb-5">
+        <div class="flex items-start justify-between gap-3 mb-2">
+          <div>
+            <div class="font-bold text-xs text-emerald-950 uppercase tracking-wider">Add a product with its source refinery &amp; price</div>
+            <p class="text-[11px] text-slate-600 mt-0.5">One product, one refinery, one price. Add the same product again for another refinery — each refinery keeps its own rate.</p>
+          </div>
+          <button type="button" id="btn-cancel-quick-add" class="text-xs text-slate-500 hover:text-slate-800">✕ Close</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <div>
+            <label class="label text-xs">1. Product</label>
+            <div class="flex items-center gap-1.5">
+              <input id="qa-product" class="input input-sm bg-white flex-1" list="qa-product-list" placeholder="e.g. LDO, MTO" value="${esc(rm.qaProduct || "")}" />
+              <select id="qa-unit" class="input input-sm bg-white w-20" title="Unit used when the product is new">
+                <option value="MT">MT</option>
+                <option value="KL">KL</option>
+              </select>
+            </div>
+            <datalist id="qa-product-list">${namedProds.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>
+          </div>
+          <div>
+            <label class="label text-xs">2. From company / refinery</label>
+            <select id="qa-source" class="input input-sm bg-white">
+              <option value="">— choose refinery —</option>
+              ${quickAddGroups.map(g => `<optgroup label="${esc(g.brand)}">${g.items.map(x => `<option value="${esc(x.s.id)}">${esc(x.label)}</option>`).join("")}</optgroup>`).join("")}
+            </select>
+          </div>
+          <div>
+            <label class="label text-xs">3. Price ₹ / unit</label>
+            <input id="qa-price" type="number" step="1" class="input input-sm bg-white font-mono text-right" placeholder="Basic rate" value="${esc(rm.qaPrice || "")}" />
+          </div>
+          <div>
+            <button type="button" id="btn-qa-save" class="btn btn-sm btn-primary w-full justify-center">＋ Save product &amp; price</button>
+          </div>
+        </div>
+        ${quickAddGroups.length === 0 ? `<p class="text-[11px] text-amber-800 mt-2">No refinery exists yet — add one first (Company step), then come back here.</p>` : ""}
+      </div>
+    ` : "";
 
     const catalogDrawerHtml = rm.showCatalogDrawer ? `
       <div class="bg-indigo-50/60 border border-indigo-200 rounded-xl p-4 mb-5">
@@ -7766,6 +7828,7 @@ function viewRefineries(passedHost) {
         <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">💡 <b>Only updating refinery prices?</b> You don't need this page. <a href="#master-rates" style="font-weight:800;text-decoration:underline">Go to Refinery rates →</a></div>
         ${topToolbarHtml}
         ${breadcrumbHtml}
+        ${quickAddHtml}
         ${catalogDrawerHtml}
         ${stepBodyHtml}
         ${depotHtml}
@@ -8187,6 +8250,71 @@ function viewRefineries(passedHost) {
         viewRefineries();
         toast(`${s.name} marked as ${s.active ? "Active" : "Inactive"}.`);
       });
+    });
+
+    $("#btn-quick-add-product")?.addEventListener("click", () => {
+      rm.quickAdd = !rm.quickAdd;
+      viewRefineries();
+      if (rm.quickAdd) $("#qa-product")?.focus();
+    });
+    $("#btn-cancel-quick-add")?.addEventListener("click", () => {
+      rm.quickAdd = false;
+      viewRefineries();
+    });
+    $("#qa-product")?.addEventListener("input", e => { rm.qaProduct = e.target.value || ""; });
+    $("#qa-price")?.addEventListener("input", e => { rm.qaPrice = e.target.value || ""; });
+    $("#btn-qa-save")?.addEventListener("click", () => {
+      const name = ($("#qa-product")?.value || "").trim();
+      const srcId = $("#qa-source")?.value || "";
+      const unit = $("#qa-unit")?.value || "MT";
+      const priceRaw = ($("#qa-price")?.value || "").trim();
+      const price = priceRaw === "" ? null : Number(priceRaw);
+      if (!name) return toast("Enter or pick a product first.");
+      if (!srcId) return toast("Choose the company / refinery this product comes from.");
+      if (priceRaw !== "" && !(price > 0)) return toast("Enter a price greater than 0, or leave it empty.");
+      const src = (S.catalog.sources || []).find(x => x.id === srcId);
+      if (!src) return toast("That refinery no longer exists.");
+      let prod = (S.catalog.products || []).find(p => norm(p.name) === norm(name));
+      if (!prod) {
+        const id = "p_" + norm(name).replace(/[^a-z0-9]+/g, "_") + "_" + uid().slice(0, 4);
+        prod = { id, name, unit, cat: "White liquid", density: 0.9, active: true };
+        S.catalog.products.push(prod);
+      }
+      const current = _safeRefineryProducts(src);
+      if (!current.includes(prod.id)) {
+        current.push(prod.id);
+        src.products = current;
+      }
+      src.productStatus = src.productStatus || {};
+      src.productStatus[prod.id] = true;
+      syncRefineryProductsToLatestCycle(src.id, [prod.id]);
+
+      const cycle = typeof latestCycle === "function" ? latestCycle() : null;
+      if (price !== null && cycle) {
+        cycle.prices = cycle.prices || [];
+        let row = cycle.prices.find(p => p.sourceId === src.id && p.productId === prod.id);
+        if (!row) {
+          row = { sourceId: src.id, productId: prod.id, basic: null, maxDiscount: 0 };
+          cycle.prices.push(row);
+        }
+        row.basic = price;
+        saveDoc("cycles/" + cycle.id, cycle, 250);
+      }
+      saveC(0);
+
+      rm.companyKey = norm(_safeBrandName(src) || src.company || "");
+      rm.refineryId = src.id;
+      rm.quickAdd = false;
+      rm.qaProduct = "";
+      rm.qaPrice = "";
+      viewRefineries();
+      if (price !== null && !cycle) {
+        toast(`${prod.name} added at ${src.name}, but there is no price cycle yet — the price is not saved until you upload or create one.`);
+      } else {
+        toast(price === null
+          ? `${prod.name} added at ${src.name}. Type its price in the row below.`
+          : `${prod.name} @ ${inr(price)} saved for ${src.name}.`);
+      }
     });
 
     $("#btn-show-add-product")?.addEventListener("click", () => {

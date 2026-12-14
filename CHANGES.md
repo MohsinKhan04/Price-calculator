@@ -1,3 +1,15 @@
+# Version 3.9.1: price history shows the moves, not just the newest fortnight
+
+**What you saw.** In *Price History & Trends* a refinery that is missing from some revisions showed no change at all — BPCL (Hazira) read ₹72,770 → ₹88,762 with the jump blank, and *Last change* said **no change** whenever the two newest revisions happened to match, even though the price had moved a fortnight earlier.
+
+**What is changed**
+1. **Every price is compared with that refinery's last real price.** A jump across revisions that skipped it now shows, marked with the revision it came from (*+15,992 since 16 Sep*).
+2. **Last change is the last revision that actually moved the price**, with the two dates under it (*▼ −15,992 · 01 Nov 2026 → 01 Dec 2026*). A refinery whose price never moved still reads **no change**, and one with a single price reads **—**.
+
+**Checked:** the attached `GEPL_Prices_Upload1.xlsx` was read with the app's own upload parser (6 revisions: 16 Sep, 01 Oct, 16 Oct, 01 Nov, 16 Nov, 01 Dec) and the trends table was rendered from it. BPCL (Hazira) now shows *₹88,762 +15,992 since 16 Sep* with *▲ +15,992 · 16 Sept 2026 → 01 Nov 2026*; HPCL (Mumbai) keeps its step-by-step changes (*+7,620 … −16,330*); a single-price refinery shows **—**; a flat line shows **no change**; no console errors. The signed-in screen itself was not re-captured because the preview browser has no session and the app's login gate needs real credentials.
+
+---
+
 # Version 3.9.0: a depot knows what it bought, what it makes, and what delivery costs
 
 **What you saw.** *Add Depot* could only pick a product and type one basic price, so a depot could not say that a product came from BPCL, could not add a product we manufacture ourselves, and did not carry the transport that brought the stock in.

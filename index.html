@@ -5348,12 +5348,24 @@ function viewTrends() {
     pts: cyc.map(c => { const p = c.prices.find(x => x.sourceId === sid && x.productId === h.product); return num(p?.basic) > 0 ? num(p.basic) : null; })
   }));
   const unit = P[h.product]?.unit;
+  // A refinery is often missing from some revisions: every price is compared with the last price that
+  // refinery actually had, so a move is still shown (with the revision it came from) instead of vanishing.
   const tbl = series.map(s => {
-    const last = s.pts[s.pts.length - 1], prev = s.pts[s.pts.length - 2];
+    const seen = s.pts.map((v, i) => (v != null ? i : -1)).filter(i => i >= 0);
+    // "Last change" means the last revision that actually moved the price, not just the newest pair of
+    // revisions: a refinery whose price is flat this fortnight still shows the move before it.
+    let iMove = -1;
+    for (let k = seen.length - 1; k > 0; k--) {
+      if (Math.abs(s.pts[seen[k]] - s.pts[seen[k - 1]]) >= .5) { iMove = k; break; }
+    }
+    const lastChange = iMove > 0 ? s.pts[seen[iMove]] - s.pts[seen[iMove - 1]] : null;
     return `<tr><td><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${s.color};margin-right:8px"></i><b>${esc(s.name)}</b></td>${s.pts.map((v, i) => {
-      const pv = s.pts[i - 1]; const d = v != null && pv != null ? v - pv : null;
-      return `<td class="n">${inr(v)}${d != null && Math.abs(d) >= .5 ? `<div class="tiny ${d > 0 ? "d-up" : "d-down"}">${d > 0 ? "+" : "−"}${nf(Math.abs(d))}</div>` : ""}</td>`;
-    }).join("")}<td class="n">${last != null && prev != null ? chgPill(last - prev) : "—"}</td></tr>`;
+      if (v == null) return `<td class="n">${inr(v)}</td>`;
+      const pi = seen.filter(j => j < i).pop();
+      const d = pi === undefined ? null : v - s.pts[pi];
+      const gap = pi !== undefined && i - pi > 1;
+      return `<td class="n">${inr(v)}${d != null && Math.abs(d) >= .5 ? `<div class="tiny ${d > 0 ? "d-up" : "d-down"}" title="vs ${fmtDate(cyc[pi].effectiveDate)}">${d > 0 ? "+" : "−"}${nf(Math.abs(d))}${gap ? ` <span style="opacity:.65">since ${fmtDate(cyc[pi].effectiveDate).slice(0, 6)}</span>` : ""}</div>` : ""}</td>`;
+    }).join("")}<td class="n">${lastChange != null ? `${chgPill(lastChange)}<div class="tiny">${fmtDate(cyc[seen[iMove - 1]].effectiveDate)} → ${fmtDate(cyc[seen[iMove]].effectiveDate)}</div>` : (seen.length > 1 ? `<span class="pill flat">no change</span>` : "—")}</td></tr>`;
   }).join("");
 
   const A = cyc.find(c => c.id === h.a), B = cyc.find(c => c.id === h.b);

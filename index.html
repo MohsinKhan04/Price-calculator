@@ -10991,21 +10991,17 @@ function viewUsersAdmin() {
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h3 class="text-sm font-extrabold flex items-center gap-2"><span>✉️</span><span>Invite &amp; Pre-Approve User by Gmail</span></h3>
-        <p class="tiny" style="margin:2px 0 0">Add a team member directly so they can log in immediately with their Gmail and password.</p>
+        <p class="tiny" style="margin:2px 0 0">Add a team member directly. A password is generated once, saved to the cloud database and emailed to their Gmail — it stays valid until they change it.</p>
       </div>
     </div>
-    <form id="form-admin-invite" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+    <form id="form-admin-invite" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
       <div class="field">
         <label class="lbl" for="inv-name">Full Name</label>
         <input type="text" id="inv-name" placeholder="e.g. Amit Verma" required>
       </div>
       <div class="field">
         <label class="lbl" for="inv-email">Gmail Address</label>
-        <input type="email" id="inv-email" placeholder="e.g. amit@gmail.com" required>
-      </div>
-      <div class="field">
-        <label class="lbl" for="inv-pass">Set Password</label>
-        <input type="text" id="inv-pass" value="gepl123" placeholder="Password" required class="font-mono">
+        <input type="email" id="inv-email" placeholder="e.g. amit@gmail.com" required autocomplete="off">
       </div>
       <div class="field">
         <label class="lbl" for="inv-perm">Access Level</label>
@@ -11015,7 +11011,7 @@ function viewUsersAdmin() {
           <option value="admin">👑 Admin (Full Access)</option>
         </select>
       </div>
-      <button type="submit" class="btn primary justify-center py-2.5">✉️ Invite &amp; Copy Login Details</button>
+      <button type="submit" class="btn primary justify-center py-2.5">✉️ Invite &amp; Email Password</button>
     </form>
   </div>` : ""}
 
@@ -11030,7 +11026,6 @@ function viewUsersAdmin() {
             <th>Full Name</th>
             <th>Gmail Address</th>
             <th>Username</th>
-            <th>Password</th>
             <th>Role</th>
             <th>Allow Master Edit</th>
             <th>Allow Quoting</th>
@@ -11047,7 +11042,6 @@ function viewUsersAdmin() {
               <td><input type="text" data-u="${i}" data-uf="name" value="${esc(u.name)}" placeholder="Full Name" style="min-width:145px" ${dis}></td>
               <td><input type="text" data-u="${i}" data-uf="email" value="${esc(u.email || (u.username ? u.username + "@gmail.com" : ""))}" placeholder="user@gmail.com" style="min-width:175px" class="font-mono" ${dis}></td>
               <td><input type="text" data-u="${i}" data-uf="username" value="${esc(u.username)}" style="min-width:95px" class="font-mono" ${dis}></td>
-              <td><input type="password" data-u="${i}" data-uf="password" value="" placeholder="•••• set new" autocomplete="new-password" style="min-width:95px" class="font-mono" ${dis}></td>
               <td>
                 <select data-u="${i}" data-uf="role" ${dis}>
                   <option value="admin" ${u.role === "admin" ? "selected" : ""}>👑 Admin</option>
@@ -11153,40 +11147,46 @@ function viewUsersAdmin() {
     toast(`Removed access request from ${u?.email || "user"}`);
   });
 
-  // Admin Quick Invite Form
+  // Admin Quick Invite Form — the password is generated on the server (once) and emailed, never typed or stored here
   $("#form-admin-invite")?.addEventListener("submit", async e => {
     e.preventDefault();
     if (!isAdmin) return;
     const name = ($("#inv-name")?.value || "").trim();
     const email = ($("#inv-email")?.value || "").trim().toLowerCase();
-    const password = ($("#inv-pass")?.value || "").trim() || "gepl123";
     const perm = $("#inv-perm")?.value || "user-quote";
     if (!name || !email.includes("@")) { toast("Enter name and valid Gmail address"); return; }
-
-    let u = findMatchingUserAccount(email);
     const role = perm === "admin" ? "admin" : "user";
     const canEditMaster = perm === "admin" || perm === "user-edit";
-    if (u) {
-      u.name = name; u.email = email; u.password = password; u.role = role; u.canEditMaster = canEditMaster; u.canQuote = true; u.active = true; u.status = "approved";
-    } else {
-      u = { id: "u_" + uid(), username: email.split("@")[0], email, password, name, role, canEditMaster, canQuote: true, active: true, status: "approved", createdAt: new Date().toISOString() };
-      S.users.push(u);
+    const btn = e.target.querySelector('button[type="submit"]');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiRequest("/api/auth/users/invite", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, email, role, canEditMaster, canQuote: true }),
+        timeoutMs: 70000
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) { toast(data.error || "Could not add this account. Please retry."); return; }
+      // The server owns the account (and its password hash), so pull the fresh list instead of guessing here
+      await pullFromNeon(false, true);
+      if (UI.tab === "admin-users") viewUsersAdmin();
+      updateSidebarStats();
+      if (data.passwordEmailed) toast(`✅ ${email} added — password emailed to them.`);
+      else if (data.passwordCreated) toast(`⚠️ ${email} added, but the email failed: ${data.emailError || "email not set up"}. Use Forgot Password to give them access.`);
+      else toast(`✅ ${email} already had a password — it was kept unchanged.`);
+    } catch (err) {
+      toast("Cannot reach the server. Please retry.");
+    } finally {
+      if (btn) btn.disabled = false;
     }
-    saveLocal("users", S.users);
-    syncUserNamesMap();
-    await pushKeyToNeon("users", S.users);
-    updateSidebarStats();
-    const inviteText = `Goverdhan Quote Desk Access Invited:\nLink: ${location.origin}\nGmail: ${email}\nPassword: ${password}`;
-    navigator.clipboard?.writeText(inviteText).catch(() => {});
-    viewUsersAdmin();
-    toast(`✅ Invited & approved ${email} (Invite details copied to clipboard!)`);
   });
 
   // Copy Invite Credentials Button
   document.querySelectorAll("[data-copy-invite]").forEach(btn => btn.onclick = () => {
     const u = S.users[+btn.getAttribute("data-copy-invite")];
     if (!u) return;
-    const text = `Goverdhan Quote Desk Login:\nLink: ${location.origin}\nGmail: ${u.email || u.username}\nPassword: (the one you set for this account)`;
+    const text = `Goverdhan Quote Desk Login:\nLink: ${location.origin}\nGmail: ${u.email || u.username}\nPassword: (the one emailed to this address — use Forgot Password if it is lost)`;
     navigator.clipboard?.writeText(text).then(() => toast(`📋 Copied login invite for ${u.email || u.name}!`), () => toast("Login: " + (u.email || u.username)));
   });
 

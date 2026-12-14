@@ -173,7 +173,8 @@ const auth = authLib.makeAuth({ secret: SESSION_SECRET });
 // who is calling? null when the ticket is missing, forged, expired, or the account was removed / switched off
 const meOf = req => authLib.identify(auth, req.headers['x-session-token'], memoryStore.users);
 
-const crm = require('./crm').createCrm({ pool, siteProtected: !!SITE_PASSWORD, authenticate: meOf, getUsers: () => memoryStore.users });
+const crmLib = require('./crm');
+const crm = crmLib.createCrm({ pool, siteProtected: !!SITE_PASSWORD, authenticate: meOf, getUsers: () => memoryStore.users });
 let crmInitTimer = null;
 function startCrm() {
   if (!pool) return;
@@ -573,6 +574,67 @@ app.get('/api/auth/me', requireDb, (req, res) => {
   // `profile` is the saved account without its password, so the page can pick up where it was after a reload
   const rec = (memoryStore.users || []).find(u => u && String(u.id) === me.id);
   res.json({ success: true, user: me, profile: rec ? authLib.stripSecrets(rec) : null });
+});
+
+// An Admin invites a team member by Gmail. The password is generated here, once: its salted hash is stored in Neon and the
+// password itself is emailed to the person. Re-inviting an existing account never replaces the password it already has, so
+// a deploy or any other change to the app cannot make anybody set a new password again.
+const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+const generatedPassword = () => Array.from(crypto.randomBytes(10), b => PASSWORD_ALPHABET[b % PASSWORD_ALPHABET.length]).join('');
+const looksLikeEmail = v => /^[^\s@,;<>()]+@[^\s@,;<>()]+\.[^\s@,;<>()]{2,}$/.test(String(v || ''));
+
+app.post('/api/auth/users/invite', requireDb, async (req, res) => {
+  try {
+    const me = meOf(req);
+    if (!me || !me.isAdmin) return res.status(403).json({ success: false, error: 'Only an Admin can add team accounts.' });
+    const body = req.body || {};
+    const email = String(body.email || '').trim().toLowerCase().slice(0, 200);
+    const name = String(body.name || '').trim().slice(0, 120);
+    const role = body.role === 'admin' ? 'admin' : (body.role === 'viewer' ? 'viewer' : 'user');
+    if (!name) return res.status(400).json({ success: false, error: 'Please enter the full name.' });
+    if (!looksLikeEmail(email)) return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+
+    let generated = ''; // the plain password exists only while this request sends it by email
+    let saved = null;
+    await serialize(async () => {
+      const list = Array.isArray(memoryStore.users) ? memoryStore.users.map(u => ({ ...u })) : [];
+      const now = Date.now();
+      let u = list.find(x => String(x.email || '').toLowerCase() === email || String(x.username || '').toLowerCase() === email);
+      if (!u) {
+        u = { id: 'u_' + crypto.randomUUID(), username: email.split('@')[0], email, name, role, canEditMaster: role === 'admin' ? true : (body.canEditMaster === undefined ? role !== 'viewer' : !!body.canEditMaster), canQuote: true, active: true, status: 'approved', createdAt: new Date().toISOString(), updatedAtMs: now };
+        list.push(u);
+      } else {
+        u.name = name; u.email = email; u.role = role;
+        u.canEditMaster = role === 'admin' ? true : (body.canEditMaster === undefined ? u.canEditMaster !== false : !!body.canEditMaster);
+        u.canQuote = role === 'admin' ? true : (body.canQuote === undefined ? u.canQuote !== false : !!body.canQuote);
+        u.active = true; u.status = 'approved'; u.updatedAtMs = now;
+        delete u.resetRequested; delete u.requestedNewPassword; delete u.resetRequestedAt;
+      }
+      // A password is generated only when the account has none yet. An existing one is never replaced here.
+      if (!u.password) { generated = generatedPassword(); u.password = authLib.hashPassword(generated); }
+      const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
+      if (pool) await persistToDb([['users', list]], metaObj);
+      memoryStore.users = list; memoryStore._meta = metaObj;
+      latestServerMs = Math.max(latestServerMs, Date.now());
+      saved = u;
+    });
+    broadcastSyncEvent({ key: 'users' });
+
+    let emailed = false, emailError = '';
+    if (generated) {
+      const settings = memoryStore.settings || {};
+      const r = await crmLib.sendAccountEmail({
+        toEmail: email, toName: name, companyName: settings.companyName,
+        loginUrl: `${req.protocol}://${req.get('host')}/`, username: saved.username, password: generated
+      });
+      emailed = !!r.ok; emailError = r.error || '';
+    }
+    const { password: _p, requestedNewPassword: _r, ...safe } = saved;
+    res.json({ success: true, passwordCreated: !!generated, passwordEmailed: emailed, emailError, user: safe });
+  } catch (err) {
+    console.error('Error in POST /api/auth/users/invite:', err.message);
+    res.status(500).json({ success: false, error: 'Server error, please retry.' });
+  }
 });
 
 // Forgot password with the Master Recovery Key. The key is checked here on the server (it used to be checked inside the page,

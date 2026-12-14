@@ -1,3 +1,16 @@
+# Version 3.9.2: a team member's password is created once and emailed, never asked for again
+
+**What you saw.** Every time something changed on GitHub the accounts page asked for a password again — the *Set Password* box in *Invite & Pre-Approve User* (with the browser's password manager offering a strong one) and the empty *Password* box in every row of *Approved Team Accounts*.
+
+**What is changed**
+1. **The password is generated on the server, once.** Inviting a Gmail address creates the account, stores only its salted hash in the Neon database and emails the password to that person. There is no password box to fill in anywhere.
+2. **It is never regenerated.** Re-inviting an existing account, saving the account table, editing a role or a deploy keeps the saved password exactly as it was, so nobody has to set a new one — it stays valid until the person changes it themselves (Forgot Password → Admin approves).
+3. **Delivery is reported.** The invite answers *password emailed to them*, or says plainly that the email failed and why, so a missing email setup cannot be mistaken for a working invite.
+
+**Checked:** in the running app, signed in as the admin — the invite panel has no password field, the accounts table has no Password column, and inviting `qa-test@example.com` showed *password emailed to them* with the new row. Behind the screen: the generated password reached the mail provider, only `scrypt$…` hashes were in the database (no plaintext anywhere), signing in with the emailed password worked, and after a server restart, a full account-list save without passwords and a second invite for the same address, the same password still worked and no second email was sent. A signed-out visitor and a non-admin both get 403. `npm test` 15/15 and `npm test:api` 13/13 pass. The test accounts were removed afterwards.
+
+---
+
 # Version 3.9.1: price history shows the moves, not just the newest fortnight
 
 **What you saw.** In *Price History & Trends* a refinery that is missing from some revisions showed no change at all — BPCL (Hazira) read ₹72,770 → ₹88,762 with the jump blank, and *Last change* said **no change** whenever the two newest revisions happened to match, even though the price had moved a fortnight earlier.

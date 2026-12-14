@@ -1,3 +1,13 @@
+# Version 3.8.3: tabs and modules react when the pointer moves over them
+
+**What you saw.** Hovering a tab or module did nothing beyond a border colour change, so the navigation felt flat.
+
+**What is changed.** Every navigation surface now has a hover animation: sidebar tabs slide 4px to the right with a soft indigo shadow, a light sweep runs across the tab and its emoji icon pops; the six module tabs on the Master screens lift 3px with a sweep and their title turns indigo; the mobile pills lift and scale slightly; and the sign-in / sign-up / reset tabs lift on hover. Everything is switched off when the visitor's system asks for reduced motion.
+
+**Checked:** the app served the Master → Refinery rates route with the six module tabs and 17 sidebar tabs present, the new hover declarations were read back from the parsed stylesheet (tab lift, sidebar slide, sweeps, keyframes `navSheen` / `navPop`), resting state stayed `transform: none`, and no console errors appeared. The hover gesture itself could not be driven by the preview browser (it is signed out, and the click helper does not leave the pointer over an element), so the motion still needs a hand hover in the preview.
+
+---
+
 # Version 3.8.2: one product written two ways, and a refinery with no town, are merged
 
 **What you saw.** The Refinery rates screen listed the same product twice (*FO* and *FURNACE OIL (MT)*) and the same refinery twice (*RIL* and *RIL (Jamnagar)*), with the prices split between the two lines.

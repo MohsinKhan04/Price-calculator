@@ -1123,6 +1123,9 @@ async function triggerBlobDownload(filename, blob) {
 }
 
 const isoOf = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+// Prices change twice a month: a revision starts on the 1st or the 16th. Any other date (an upload made on the 10th, a date typed
+// by hand) belongs to the revision that began before it: 01-15 -> the 1st, 16-31 -> the 16th.
+function cycleStartOf(iso) { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(iso || ""); if (!m) return iso; return m[1] + "-" + m[2] + "-" + (+m[3] < 16 ? "01" : "16"); }
 function nextRevision(iso) { const [y, m, d] = iso.split("-").map(Number); return isoOf(d < 16 ? new Date(y, m - 1, 16) : new Date(y, m, 1)); }
 function dayBefore(iso) { const [y, m, d] = iso.split("-").map(Number); return isoOf(new Date(y, m - 1, d - 1)); }
 function todayISO() { return isoOf(new Date()); }
@@ -5521,7 +5524,7 @@ function viewCycles() {
   $("#newc").onclick = () => {
     if (!S.canWrite) return;
     const lc = latestCycle(); const pi = priceIndex(lc);
-    UI.editor = { id: null, effectiveDate: lc ? nextRevision(lc.effectiveDate) : todayISO(), note: "", rows: buildCycleEditorRows(lc?.prices || [], pi) };
+    UI.editor = { id: null, effectiveDate: (() => { const s = cycleStartOf(todayISO()); return lc && s <= lc.effectiveDate ? nextRevision(lc.effectiveDate) : s; })(), note: "", rows: buildCycleEditorRows(lc?.prices || [], pi) };
     viewCycles();
   };
   document.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => {
@@ -5662,7 +5665,7 @@ function viewEditor() {
   });
   const emi = $("#e-missing");
   if (emi) emi.onchange = e => { F.missingOnly = !!e.target.checked; viewEditor(); };
-  $("#e-date").onchange = e => { E.effectiveDate = e.target.value; autoSaveCycle(100); };
+  $("#e-date").onchange = e => { E.effectiveDate = cycleStartOf(e.target.value); e.target.value = E.effectiveDate; autoSaveCycle(100); };
   $("#e-note").oninput = e => { E.note = e.target.value; autoSaveCycle(350); };
   $("#a-add").onclick = () => {
     const s = $("#a-src").value, p = $("#a-prod").value;
@@ -10301,7 +10304,7 @@ async function applyMaster() {
       }
 
       if (ex.kind === "rates" && ex.rateRows.length) {
-        const cid = ex.date || todayISO();
+        const cid = cycleStartOf(ex.date || todayISO());   // an upload on the 10th is the revision that began on the 1st
         const existingCyc = S.cycles.find(c => c.id === cid);
         const prices = existingCyc ? JSON.parse(JSON.stringify(existingCyc.prices || [])) : [];
 
@@ -10729,7 +10732,7 @@ function renderAddForm() {
       <div class="field"><label class="lbl" for="af-basic">Basic price (₹, before GST)</label><input type="number" id="af-basic" step="any" placeholder="e.g. 55200"></div>
       <div class="field"><label class="lbl" for="af-disc">Refinery discount (₹)</label><input type="number" id="af-disc" step="any" value="0"></div>
       <div class="field"><label class="lbl" for="af-cyc">Add to revision</label><select id="af-cyc">${cyclesAsc().reverse().map((c, i) => `<option value="${c.id}">${fmtDate(c.effectiveDate)}${i === 0 ? " (current)" : ""}</option>`).join("")}<option value="${NEW}">New revision…</option></select></div>
-      <div class="field" id="af-newdate-f" hidden><label class="lbl" for="af-newdate">Effective from</label><input type="date" id="af-newdate" value="${lc ? nextRevision(lc.effectiveDate) : todayISO()}"></div>
+      <div class="field" id="af-newdate-f" hidden><label class="lbl" for="af-newdate">Effective from</label><input type="date" id="af-newdate" value="${(() => { const s = cycleStartOf(todayISO()); return lc && s <= lc.effectiveDate ? nextRevision(lc.effectiveDate) : s; })()}"></div>
      </div><p class="tiny" id="af-exist" style="margin:0"></p>`, "Save rate");
     const sync = () => {
       $("#af-newsrc").hidden = $("#af-src").value !== NEW; $("#af-newprod").hidden = $("#af-prod").value !== NEW; $("#af-newdate-f").hidden = $("#af-cyc").value !== NEW;
@@ -10744,7 +10747,7 @@ function renderAddForm() {
       if (pid === NEW) { const p = readProduct("np"); if (!p) return; C.products.push(p); pid = p.id; }
       const basic = num($("#af-basic").value); if (!(basic > 0)) { toast("Enter the basic price"); return; }
       let cid = $("#af-cyc").value, cyc;
-      if (cid === NEW) { cid = $("#af-newdate").value; if (!cid) { toast("Pick the effective date"); return; } const base = S.cycles.find(c => c.id === cid) || latestCycle(); cyc = { effectiveDate: cid, note: "Started from " + (base ? fmtDate(base.effectiveDate) : "blank"), prices: JSON.parse(JSON.stringify(base?.prices || [])) }; }
+      if (cid === NEW) { cid = cycleStartOf($("#af-newdate").value); if (!cid) { toast("Pick the effective date"); return; } const base = S.cycles.find(c => c.id === cid) || latestCycle(); cyc = { effectiveDate: cid, note: "Started from " + (base ? fmtDate(base.effectiveDate) : "blank"), prices: JSON.parse(JSON.stringify(base?.prices || [])) }; }
       else cyc = JSON.parse(JSON.stringify(S.cycles.find(c => c.id === cid))); delete cyc.id;
       const line = { sourceId: sid, productId: pid, basic, maxDiscount: num($("#af-disc").value) || 0 };
       const i = cyc.prices.findIndex(p => p.sourceId === sid && p.productId === pid); if (i >= 0) cyc.prices[i] = { ...cyc.prices[i], ...line }; else cyc.prices.push(line);

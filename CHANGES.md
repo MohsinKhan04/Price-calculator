@@ -7,7 +7,8 @@
 **What is changed**
 1. A revision becomes current on its effective date. Until then the previous revision stays the current one everywhere: the header and phone chip, *Next revision*, the Master File page, the calculator's price lookup, the quotation "Refinery Revision" list and quotation validity.
 2. If every saved revision is still in the future, they are all shown rather than nothing.
-3. The Master File page lists such a revision as *starts 01 Jan 2027 · not in use yet* with a blue notice, so a wrongly dated upload can be found and its date edited under *Revision history*. Nothing is deleted or changed in the saved data; on its start date the revision takes over by itself.
+3. **Revisions always start on the 1st or the 16th.** An upload made on the 10th (or a file dated the 10th) is saved as the 01st revision; one made on the 20th as the 16th. A date typed by hand snaps the same way, and a manual new revision starts on the current period's 1st/16th instead of the next one.
+4. The Master File page lists such a revision as *starts 01 Jan 2027 · not in use yet* with a blue notice, so a wrongly dated upload can be found and its date edited under *Revision history*. Nothing is deleted or changed in the saved data; on its start date the revision takes over by itself.
 
 **Checked** on the running app with a real server: with revisions 01 Dec 2026 and 01 Jan 2027 saved, the header shows 01 Dec / next 16 Dec, prices are the December ones, and on 02 Jan 2027 the 01 Jan revision becomes current.
 

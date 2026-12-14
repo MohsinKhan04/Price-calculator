@@ -3791,30 +3791,15 @@ function parseSupplyPoint(refName, locName) {
   const locState = splitLocationCities(locName).state;   // the sheet's state column, kept as a note only
   return { cleanRef, brand, bkey: brandKeyOf(brand), city, ckey: city ? canonCityKey(city) : "", state: sp.state || locState, stateOnly: sp.stateOnly, refHasPlace: words.length < refTxt.split(/[\s,/-]+/).filter(Boolean).length };
 }
-// A refinery is always shown by its town. The saved location is used when it names one; when it holds only a state
-// (or nothing), the town written in the refinery's own name / saved name / aliases is used instead, so a line is
-// never left without a city.
 const srcCityOf = s => {
-  // the saved loading point, then any other saved location — the first one that names a town wins
-  let locSp = splitLocationCities("");
-  const savedLocs = [s && s.loading, ...((s && s.locations) || [])].map(v => String(v || "").trim()).filter(Boolean);
-  for (const l of savedLocs) {
-    const sp = splitLocationCities(l);
-    if (sp.cities.length && !sp.stateOnly) return sp;
-    if (sp.stateOnly && !locSp.state) locSp = sp;
-  }
-  if (s && s._companyPlaceholder) return locSp;   // a company with no refinery yet has no town by design
-  const names = [s && s.name, s && s.refineryName, ...((s && s.aliases) || [])]
-    .map(v => String(v || "").trim()).filter(Boolean);
-  for (const nm of names) {
-    const paren = nm.match(/\(([^()]+)\)\s*$/);   // "RIL (Hazira)" -> Hazira
-    const c = paren ? paren[1] : extractCleanCityFromRefineryName(nm, "");
-    if (!paren && norm(c) === norm(nm)) continue;   // the name is only the company: it names no town
-    const sp = splitLocationCities(c);
-    if (sp.cities.length && !sp.stateOnly) return { cities: sp.cities, state: sp.state || locSp.state, stateOnly: false };
-  }
-  if (locSp.stateOnly) return locSp;
-  return splitLocationCities("");
+  const loc = s && (s.loading || (s.locations && s.locations[0]));
+  if (loc) return splitLocationCities(loc);
+  const nm = String((s && s.name) || "").trim();
+  if (!nm) return splitLocationCities("");
+  const paren = nm.match(/\(([^()]+)\)\s*$/);   // "RIL (Hazira)" -> Hazira
+  if (paren) return splitLocationCities(paren[1]);
+  const c = extractCleanCityFromRefineryName(nm, "");
+  return norm(c) === norm(nm) ? splitLocationCities("") : splitLocationCities(c);
 };
 const srcBrandOf = s => String(getSourceBrandName(s) || (s && s.company) || "");
 // a saved refinery whose city is written inside brackets ("HPCL ((mumbai))") is cleaned the next time it is used
@@ -4399,14 +4384,11 @@ function autoHealCatalogAndRoutes() {
         });
         changed = true;
       } else {
-        // the saved location names no town (a state, or nothing): use the town written in the refinery's own name
-        const recovered = !rawLocs.length ? (srcCityOf(s).cities[0] || "") : "";
-        const singleLoc = rawLocs[0] || recovered || "";
+        const singleLoc = rawLocs[0] || "";
         const cleanLoc = singleLoc ? (singleLoc.charAt(0).toUpperCase() + singleLoc.slice(1)) : "";
         const oldLocs = getRefineryLocations(s);
         const locsOnlyStates = !cleanLoc && oldLocs.length > 0 && oldLocs.every(l => stateOfToken(stripBrackets(String(l))));
         const desiredName = cleanLoc ? formatSupplyPointDisplayName(brand, cleanLoc) : brand;
-        if (recovered && !s.state) { s.state = inferStateForCity(recovered); changed = true; }
         if (!s.brandName) { s.brandName = brand; changed = true; }
         if (cleanLoc && (s.loading !== cleanLoc || (s.locations || []).length !== 1)) {
           s.loading = cleanLoc;
@@ -11184,7 +11166,7 @@ const CRM = {
 };
 const CRM_TYPES_FALLBACK = ["Industrial / End User", "Dealer", "Distributor", "Trader", "Contractor", "Government / PSU", "Other"];
 const CRM_STATES = ["Andhra Pradesh", "Assam", "Bihar", "Chhattisgarh", "Delhi", "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jammu & Kashmir", "Jharkhand", "Karnataka", "Kerala", "Madhya Pradesh", "Maharashtra", "Odisha", "Punjab", "Rajasthan", "Tamil Nadu", "Telangana", "Uttar Pradesh", "Uttarakhand", "West Bengal"];
-const CRM_ACT = { "customer.created": "Customer created", "customer.updated": "Customer updated", "customer.archived": "Customer archived", "customer.restored": "Customer restored", "customer.reassigned": "Customer moved to another user", "quotation.generated": "Quotation generated", "quotation.modified": "Quotation modified", "quotation.emailed": "Quotation emailed", "quotation.email_failed": "Email failed", "quotation.resent": "Quotation resent", "quotation.revised": "Quotation revised" };
+const CRM_ACT = { "customer.created": "Customer created", "customer.updated": "Customer updated", "customer.archived": "Customer archived", "customer.deleted": "Customer deleted", "customer.restored": "Customer restored", "customer.reassigned": "Customer moved to another user", "quotation.generated": "Quotation generated", "quotation.modified": "Quotation modified", "quotation.emailed": "Quotation emailed", "quotation.email_failed": "Email failed", "quotation.resent": "Quotation resent", "quotation.revised": "Quotation revised" };
 const CRM_STATUS = { draft: ["flat", "Draft"], sent: ["best", "Sent"], failed: ["up", "Failed"], revised: ["info", "Revised"] };
 const CRM_FIELD_LABEL = { name: "Name", contactPerson: "Contact person", mobile: "Mobile", email: "Email", billingAddress: "Billing address", city: "City", state: "State", gstNo: "GST no.", customerType: "Type", notes: "Notes", remarks: "Remarks", subject: "Subject", message: "Message" };
 
@@ -11456,7 +11438,8 @@ async function viewCustomerProfile() {
       <div class="actions"><button type="button" class="btn" id="crm-edit" ${S.canQuote ? "" : "disabled"}>✎ Edit</button>
         <button type="button" class="btn" id="crm-rates">📈 Rate history</button>
         <button type="button" class="btn lime" id="crm-quote" ${S.canQuote && c.status === "active" ? "" : "disabled"}>⚡ Quote this customer</button>
-        <button type="button" class="btn danger" id="crm-arch" ${S.canQuote ? "" : "disabled"}>${c.status === "active" ? "Archive" : "Restore"}</button></div></div>
+        <button type="button" class="btn danger" id="crm-arch" ${S.canQuote ? "" : "disabled"}>${c.status === "active" ? "Archive" : "Restore"}</button>
+        ${crmIsAdmin() || S.canQuote ? `<button type="button" class="btn danger" id="crm-del" ${crmIsAdmin() || c.quotationCount === 0 ? "" : 'disabled title="This customer has quotations. Archive it, or ask the Admin to delete it."'}>🗑 Delete</button>` : ""}</div></div>
       <div class="row2" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
         <div><span class="lbl">Contact person</span><div>${esc(c.contactPerson) || "—"}</div></div><div><span class="lbl">Mobile</span><div>${esc(c.mobile) || "—"}</div></div>
         <div><span class="lbl">Email</span><div>${c.email ? esc(c.email) : '<span class="pill warn">no email — add one to send quotations</span>'}</div></div><div><span class="lbl">GST number</span><div>${esc(c.gstNo) || "—"}</div></div>
@@ -11476,11 +11459,39 @@ async function viewCustomerProfile() {
   const ob = $("#crm-owner"); if (ob) ob.onclick = async () => { await crmLoadOwners(true); crmOpenOwnerModal(c, () => { crmLoadCustomers(true, CRM.custOwner).catch(() => {}); viewCustomerProfile(); }); };
   $("#crm-rates").onclick = () => { CRM.rate.customerId = id; CRM.rate.product = ""; CRM.rate.data = null; location.hash = "#rate-history"; };
   $("#crm-quote").onclick = () => { crmUseCustomerInCalculator(crmCustById(id) || c); location.hash = "#quote"; };
+  const dl = $("#crm-del"); if (dl) dl.onclick = () => crmOpenDeleteModal(c, () => { CRM.profileId = null; CRM.profile = null; CRM.hist.data = null; CRM.rate.data = null; crmLoadCustomers(true, CRM.custOwner).catch(() => {}).then(() => viewCustomers()); });
   $("#crm-arch").onclick = async () => { const r = await crmApi("POST", `/customers/${id}/${c.status === "active" ? "archive" : "restore"}`, { actor: crmActor() }); if (!r.ok) return toast(r.error); toast(c.status === "active" ? "Customer archived" : "Customer restored"); crmLoadCustomers(true); viewCustomerProfile(); };
   const onF = () => { const g = k => ($("#tf-" + k).value || ""); CRM.profile.f = { from: g("from"), to: g("to"), product: g("product"), supplier: g("supplier"), employee: g("employee"), status: g("status") }; crmPaintTimeline(); };
   ["from", "to", "product", "supplier", "employee", "status"].forEach(k => $("#tf-" + k).onchange = onF);
   $("#tf-clear").onclick = () => { CRM.profile.f = {}; viewCustomerProfile(); };
   crmPaintTimeline();
+}
+// Delete a customer for good. With quotations (Admin only) the customer's name has to be typed.
+function crmOpenDeleteModal(c, onDone) {
+  const n = Number(c.quotationCount) || 0, sent = Number(c.sentCount) || 0;
+  const warn = n
+    ? `<p style="margin:0 0 8px"><b>${esc(c.name)}</b> has <b>${n}</b> quotation${n === 1 ? "" : "s"}${sent ? ` (<b>${sent}</b> emailed to the customer)` : ""}. Deleting removes the customer <b>and all of these quotations</b>, their lines and the e-mail records. Quotation numbers are not reused. This cannot be undone.</p>
+       <p class="tiny" style="margin:0 0 10px">Only one line stays in the Activity log: who deleted it, when, and how many quotations went with it. If you only want it out of the way, use <b>Archive</b> instead.</p>
+       <div class="field"><label class="lbl" for="crm-del-name">Type the customer name to confirm</label><input type="text" id="crm-del-name" autocomplete="off" placeholder="${esc(c.name)}"></div>`
+    : `<p style="margin:0 0 8px">Delete <b>${esc(c.name)}</b> for good? It has no quotations. This cannot be undone.</p>
+       <p class="tiny" style="margin:0">One line stays in the Activity log: who deleted it and when. If you only want it out of the way, use <b>Archive</b> instead.</p>`;
+  const m = crmModal({ title: `Delete customer · ${esc(c.name)}`, narrow: true, body: warn + `<div id="crm-del-msg" class="tiny" style="margin-top:8px"></div>`,
+    footer: `<button type="button" class="btn" data-cancel>Cancel</button><button type="button" class="btn danger" id="crm-del-go" ${n ? "disabled" : ""}>🗑 Delete ${n ? "customer and quotations" : "customer"}</button>` });
+  m.q("[data-cancel]").onclick = m.close;
+  const typed = () => (m.q("#crm-del-name")?.value || "").trim().toLowerCase();
+  const nameInp = m.q("#crm-del-name");
+  if (nameInp) { nameInp.oninput = () => { m.q("#crm-del-go").disabled = typed() !== String(c.name).trim().toLowerCase(); }; nameInp.focus(); }
+  m.q("#crm-del-go").onclick = async () => {
+    const msg = m.q("#crm-del-msg"); m.busy = true; m.q("#crm-del-go").disabled = true; msg.textContent = "Deleting…";
+    const r = await crmApi("POST", `/customers/${encodeURIComponent(c.id)}/delete`, { confirmName: nameInp ? nameInp.value : "" });
+    m.busy = false;
+    if (!r.ok) { m.q("#crm-del-go").disabled = !!nameInp && typed() !== String(c.name).trim().toLowerCase(); msg.innerHTML = `<span class="d-up">${esc(r.error || "Could not delete the customer.")}</span>`; return; }
+    if (UI.q && UI.q.customerId === c.id) {      // the calculator was still pointing at this customer
+      UI.q.customer = ""; UI.q.customerId = "";
+      try { qdoc().cust = { name: "", address: "", attn: "", phone: "", gstin: "" }; saveWorkspaceState(200); } catch (_) {}
+    }
+    m.close(); toast(`Customer deleted${r.quotations ? " with " + r.quotations + " quotation" + (r.quotations === 1 ? "" : "s") : ""}`); if (onDone) onDone();
+  };
 }
 // Admin: hand a customer (and with it its quotations and history) to another user
 function crmOpenOwnerModal(c, onDone) {

@@ -1126,6 +1126,25 @@ const isoOf = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2,
 // Prices change twice a month: a revision starts on the 1st or the 16th. Any other date (an upload made on the 10th, a date typed
 // by hand) belongs to the revision that began before it: 01-15 -> the 1st, 16-31 -> the 16th.
 function cycleStartOf(iso) { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(iso || ""); if (!m) return iso; return m[1] + "-" + m[2] + "-" + (+m[3] < 16 ? "01" : "16"); }
+// Revisions saved before this rule (an upload made on the 7th was dated the 7th) are moved to their cycle start. Two saved in the same
+// half of a month become one revision; the later price wins and a line only the earlier one priced is kept.
+function normalizeCycleDates() {
+  if (!Array.isArray(S.cycles) || !S.cycles.some(c => c && /^\d{4}-\d\d-\d\d$/.test(c.effectiveDate || "") && cycleStartOf(c.effectiveDate) !== c.effectiveDate)) return false;
+  const groups = new Map();
+  [...S.cycles].sort((a, b) => String(a.effectiveDate).localeCompare(String(b.effectiveDate))).forEach(c => {
+    const d = /^\d{4}-\d\d-\d\d$/.test(c.effectiveDate || "") ? cycleStartOf(c.effectiveDate) : c.effectiveDate;
+    if (!groups.has(d)) groups.set(d, []);
+    groups.get(d).push(c);
+  });
+  S.cycles = [...groups.entries()].map(([d, list]) => {
+    const last = list[list.length - 1];
+    if (list.length === 1 && last.effectiveDate === d && last.id === d) return last;
+    const byLine = new Map();
+    list.forEach(c => (c.prices || []).forEach(p => byLine.set(p.sourceId + "|" + p.productId + "|" + (p.variant || ""), p)));
+    return Object.assign({}, last, { id: d, effectiveDate: d, prices: [...byLine.values()] });
+  });
+  return true;
+}
 function nextRevision(iso) { const [y, m, d] = iso.split("-").map(Number); return isoOf(d < 16 ? new Date(y, m - 1, 16) : new Date(y, m, 1)); }
 function dayBefore(iso) { const [y, m, d] = iso.split("-").map(Number); return isoOf(new Date(y, m - 1, d - 1)); }
 function todayISO() { return isoOf(new Date()); }
@@ -1595,6 +1614,7 @@ async function pullFromNeon(notify = false, force = false) {
 
     // The repair is applied on this device for everyone, but only a signed-in editor may upload the repaired catalog
     if (autoHealCatalogAndRoutes()) { saveLocal("catalog", S.catalog); if (S.canWrite) pushKeyToNeon("catalog", S.catalog); changed = true; }
+    if (normalizeCycleDates()) S._cyclesRepaired = true;
     if (S._cyclesRepaired) { saveLocal("cycles", S.cycles); if (S.canWrite) pushKeyToNeon("cycles", S.cycles); S._cyclesRepaired = false; changed = true; }
     syncUserNamesMap();
     if (changed) dataChanged();

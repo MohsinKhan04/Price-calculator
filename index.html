@@ -3853,6 +3853,11 @@ function ensureSourceInCatalog(C, refName, locName, prodId) {
   if (!s && sp.refHasPlace) {
     s = real.find(x => brandKeyOf(srcBrandOf(x)) === bkey && (key(x.name) === key(cleanRef) || key(x.id) === key(cleanRef) || (x.aliases || []).some(a => key(a) === key(cleanRef)))) || null;
   }
+  // 4. the same company saved without a town (an older upload left a line named only "RIL") is this refinery:
+  //    the sheet's town fills it in, so it is shown with its city instead of a bare company name.
+  if (!s && ckey && !sp.refHasPlace) {
+    s = real.find(x => brandKeyOf(srcBrandOf(x)) === bkey && !srcCityOf(x).cities[0]) || null;
+  }
   if (s) {
     // same refinery, written the way this sheet writes it — the old wording is kept as an alias so old prices still match
     if (s.name !== cleanRef || (city && locOf(s) !== exactLoc)) {
@@ -3951,7 +3956,10 @@ function findRefineryDuplicates() {
     if (f.stateOnly || !f.ckey) {
       // an entry with no town of its own: only the towns that are really in your list can be offered.
       // Nothing is guessed from the state name — with more than one town the choice stays yours.
-      const cands = (cityBuckets[f.bkey] || []).filter(b => f.state && b.some(x => x.states.includes(f.state))).map(b => bestSource(b.map(x => x.s)));
+      let cands = (cityBuckets[f.bkey] || []).filter(b => f.state && b.some(x => x.states.includes(f.state))).map(b => bestSource(b.map(x => x.s)));
+      // no state either (a line saved as the bare company, like "RIL"): the one town that company already has
+      // in your list is the only place it can belong, so it takes that town instead of staying without a city.
+      if (!cands.length && !f.state) cands = (cityBuckets[f.bkey] || []).map(b => bestSource(b.map(x => x.s)));
       if (cands.length) {
         const bestT = bestSource(cands), safe = cands.length === 1;
         res.groups.push({ gid: "g" + (n++), kind: "state", title: `${company(arr)}: no town set${f.state ? ` (${f.state})` : ""}`,

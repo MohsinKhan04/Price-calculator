@@ -173,19 +173,8 @@ const auth = authLib.makeAuth({ secret: SESSION_SECRET });
 // who is calling? null when the ticket is missing, forged, expired, or the account was removed / switched off
 const meOf = req => authLib.identify(auth, req.headers['x-session-token'], memoryStore.users);
 
-// Each person's own sending Gmail and Cloudinary account, saved from ⚙️ Email & Images. The secrets inside are encrypted
-// with the same derived secret as the sign-in tickets, so no extra variable has to be set and they survive restarts.
-const integrationsLib = require('./integrations');
-const INTEGRATIONS_SECRET = SESSION_SECRET;
-const integrationRecord = userId => {
-  const u = (Array.isArray(memoryStore.users) ? memoryStore.users : []).find(x => x && String(x.id) === String(userId || ''));
-  return u && u.integrations && typeof u.integrations === 'object' ? u.integrations : null;
-};
-// decrypted credentials (never sent to a browser): { gmailUser, gmailPass, cloudinary } or null
-const integrationCreds = userId => integrationsLib.creds(integrationRecord(userId), INTEGRATIONS_SECRET);
-
 const crmLib = require('./crm');
-const crm = crmLib.createCrm({ pool, siteProtected: !!SITE_PASSWORD, authenticate: meOf, getUsers: () => memoryStore.users, getIntegrations: integrationCreds });
+const crm = crmLib.createCrm({ pool, siteProtected: !!SITE_PASSWORD, authenticate: meOf, getUsers: () => memoryStore.users });
 let crmInitTimer = null;
 function startCrm() {
   if (!pool) return;
@@ -197,61 +186,6 @@ function startCrm() {
   });
 }
 process.on('unhandledRejection', err => console.error('Unhandled rejection (ignored):', err && err.message ? err.message : err));
-
-// Which mailbox an account notice leaves from: the Admin who created the account when they have saved their own Gmail
-// (⚙️ Email & Images), otherwise any Admin who has, otherwise the server's own GMAIL_* settings (used by crm.js).
-function adminMailCreds(preferredAdminId) {
-  const users = Array.isArray(memoryStore.users) ? memoryStore.users : [];
-  const admins = users.filter(u => u && u.role === 'admin' && u.active !== false && u.status !== 'rejected');
-  const preferred = preferredAdminId ? admins.find(u => String(u.id) === String(preferredAdminId)) : null;
-  for (const a of (preferred ? [preferred, ...admins.filter(x => x !== preferred)] : admins)) {
-    const c = integrationCreds(a.id);
-    if (c && c.gmailUser) return c;
-  }
-  return null;
-}
-
-// Saves sign-in bookkeeping on the account (first sign-in, which notices have gone out). Never throws into the caller.
-async function markSignIn(userId, patch) {
-  if (!Array.isArray(memoryStore.users)) return;
-  await serialize(async () => {
-    const list = memoryStore.users.map(u => (u && String(u.id) === String(userId)) ? { ...u, ...patch } : u);
-    const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
-    if (pool) await persistToDb([['users', list]], metaObj);
-    memoryStore.users = list; memoryStore._meta = metaObj;
-    latestServerMs = Math.max(latestServerMs, Date.now());
-  });
-  broadcastSyncEvent({ key: 'users' });
-}
-
-// The two account emails tied to signing in. Both run after the page has been answered, so a slow or missing mailbox can
-// never hold up a sign-in, and a failure is only logged.
-//  • the very first sign-in ever: the login details they just used, from the Admin's Gmail;
-//  • later, once they have saved their own Gmail: a one-time "change your password" note from their own mailbox.
-async function sendSignInNotices({ account, firstSignIn, typedPassword, req }) {
-  try {
-    if (!account.email) return;
-    const settings = memoryStore.settings || {};
-    const base = {
-      toEmail: account.email, toName: account.name, companyName: settings.companyName,
-      loginUrl: `${req.protocol}://${req.get('host')}/`, username: account.username || account.email
-    };
-    if (firstSignIn) {
-      const r = await crmLib.sendLoginNotice({ ...base, kind: 'first', password: typedPassword, credentials: adminMailCreds(account.invitedBy) });
-      if (r.ok) await markSignIn(account.id, { passwordMailSentAt: new Date().toISOString() });
-      else console.warn('First sign-in email was not sent:', r.error);
-      return;
-    }
-    if (account.changePasswordMailSentAt) return;
-    const own = integrationCreds(account.id); // nothing to send from until they have saved their own Gmail
-    if (!own || !own.gmailUser) return;
-    const r = await crmLib.sendLoginNotice({ ...base, kind: 'change', credentials: own });
-    if (r.ok) await markSignIn(account.id, { changePasswordMailSentAt: new Date().toISOString() });
-    else console.warn('Change-password email was not sent:', r.error);
-  } catch (e) {
-    console.error('Sign-in email failed:', e.message);
-  }
-}
 
 // While the database is still waking up (or unreachable), the API answers 503 instead of an empty store,
 // so no browser can mistake "not loaded yet" for "empty" and re-seed over real data.
@@ -331,10 +265,6 @@ function mergeServerUsers(existingUsers, incomingUsers, authSettings) {
     }
     const inc = out[i];
     if ((inc.password === undefined || inc.password === null || inc.password === '') && oldU.password) inc.password = oldU.password; // never wipe a saved password
-    // Saved email/Cloudinary credentials live only on the server. A browser saving the user list back never carries them,
-    // so they are kept here — and the read-only summary it sent is dropped.
-    delete inc.integrationsPublic;
-    if (!inc.integrations && oldU.integrations) inc.integrations = oldU.integrations;
     const oldTs = Number(oldU.updatedAtMs) || 0;
     const incTs = Number(inc.updatedAtMs) || 0;
     if (oldTs > incTs) {
@@ -411,12 +341,6 @@ async function initDatabase() {
   }
 }
 initDatabase();
-
-// Public browser configuration. GOOGLE_MAPS_API_KEY is a browser key (restrict it by HTTP referrer in Google Cloud), so
-// the page may know it — but it lives in the server's environment, never in index.html.
-app.get('/api/config/public', (req, res) => {
-  res.json({ googleMapsKey: String(process.env.GOOGLE_MAPS_API_KEY || '').trim() });
-});
 
 // Health check (kept short: it is public even when SITE_PASSWORD is set, and the only route that is).
 // It reports "degraded" with a 503 while the database is unreachable, so a monitor or load balancer cannot mistake a
@@ -646,12 +570,8 @@ app.post('/api/auth/login', requireDb, async (req, res) => {
       }
     }
     const { password: _, requestedNewPassword: __, ...safeUser } = found;
-    const firstSignIn = !found.firstLoginAt; // the account has never been signed in to before
     // the token is the person's proof of identity for every later request (see auth.js)
     res.json({ success: true, user: safeUser, token: auth.sign(found.id) });
-    // After the answer, so neither the database write nor a slow mailbox can hold up or break a sign-in
-    if (firstSignIn) markSignIn(found.id, { firstLoginAt: new Date().toISOString() }).catch(e => console.error('Could not record the first sign-in:', e.message));
-    sendSignInNotices({ account: found, firstSignIn, typedPassword: password, req });
   } catch (err) {
     console.error('Error in POST /api/auth/login:', err.message);
     res.status(500).json({ success: false, error: 'Server error' });
@@ -665,56 +585,6 @@ app.get('/api/auth/me', requireDb, (req, res) => {
   // `profile` is the saved account without its password, so the page can pick up where it was after a reload
   const rec = (memoryStore.users || []).find(u => u && String(u.id) === me.id);
   res.json({ success: true, user: me, profile: rec ? authLib.stripSecrets(rec) : null });
-});
-
-// ⚙️ Email & Images: each signed-in person saves their OWN sending Gmail and Cloudinary account, so quotations leave from
-// their own mailbox instead of one shared address. The App Password and the Cloudinary secret are encrypted before they
-// are stored, and are never sent back to any browser — the page only learns which fields are already set.
-const serverEmailReady = () => !!(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) || ['brevo', 'resend'].includes((process.env.EMAIL_PROVIDER || '').toLowerCase());
-const serverImagesReady = () => !!(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET);
-
-app.get('/api/integrations/me', requireDb, requireUser, (req, res) => {
-  res.json({
-    success: true,
-    integrations: integrationsLib.publicView(integrationRecord(req.me.id)),
-    server: { email: serverEmailReady(), images: serverImagesReady() }
-  });
-});
-
-app.post('/api/integrations/me', requireDb, requireUser, async (req, res) => {
-  try {
-    const me = req.me;
-    const body = req.body || {};
-    const clear = body.clear === true;
-    const typedGmail = String(body.gmailUser || '').trim().toLowerCase();
-    if (!clear && typedGmail && !integrationsLib.isEmail(typedGmail)) {
-      return res.status(400).json({ success: false, error: 'That Gmail address does not look right. Check it and try again.' });
-    }
-    let saved = null;
-    await serialize(async () => {
-      const list = Array.isArray(memoryStore.users) ? memoryStore.users.map(u => ({ ...u })) : [];
-      const u = list.find(x => x && String(x.id) === String(me.id));
-      if (!u) return;
-      if (clear) {
-        delete u.integrations;
-      } else {
-        const rec = integrationsLib.fromInput(body, u.integrations, INTEGRATIONS_SECRET);
-        if (integrationsLib.isEmpty(rec)) delete u.integrations; else u.integrations = rec;
-      }
-      u.updatedAtMs = Date.now();
-      const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
-      if (pool) await persistToDb([['users', list]], metaObj);
-      memoryStore.users = list; memoryStore._meta = metaObj;
-      latestServerMs = Math.max(latestServerMs, Date.now());
-      saved = u;
-    });
-    if (!saved) return res.status(404).json({ success: false, error: 'Your account could not be found. Please sign in again.' });
-    broadcastSyncEvent({ key: 'users' });
-    res.json({ success: true, integrations: integrationsLib.publicView(saved.integrations) });
-  } catch (err) {
-    console.error('Error in POST /api/integrations/me:', err.message);
-    res.status(500).json({ success: false, error: 'Could not save your settings. Please retry.' });
-  }
 });
 
 // An Admin invites a team member by Gmail. The password is generated here, once: its salted hash is stored in Neon and the
@@ -742,7 +612,7 @@ app.post('/api/auth/users/invite', requireDb, async (req, res) => {
       const now = Date.now();
       let u = list.find(x => String(x.email || '').toLowerCase() === email || String(x.username || '').toLowerCase() === email);
       if (!u) {
-        u = { id: 'u_' + crypto.randomUUID(), username: email.split('@')[0], email, name, role, canEditMaster: role === 'admin' ? true : (body.canEditMaster === undefined ? role !== 'viewer' : !!body.canEditMaster), canQuote: true, active: true, status: 'approved', invitedBy: me.id, createdAt: new Date().toISOString(), updatedAtMs: now };
+        u = { id: 'u_' + crypto.randomUUID(), username: email.split('@')[0], email, name, role, canEditMaster: role === 'admin' ? true : (body.canEditMaster === undefined ? role !== 'viewer' : !!body.canEditMaster), canQuote: true, active: true, status: 'approved', createdAt: new Date().toISOString(), updatedAtMs: now };
         list.push(u);
       } else {
         u.name = name; u.email = email; u.role = role;
@@ -766,8 +636,7 @@ app.post('/api/auth/users/invite', requireDb, async (req, res) => {
       const settings = memoryStore.settings || {};
       const r = await crmLib.sendAccountEmail({
         toEmail: email, toName: name, companyName: settings.companyName,
-        loginUrl: `${req.protocol}://${req.get('host')}/`, username: saved.username, password: generated,
-        credentials: integrationCreds(me.id) // the inviter's own Gmail, when they have set one up
+        loginUrl: `${req.protocol}://${req.get('host')}/`, username: saved.username, password: generated
       });
       emailed = !!r.ok; emailError = r.error || '';
     }
@@ -817,8 +686,7 @@ app.post('/api/auth/users/password', requireDb, async (req, res) => {
       const settings = memoryStore.settings || {};
       const r = await crmLib.sendAccountEmail({
         toEmail: saved.email, toName: saved.name, companyName: settings.companyName,
-        loginUrl: `${req.protocol}://${req.get('host')}/`, username: saved.username || saved.email, password: generated,
-        credentials: integrationCreds(me.id) // the Admin's own Gmail, when they have set one up
+        loginUrl: `${req.protocol}://${req.get('host')}/`, username: saved.username || saved.email, password: generated
       });
       emailed = !!r.ok; emailError = r.error || '';
     }

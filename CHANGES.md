@@ -1,3 +1,23 @@
+# Version 3.9.9: every person can set up their own sending Gmail (and Cloudinary) inside the app
+
+- **⚙️ Email & Images.** A new button in the header (and a panel on the User & Admin page) lets each signed-in person save their own sending Gmail address, Google App Password, and Cloudinary cloud name / API key / API secret — no server settings and no redeploy. Quotations, invites and password emails then leave from **that person's** mailbox, so customers see the salesperson's own address instead of one shared company login.
+- **Kept safe.** The App Password and the Cloudinary API secret are encrypted (AES-256-GCM, key derived from the server's own session secret) before they are stored with the account, and are never sent back to any browser: the screen only says which fields are already saved. Leaving a password or secret blank keeps the saved one. **Remove saved setup** deletes them.
+- **Nobody is blocked.** A person who has not saved anything keeps using the server's `GMAIL_USER` / `GMAIL_APP_PASSWORD` (or Brevo / Resend) and `CLOUDINARY_*` variables, exactly as before. The send screen says who the mail will come from, and the quotation image box explains when Cloudinary is not set up.
+- **The Admin can see the team's status:** each account on the User & Admin page shows **✉️ Own Gmail** or **✉️ Not set up**.
+- No price, route, customer or quotation logic was touched.
+
+---
+
+# Version 3.9.8: quotations can be sent as an image, through Gmail, and hosted on Cloudinary
+
+- **Send the quotation as a picture.** The send screen has a new box, *Attach the quotation as an image (PNG), hosted on Cloudinary*, ticked by default. The app draws the same A4 letterhead quotation as a PNG, attaches it to the email and (when Cloudinary is set up) hosts it so the customer — or anyone you forward it to on WhatsApp — can open the same image from a link. The confirmation shows the link. The PDF box is still there, now unticked by default.
+- **Gmail sending.** Email can now go out from your own Gmail address with a Google App Password: set `GMAIL_USER` and `GMAIL_APP_PASSWORD` in Render > Environment (Security → App passwords; the normal password does not work). Gmail is chosen automatically once both are set, or name it with `EMAIL_PROVIDER=gmail`. Brevo and Resend keep working exactly as before.
+- **Cloudinary.** New `cloudinary.js` uploads the picture with a signed request (`CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, optional `CLOUDINARY_FOLDER`). A Cloudinary failure never blocks the email: it still goes out with the image attached, and the screen says the link could not be made.
+- The email copy stored in Quotation History shows the same hosted image, so *View copy* looks exactly like what the customer received.
+- Nothing else was changed: no price, route, customer or quotation logic was touched.
+
+---
+
 # Version 3.9.7: User & Admin tab redesigned, and a wrong Gmail or name can now be corrected
 
 - **Fixed:** correcting a person's Gmail (or name or username) did nothing. The server recognised an account by its Gmail, so a corrected address looked like a new person and the old wrong one was kept (or came back as a duplicate). Accounts are now matched by their id, so the correction replaces the old details. The password, access level and quotations stay with the account, and the person signs in with the new Gmail and the same password.

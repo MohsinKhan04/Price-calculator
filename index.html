@@ -314,6 +314,7 @@
                 <span id="header-user-email" class="text-[10px] text-slate-400 truncate hidden xs:inline">admin@goverdhanenergy.com</span>
               </div>
             </div>
+            <button id="btn-open-integrations" type="button" class="px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-bold transition-colors" title="Your own sending Gmail &amp; Cloudinary account">⚙️</button>
             <button id="btn-open-auth-modal" type="button" class="px-2 sm:px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold transition-colors flex items-center gap-1" title="Sign In with your Gmail or Switch Account">
               <span id="btn-auth-label">Gmail Sign In</span>
             </button>
@@ -706,6 +707,59 @@
           <span>🔓</span>
           <span>Verify &amp; Switch Account</span>
         </button>
+      </form>
+    </div>
+  </div>
+  <!-- ========================================== -->
+  <!-- MY SENDING EMAIL & IMAGES MODAL (each person's own setup) -->
+  <!-- ========================================== -->
+  <div id="modal-integrations" hidden class="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="surface-card bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200 space-y-4">
+      <div class="flex items-start justify-between border-b border-slate-100 pb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-full bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600 text-sm">⚙️</div>
+          <div>
+            <h3 class="text-base font-extrabold text-slate-900 leading-tight">My Sending Email &amp; Images</h3>
+            <p class="text-xs text-slate-500">Quotations you send leave from your own Gmail. Saved for your account only.</p>
+          </div>
+        </div>
+        <button id="btn-close-integrations" type="button" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+      </div>
+
+      <div id="int-status" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">Loading…</div>
+
+      <form id="form-integrations" class="space-y-3" autocomplete="off">
+        <div class="text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Sending Gmail</div>
+        <div class="field">
+          <label class="lbl" for="int-gmail-user">Your Gmail address</label>
+          <input type="email" id="int-gmail-user" placeholder="e.g. amit@yourcompany.com" autocomplete="off">
+        </div>
+        <div class="field">
+          <label class="lbl" for="int-gmail-pass">Google App Password</label>
+          <input type="password" id="int-gmail-pass" placeholder="16 letters from Google (not your normal password)" autocomplete="new-password">
+          <div class="tiny">Google Account → Security → 2-Step Verification → App passwords.</div>
+        </div>
+
+        <div class="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 pt-2 border-t border-slate-100">Cloudinary (quotation images)</div>
+        <div class="field">
+          <label class="lbl" for="int-cloud-name">Cloud name</label>
+          <input type="text" id="int-cloud-name" placeholder="e.g. my-company" autocomplete="off">
+        </div>
+        <div class="field">
+          <label class="lbl" for="int-cloud-key">API key</label>
+          <input type="text" id="int-cloud-key" placeholder="Cloudinary API key" autocomplete="off">
+        </div>
+        <div class="field">
+          <label class="lbl" for="int-cloud-secret">API secret</label>
+          <input type="password" id="int-cloud-secret" placeholder="Cloudinary API secret" autocomplete="new-password">
+        </div>
+        <p class="tiny" style="margin:0">Leave a password or secret blank to keep the one already saved. Images are optional — the email still goes out with the picture attached.</p>
+
+        <div id="int-error" hidden class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold"></div>
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <button type="submit" id="int-save" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs">💾 Save my settings</button>
+          <button type="button" id="int-clear" class="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-xl text-xs">Remove saved setup</button>
+        </div>
       </form>
     </div>
   </div>
@@ -10667,6 +10721,91 @@ function buildQuotationPdf(doc){
   const out=new Uint8Array(off);let p=0;parts.forEach(u=>{out.set(u,p);p+=u.length});return out;
 }
 
+/* ---------- The same A4 quotation as a PNG picture (sent to the customer as an image) ---------- */
+function loadPdfLogo() {
+  return new Promise(resolve => { const img = new Image(); img.onload = () => resolve(img); img.onerror = () => resolve(null); img.src = "data:image/jpeg;base64," + PDF_LOGO; });
+}
+async function buildQuotationImage(doc) {
+  const T = tpl(), W = 595.28, H = 841.89, M = 42, SC = 2;
+  const pages = []; let ops = [], y;
+  const C = { brand: "#17633F", lime: "#F2AE12", limeSoft: "#FEF6E0", ink: "#1B2414", muted: "#5F6B59", line: "#D5DECB", white: "#FFFFFF" };
+  const text = (s, x, yy, size = 10, bold = false, color = C.ink, align = "left") => ops.push({ k: "t", s: String(s ?? ""), x, y: yy, size, bold, color, align });
+  const rect = (x, yy, w, h, color) => ops.push({ k: "r", x, y: yy, w, h, color });
+  const line = (x1, y1, x2, y2, color = C.line, wd = 0.6) => ops.push({ k: "l", x1, y1, x2, y2, color, wd });
+  const image = (x, yy, w, h) => ops.push({ k: "i", x, y: yy, w, h });
+  const footer = () => { const f = [T.website, T.email, T.phone].filter(Boolean).join("   |   ") || T.footer; line(M, 34, W - M, 34, C.lime, 1); if (f) text(f, W / 2, 22, 8, false, C.muted, "center"); text(`${doc.number}`, M, 22, 8, false, C.muted); text(`Page ${pages.length + 1}`, W - M, 22, 8, false, C.muted, "right"); };
+  const newPage = () => { if (ops.length) { footer(); pages.push(ops); } ops = []; y = H - M; };
+  const need = h => { if (y - h < 52) { newPage(); y -= 6; } };
+  newPage();
+  const lh = 48, lw = lh * 497 / 149; image(M, y - lh, lw, lh);
+  let ry = y - 10; text(T.companyName, W - M, ry, 12, true, C.brand, "right"); ry -= 13;
+  for (const l of wrap(T.address, 8.5, false, 240)) { text(l, W - M, ry, 8.5, false, C.muted, "right"); ry -= 11; }
+  const contact = [T.phone && ("Ph: " + T.phone), T.email].filter(Boolean).join("   "); if (contact) { text(contact, W - M, ry, 8.5, false, C.muted, "right"); ry -= 11; }
+  if (T.gstin) { text("GSTIN: " + T.gstin, W - M, ry, 8.5, false, C.muted, "right"); ry -= 11; }
+  y = Math.min(y - lh, ry) - 10; rect(M, y, W - 2 * M, 3, C.lime); rect(M + (W - 2 * M) * 0.22, y, (W - 2 * M) * 0.78, 3, C.brand); y -= 30;
+  text(T.title, M, y, 20, true, C.brand);
+  const meta = [["Quotation No.", doc.number], ["Date", fmtDate(doc.date)], ["Valid till", fmtDate(dayBefore(nextRevision(doc.lines[0]?.cycleDate || doc.date)))]];
+  let my = y + 8; meta.forEach(([k, v]) => { text(k, W - M - 120, my, 8.5, false, C.muted); text(v, W - M, my, 9, true, C.ink, "right"); my -= 12; });
+  y -= 34;
+  text("To", M, y, 8.5, false, C.muted); y -= 13; text(doc.cust?.name || "", M, y, 11, true); y -= 13;
+  for (const l of wrap(doc.cust?.address || "", 9.5, false, 300)) { if (!l) continue; text(l, M, y, 9.5); y -= 12; }
+  if (doc.cust?.gstin) { text("GSTIN: " + doc.cust.gstin, M, y, 9.5); y -= 12; }
+  if (doc.cust?.attn) { y -= 2; text("Kind attn: " + doc.cust.attn, M, y, 9.5, true); y -= 12; }
+  if (doc.ref) { text("Your ref.: " + doc.ref, M, y, 9.5); y -= 12; }
+  y -= 10;
+  for (const l of wrap("Subject: " + fillTokens(T.subject, doc), 10, true, W - 2 * M)) { text(l, M, y, 10, true); y -= 13; }
+  y -= 6; if (T.greeting) { text(fillTokens(T.greeting, doc), M, y, 10); y -= 16; }
+  for (const l of wrap(fillTokens(T.intro, doc), 10, false, W - 2 * M)) { text(l, M, y, 10); y -= 13; }
+  y -= 8;
+  const showAmt = T.showAmount && doc.lines.some(l => l.qty);
+  const cols = [["#", 18, "left"], ["Product", showAmt ? 112 : 150, "left"], ["Delivered at", showAmt ? 70 : 96, "left"], ["Qty", showAmt ? 54 : 0, "right"], ["Rate (Rs.) excl. GST", 74, "right"], ["GST", 32, "right"], ["Rate (Rs.) incl. GST", 74, "right"], ["Amount (Rs.) incl. GST", showAmt ? W - 2 * M - 18 - 112 - 70 - 54 - 74 - 32 - 74 : 0, "right"]].filter(c => c[1] > 0);
+  if (!showAmt) { const used = cols.reduce((a, c) => a + c[1], 0); cols[1][1] += W - 2 * M - used; }
+  const drawHead = () => { rect(M, y - 20, W - 2 * M, 22, C.brand); let x = M; cols.forEach(([h, w, al]) => { const tx = al === "right" ? x + w - 6 : x + 6; const ls = wrap(h, 7.5, true, w - 8); ls.slice(0, 2).forEach((l, i) => text(l, tx, y - (ls.length > 1 ? 8 : 12) - i * 8.5, 7.5, true, C.white, al)); x += w; }); y -= 22; };
+  need(60); drawHead();
+  doc.lines.forEach((l, i) => {
+    const vals = [String(i + 1), l.product + (T.showSource && l.source ? ` (ex ${l.source})` : ""), l.location, l.qty ? `${nf(l.qty, 2)} ${l.unit}` : "", `${rs(l.rate)}\n/ ${l.unit}`, `${nf(l.gst)}%`, `${rs(l.rateGst)}\n/ ${l.unit}`, l.qty ? rs(l.rateGst * l.qty) : "-"];
+    const keep = [0, 1, 2, ...(showAmt ? [3] : []), 4, 5, 6, ...(showAmt ? [7] : [])];
+    const cells = keep.map((k, ci) => wrap(vals[k], 8.8, false, cols[ci][1] - 10));
+    const h = Math.max(...cells.map(c => c.length)) * 11 + 10;
+    if (y - h < 70) { newPage(); y -= 6; drawHead(); }
+    if (i % 2 === 1) rect(M, y - h, W - 2 * M, h, C.limeSoft);
+    let x = M; cells.forEach((ls, ci) => { const [, w, al] = cols[ci]; const tx = al === "right" ? x + w - 6 : x + 6; ls.forEach((t, li) => text(t, tx, y - 14 - li * 11, 8.8, ci === 1 || ci === cols.findIndex(c => c[0].startsWith("Rate (Rs.) excl")) && li === 0, C.ink, al)); x += w; });
+    y -= h; line(M, y, W - 2 * M + M, y);
+  });
+  if (showAmt) { const tot = doc.lines.reduce((a, l) => a + (l.qty ? l.rateGst * l.qty : 0), 0); need(22); rect(M, y - 20, W - 2 * M, 20, C.limeSoft); text("Total (incl. GST)", W - M - cols[cols.length - 1][1] - 14, y - 14, 9, true, C.ink, "right"); text(rs(tot), W - M - 6, y - 14, 9.5, true, C.brand, "right"); y -= 20; }
+  y -= 10; text("All amounts in Indian Rupees.", M, y, 8, false, C.muted); y -= 22;
+  const terms = (T.terms || []).map(t => fillTokens(t, doc)).filter(Boolean);
+  if (terms.length) { need(40); text("Terms and conditions", M, y, 10.5, true, C.brand); y -= 15; terms.forEach((t, i) => { const ls = wrap(t, 9, false, W - 2 * M - 18); need(ls.length * 11.5 + 2); text(`${i + 1}.`, M, y, 9, true, C.muted); ls.forEach(l => { text(l, M + 16, y, 9); y -= 11.5; }); y -= 2; }); }
+  y -= 10;
+  if (T.closing) { for (const l of wrap(fillTokens(T.closing, doc), 10, false, W - 2 * M)) { need(14); text(l, M, y, 10); y -= 13; } }
+  need(70); y -= 14; text("For " + T.companyName, M, y, 10, true); y -= 44;
+  if (T.signName) { text(T.signName, M, y, 10, true); y -= 12; } text(T.signTitle, M, y, 9, false, C.muted);
+  footer(); pages.push(ops);
+  const gap = 12, cw = Math.round(W * SC), ch = Math.round(H * SC);
+  const cv = document.createElement("canvas");
+  cv.width = cw; cv.height = ch * pages.length + gap * (pages.length - 1);
+  const g = cv.getContext("2d");
+  g.fillStyle = "#FFFFFF"; g.fillRect(0, 0, cv.width, cv.height);
+  const logo = await loadPdfLogo();
+  pages.forEach((pg, pi) => {
+    g.save(); g.translate(0, pi * (ch + gap)); g.scale(SC, SC);
+    for (const o of pg) {
+      if (o.k === "t") {
+        g.fillStyle = o.color;
+        g.font = `${o.bold ? "bold " : ""}${o.size}px Helvetica, Arial, sans-serif`;
+        g.textAlign = o.align === "right" ? "right" : o.align === "center" ? "center" : "left";
+        g.textBaseline = "alphabetic";
+        g.fillText(String(o.s).replace(/\n+/g, " "), o.x, H - o.y);
+      } else if (o.k === "r") { g.fillStyle = o.color; g.fillRect(o.x, H - o.y - o.h, o.w, o.h); }
+      else if (o.k === "l") { g.strokeStyle = o.color; g.lineWidth = o.wd; g.beginPath(); g.moveTo(o.x1, H - o.y1); g.lineTo(o.x2, H - o.y2); g.stroke(); }
+      else if (o.k === "i" && logo) { g.drawImage(logo, o.x, H - o.y - o.h, o.w, o.h); }
+    }
+    g.restore();
+  });
+  const blob = await new Promise(r => cv.toBlob(r, "image/png"));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 /* ================= VIEW 8: MASTER FILE — QUOTATION TEMPLATE ================= */
 function viewTemplate() {
   const T = tpl(); S.template = S.template || {};
@@ -10940,6 +11079,41 @@ function viewSaved() {
   });
 }
 /* ================= VIEW 10: USER & ADMIN MANAGEMENT PANEL ================= */
+// ⚙️ Email & Images — each person's own sending Gmail and Cloudinary account. The server encrypts the App Password and
+// the API secret and never sends them back: this screen only shows what is already set up.
+async function loadIntegrationsPanel() {
+  const box = $("#int-status");
+  if (box) box.textContent = "Loading…";
+  try {
+    const res = await apiRequest("/api/integrations/me");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) throw new Error(data.error || "Could not load your setup.");
+    const i = data.integrations || {};
+    const s = data.server || {};
+    if ($("#int-gmail-user")) $("#int-gmail-user").value = i.gmailUser || "";
+    if ($("#int-gmail-pass")) { $("#int-gmail-pass").value = ""; $("#int-gmail-pass").placeholder = i.hasGmailPassword ? "Saved — leave blank to keep it" : "16 letters from Google (not your normal password)"; }
+    if ($("#int-cloud-name")) $("#int-cloud-name").value = i.cloudinaryCloudName || "";
+    if ($("#int-cloud-key")) $("#int-cloud-key").value = i.cloudinaryApiKey || "";
+    if ($("#int-cloud-secret")) { $("#int-cloud-secret").value = ""; $("#int-cloud-secret").placeholder = i.hasCloudinarySecret ? "Saved — leave blank to keep it" : "Cloudinary API secret"; }
+    if (box) {
+      const line = (ok, on, off) => `<div style="margin-top:3px">${ok ? "✅" : "⚪"} ${ok ? on : off}</div>`;
+      box.innerHTML = `<b>Your setup</b>`
+        + line(i.emailReady, `Quotations send from <b>${esc(i.gmailUser)}</b>`, "No sending Gmail saved yet")
+        + line(i.imagesReady, "Cloudinary image hosting is ready", "Cloudinary not saved — images still attach to the email")
+        + (!i.emailReady && s.email ? `<div class="tiny" style="margin-top:5px">Until you save yours, the shared server email account is used.</div>` : "");
+    }
+  } catch (e) {
+    if (box) box.textContent = e.message || "Could not load your setup.";
+  }
+}
+function openIntegrationsPanel() {
+  if (!S.currentUser) { toast("Sign in first to set up your sending email."); return; }
+  const m = $("#modal-integrations");
+  if (!m) return;
+  m.hidden = false;
+  loadIntegrationsPanel();
+}
+
 function viewUsersAdmin() {
   const isAdmin = S.currentUser?.role === "admin";
   if (!isAdmin) { toast("Only the Admin can manage accounts and passwords."); navigateToTab("quote"); return; }
@@ -11018,6 +11192,17 @@ function viewUsersAdmin() {
     <button type="button" class="ua-stat" data-ua-f="edit"><div class="ic">✏️</div><div><b>${approvedUsers.filter(x => x.u.role !== "admin" && x.u.canEditMaster).length}</b><span class="l">Can edit master</span></div></button>
     <button type="button" class="ua-stat" data-ua-f="blocked"><div class="ic">🚫</div><div><b>${approvedUsers.filter(x => x.u.active === false).length}</b><span class="l">Blocked</span></div></button>
     <div class="ua-stat" style="cursor:default"><div class="ic">${pendingUsers.length ? "⏳" : "✅"}</div><div><b>${pendingUsers.length}</b><span class="l">Pending</span></div></div>
+  </div>
+
+  <!-- 0. MY OWN SENDING EMAIL & CLOUDINARY -->
+  <div class="ua-panel" style="border-top:4px solid var(--accent)">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h3 class="text-sm font-extrabold flex items-center gap-2"><span>⚙️</span><span>Your sending Gmail &amp; Cloudinary</span></h3>
+        <p class="tiny" style="margin:2px 0 0">Quotations you email leave from your own address. Every team member sets up their own — nobody has to share one mailbox.</p>
+      </div>
+      <button type="button" class="btn primary" id="btn-open-integrations-from-users">⚙️ Open my setup</button>
+    </div>
   </div>
 
   <!-- 1. PENDING SIGN-UP APPROVAL QUEUE -->
@@ -11161,6 +11346,9 @@ function viewUsersAdmin() {
             <div class="ua-name">${esc(u.name || "(no name)")}
               <span class="ua-badge ${u.role === "admin" ? "admin" : u.role === "viewer" ? "viewer" : "user"}">${u.role === "admin" ? "👑 Admin" : u.role === "viewer" ? "👁️ Viewer" : "👤 Sales user"}</span>
               ${isMe ? `<span class="ua-badge you">You</span>` : ""}${u.active === false ? `<span class="ua-badge blocked">Blocked</span>` : ""}
+              ${u.integrationsPublic?.emailReady
+                ? `<span class="ua-badge" style="background:var(--accent-soft);color:var(--accent)" title="Quotations from this account send from ${esc(u.integrationsPublic.gmailUser)}">✉️ Own Gmail</span>`
+                : `<span class="ua-badge" style="background:var(--sunk);color:var(--muted)" title="No sending Gmail saved yet — quotations from this account use the shared server email">✉️ Not set up</span>`}
             </div>
             <div class="ua-mail" title="${esc(mail)}">${esc(mail)}</div>
             <div class="tiny">Username: <span class="font-mono">${esc(u.username || "—")}</span></div>
@@ -11271,6 +11459,7 @@ function viewUsersAdmin() {
   });
 
   $("#btn-open-login-from-tab")?.addEventListener("click", () => { $("#modal-auth").hidden = false; });
+  $("#btn-open-integrations-from-users")?.addEventListener("click", openIntegrationsPanel);
   $("#btn-refresh-signup-requests")?.addEventListener("click", async () => {
     await pullFromNeon(false, true);
     viewUsersAdmin();
@@ -11729,6 +11918,56 @@ async function boot() {
   $("#btn-manage-users-link")?.addEventListener("click", () => {
     $("#modal-auth").hidden = true;
     location.hash = "#admin-users";
+  });
+
+  // ⚙️ Email & Images modal (each person's own sending Gmail / Cloudinary account)
+  $("#btn-open-integrations")?.addEventListener("click", openIntegrationsPanel);
+  $("#btn-close-integrations")?.addEventListener("click", () => { $("#modal-integrations").hidden = true; });
+  $("#modal-integrations")?.addEventListener("mousedown", e => { if (e.target.id === "modal-integrations") $("#modal-integrations").hidden = true; });
+  $("#form-integrations")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    const err = $("#int-error"), btn = $("#int-save");
+    if (err) err.hidden = true;
+    if (!S.currentUser) { toast("Sign in first to save your settings."); return; }
+    if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+    try {
+      const res = await apiRequest("/api/integrations/me", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gmailUser: $("#int-gmail-user")?.value || "",
+          gmailAppPassword: $("#int-gmail-pass")?.value || "",
+          cloudinaryCloudName: $("#int-cloud-name")?.value || "",
+          cloudinaryApiKey: $("#int-cloud-key")?.value || "",
+          cloudinaryApiSecret: $("#int-cloud-secret")?.value || ""
+        }),
+        timeoutMs: 20000
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) { if (err) { err.hidden = false; err.textContent = data.error || "Could not save your settings."; } return; }
+      CRM.cfg = null; // the send screen asks for the status again next time it opens
+      await loadIntegrationsPanel();
+      toast("✅ Saved. Your quotations will go out from your own Gmail.");
+    } catch (_) {
+      if (err) { err.hidden = false; err.textContent = "Cannot reach the server. Please retry."; }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save my settings"; }
+    }
+  });
+  $("#int-clear")?.addEventListener("click", async () => {
+    if (!S.currentUser) return;
+    const err = $("#int-error");
+    if (err) err.hidden = true;
+    try {
+      const res = await apiRequest("/api/integrations/me", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clear: true }), timeoutMs: 20000 });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) { if (err) { err.hidden = false; err.textContent = data.error || "Could not remove your setup."; } return; }
+      CRM.cfg = null;
+      await loadIntegrationsPanel();
+      toast("Removed your saved setup.");
+    } catch (_) {
+      if (err) { err.hidden = false; err.textContent = "Cannot reach the server. Please retry."; }
+    }
   });
 
   // Full-Screen Security Gate Tab Switching (Sign In / Sign Up / Forgot Password)
@@ -12618,7 +12857,8 @@ async function crmOpenSendModal(opts) {
       <div class="stack" style="gap:10px"><div class="field"><label class="lbl" for="sm-subject">Subject</label><input type="text" id="sm-subject" maxlength="300" value="${esc(defSubject)}"><span class="tiny">{QTNO} becomes the quotation number.</span></div>
         <div class="field"><label class="lbl" for="sm-message">Message (shown above the rate table)</label><textarea id="sm-message" rows="6" maxlength="5000">${esc(defMessage)}</textarea></div>
         <div class="field"><label class="lbl" for="sm-remarks">Internal remarks <span class="tiny">(not sent)</span></label><input type="text" id="sm-remarks" maxlength="2000" value="${esc(isNew ? "" : q.remarks)}" ${isNew ? "" : "disabled"}></div>
-        <label class="tiny" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sm-attach" checked> Attach the PDF quotation (letterhead) to the email</label></div>
+        <label class="tiny" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sm-image" checked> Attach the quotation as an image (PNG)${cfg.cloudinaryEnabled ? ", hosted on Cloudinary" : " — add Cloudinary in ⚙️ Email & Images to get a shareable link"}</label>
+        <label class="tiny" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sm-attach"> Attach the PDF quotation (letterhead) to the email</label></div>
       <div><span class="lbl">Preview — exactly what the customer receives</span><iframe class="crm-prev" id="sm-prev" sandbox="" title="Email preview"></iframe></div></div>`,
     footer: `<span class="tiny" id="sm-foot" style="margin-right:auto"></span>${isNew ? `<button type="button" class="btn" id="sm-draft" ${S.canQuote ? "" : "disabled"}>Save as draft</button>` : ""}<button type="button" class="btn" id="sm-pdf">📄 PDF preview</button><button type="button" class="btn" id="sm-cancel">Cancel</button><button type="button" class="btn primary" id="sm-send">✉ Send…</button>`,
     onClose: () => { clearTimeout(st.armTimer); clearTimeout(st.prevTimer); } });
@@ -12640,7 +12880,7 @@ async function crmOpenSendModal(opts) {
     const b = el("#sm-send"); b.disabled = !canSend(); b.textContent = st.armed ? "✉ Click again to CONFIRM & send now" : st.busy ? "Sending…" : sendLabel();
     b.style.background = st.armed ? "var(--up)" : ""; b.style.borderColor = st.armed ? "var(--up)" : "";
     const d = el("#sm-draft"); if (d) d.disabled = !S.canQuote || st.busy || st.done || !!st.quotation;
-    el("#sm-foot").textContent = !cfg.emailEnabled ? "Email sending is not set up on the server" : !crmOk(cust.email) ? "Customer has no valid email" : st.armed ? `Will send to ${cust.email}` : "";
+    el("#sm-foot").textContent = !cfg.emailEnabled ? "Set up your sending Gmail in ⚙️ Email & Images first" : !crmOk(cust.email) ? "Customer has no valid email" : st.armed ? `Will send to ${cust.email}${cfg.ownGmail ? " from " + cfg.fromAddress : ""}` : "";
   };
   const preview = () => {
     clearTimeout(st.prevTimer);
@@ -12675,12 +12915,13 @@ async function crmOpenSendModal(opts) {
     clearTimeout(st.armTimer); st.armed = false; st.busy = true; m.busy = true; alertBox(""); paintFooter();
     try {
       const qq = await ensureQuotation();
-      let attachment = null;
-      if (el("#sm-attach").checked) { const doc = crmPdfDoc(qq); attachment = { filename: `Quotation_${qq.id}.pdf`, contentBase64: crmBytesToB64(buildQuotationPdf(doc)) }; }
-      const r = await crmApi("POST", `/quotations/${encodeURIComponent(qq.id)}/send`, { idempotencyKey: st.key, subject: el("#sm-subject").value, message: el("#sm-message").value, sender: senderOf(), terms: termsFor(), validTill: validFor(), attachment, actor: crmActor() });
+      let attachment = null, image = null;
+      if (el("#sm-image").checked) { image = { filename: `Quotation_${qq.id}.png`, contentBase64: crmBytesToB64(await buildQuotationImage(crmPdfDoc(qq))) }; }
+      if (el("#sm-attach").checked) { attachment = { filename: `Quotation_${qq.id}.pdf`, contentBase64: crmBytesToB64(buildQuotationPdf(crmPdfDoc(qq))) }; }
+      const r = await crmApi("POST", `/quotations/${encodeURIComponent(qq.id)}/send`, { idempotencyKey: st.key, subject: el("#sm-subject").value, message: el("#sm-message").value, sender: senderOf(), terms: termsFor(), validTill: validFor(), attachment, image, actor: crmActor() });
       m.busy = false; st.busy = false;
       if (r.quotation) st.quotation = r.quotation;
-      if (r.ok && r.email) { st.done = true; alertBox(`✅ <b>Sent</b> to ${esc(r.email.toEmail)} at ${crmFmtDT(r.email.completedAt)}. Saved as <b>${esc(qq.id)}</b> (email record ${esc(r.email.id.slice(0, 12))}).${r.duplicate ? " (This was already sent earlier — no second email was sent.)" : ""}`, "ok"); el("#sm-cancel").textContent = "Close"; afterChange(); }
+      if (r.ok && r.email) { st.done = true; alertBox(`✅ <b>Sent</b> to ${esc(r.email.toEmail)} at ${crmFmtDT(r.email.completedAt)}. Saved as <b>${esc(qq.id)}</b> (email record ${esc(r.email.id.slice(0, 12))}).${r.duplicate ? " (This was already sent earlier — no second email was sent.)" : ""}${r.imageUrl ? `<br>The image is online at <a href="${esc(r.imageUrl)}" target="_blank" rel="noopener">${esc(r.imageUrl)}</a>.` : ""}${r.imageWarning ? `<br>⚠️ The image was attached, but Cloudinary could not host it: ${esc(r.imageWarning)}` : ""}`, "ok"); el("#sm-cancel").textContent = "Close"; afterChange(); }
       else if (r.email && r.email.status === "unconfirmed") { st.key = crmUid(); st.retry = true; alertBox(`⚠️ <b>Not confirmed.</b> ${esc(r.email.error)} <br>Check your mailbox / email service before using “Try sending again”, or the customer may get it twice.`); afterChange(); }
       else if (r.email) { st.key = crmUid(); st.retry = true; alertBox(`❌ <b>Not sent.</b> ${esc(r.email.error)}<br>The quotation ${esc(qq.id)} is saved as <b>Failed</b>. You can try again.`); afterChange(); }
       else if (r.status === 0) alertBox(`⚠️ <b>No answer from the server.</b> ${esc(r.error)} It is safe to press send again: if the first attempt went through, a second email will <b>not</b> be sent. You can also check Quotation History.`);

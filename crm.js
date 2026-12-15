@@ -5,6 +5,7 @@
 const crypto = require('crypto');
 const http = require('http');
 const https = require('https');
+const cloudinaryLib = require('./cloudinary');
 
 const CUSTOMER_TYPES = ['Industrial / End User', 'Dealer', 'Distributor', 'Trader', 'Contractor', 'Government / PSU', 'Other'];
 const TZ_OFFSET = (process.env.APP_TIMEZONE_OFFSET || '+05:30').trim(); // India by default; used for "this month", dates and the QT-year
@@ -182,12 +183,23 @@ CREATE TRIGGER crm_email_nodelete BEFORE DELETE ON crm_email_logs FOR EACH ROW E
 `;
 
 /* ------------------------------------------------------------------ email: configuration, template, providers */
-function emailConfig() {
-  const provider = (process.env.EMAIL_PROVIDER || '').trim().toLowerCase();
+function emailConfig(user) {
+  // The signed-in person's own Gmail (their address plus a Google "App Password", saved in ⚙️ Email & Images) is used
+  // whenever they have set one up, so each salesperson's quotations leave from their own mailbox. When they have not,
+  // the server's GMAIL_USER / GMAIL_APP_PASSWORD / EMAIL_* variables decide, exactly as before.
+  const own = user && typeof user === 'object' ? user : {};
+  const ownUser = oneLine(own.gmailUser, 200);
+  const ownPass = String(own.gmailPass || '').trim();
+  const useOwn = !!ownUser && !!ownPass;
+  const gmailUser = useOwn ? ownUser : (process.env.GMAIL_USER || '').trim();
+  const gmailPass = useOwn ? ownPass : (process.env.GMAIL_APP_PASSWORD || '').trim();
+  const provider = useOwn ? 'gmail' : (process.env.EMAIL_PROVIDER || (gmailUser && gmailPass ? 'gmail' : '')).trim().toLowerCase();
   const cfg = {
     provider,
+    gmailUser,
+    gmailPass,
     apiKey: (process.env.EMAIL_API_KEY || '').trim(),
-    fromAddress: (process.env.EMAIL_FROM_ADDRESS || '').trim(),
+    fromAddress: (useOwn ? ownUser : (process.env.EMAIL_FROM_ADDRESS || (provider === 'gmail' ? gmailUser : ''))).trim(),
     fromName: (process.env.EMAIL_FROM_NAME || '').trim(),
     replyTo: (process.env.EMAIL_REPLY_TO || '').trim(),
     bcc: (process.env.EMAIL_BCC || '').trim(),
@@ -195,13 +207,15 @@ function emailConfig() {
     maxPerHour: Number(process.env.EMAIL_MAX_PER_HOUR) > 0 ? Number(process.env.EMAIL_MAX_PER_HOUR) : 60,
     timeoutMs: Number(process.env.EMAIL_TIMEOUT_MS) > 0 ? Number(process.env.EMAIL_TIMEOUT_MS) : 20000
   };
-  cfg.enabled = ['brevo', 'resend'].includes(provider) && !!cfg.apiKey && isEmail(cfg.fromAddress);
+  cfg.enabled = provider === 'gmail'
+    ? (!!cfg.gmailPass && isEmail(cfg.gmailUser) && isEmail(cfg.fromAddress))
+    : ['brevo', 'resend'].includes(provider) && !!cfg.apiKey && isEmail(cfg.fromAddress);
   return cfg;
 }
 
 // Customer-facing content only: product, refinery/supplier, delivery town, rate, GST, credit. Internal cost data
 // (basic price, freight, margin, landed cost) lives in the snapshot and is never put into an email.
-function renderEmail({ quotationNo, quotationDate, customerName, contactPerson, message, items, sender, terms, validTill, preparedBy }) {
+function renderEmail({ quotationNo, quotationDate, customerName, contactPerson, message, items, sender, terms, validTill, preparedBy, imageUrl }) {
   const S = sender || {};
   const company = oneLine(S.companyName, 120) || 'Our Company';
   const noLabel = quotationNo || 'QT-(number assigned when sent)';
@@ -240,6 +254,7 @@ function renderEmail({ quotationNo, quotationDate, customerName, contactPerson, 
       <td align="right" style="font-size:12px;color:#5f6b59">To: <b style="color:#1b2414">${esc(customerName)}</b></td></tr></table>
     <p style="margin:20px 0 10px 0">${dear}</p>
     ${lines.map(l => `<p style="margin:0 0 10px 0">${esc(l).replace(/\n/g, '<br>')}</p>`).join('')}
+    ${imageUrl ? `<div style="margin:16px 0 4px 0"><a href="${esc(imageUrl)}" style="text-decoration:none"><img src="${esc(imageUrl)}" alt="Quotation ${esc(noLabel)}" style="display:block;width:100%;max-width:624px;height:auto;border:1px solid #e3e9db;border-radius:6px"></a><div style="font-size:11px;color:#5f6b59;padding-top:6px">Quotation ${esc(noLabel)} as an image — <a href="${esc(imageUrl)}" style="color:#17633F">open or download it here</a>.</div></div>` : ''}
   </td></tr>
   <tr><td style="padding:6px 20px 6px 20px">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-size:13px">
@@ -262,6 +277,7 @@ function renderEmail({ quotationNo, quotationDate, customerName, contactPerson, 
   const text = [
     `${company}`, '', `Quotation ${noLabel}   Date: ${fmtDmy(quotationDate)}`, `To: ${customerName}`, '',
     contactPerson ? `Dear ${contactPerson},` : 'Dear Sir / Madam,', '', ...lines.flatMap(l => [l, '']),
+    ...(imageUrl ? [`Quotation image: ${imageUrl}`, ''] : []),
     ...items.map((i, n) => `Option ${n + 1}: ${i.supplierName} | ${i.productName}${i.location ? ' | delivered at ' + i.location : ''}${i.quantity ? ' | qty ' + money(i.quantity, 2) + ' ' + i.unit : ''} | Rs. ${money(i.rate)} per ${i.unit || 'unit'} + GST ${money(i.gstPct, i.gstPct % 1 ? 2 : 0)}% = Rs. ${money(i.rateInclGst)} per ${i.unit || 'unit'} | ${i.creditDays ? i.creditDays + ' days credit' : 'advance'}`),
     '', validTill ? `Rates valid till ${fmtDmy(validTill)}.` : '',
     ...(termList.length ? ['', 'Terms and conditions:', ...termList.map((t, n) => `${n + 1}. ${t}`)] : []),
@@ -287,8 +303,41 @@ function postJson(urlStr, headers, bodyObj, timeoutMs) {
   });
 }
 
+// Gmail: send from the company's own Gmail address with a Google "App Password" (Google Account > Security >
+// 2-Step Verification > App passwords). nodemailer speaks SMTP for us; the password stays on the server.
+async function deliverGmail(cfg, { toEmail, toName, subject, html, text, attachment }) {
+  let nodemailer;
+  try { nodemailer = require('nodemailer'); }
+  catch (_) { return { outcome: 'failed', error: 'The Gmail sender is not installed on the server. Run npm install and restart.' }; }
+  const transport = nodemailer.createTransport({
+    host: 'smtp.gmail.com', port: 465, secure: true,
+    auth: { user: cfg.gmailUser, pass: cfg.gmailPass },
+    connectionTimeout: cfg.timeoutMs, greetingTimeout: cfg.timeoutMs, socketTimeout: cfg.timeoutMs
+  });
+  const mail = {
+    from: cfg.fromName ? `"${cfg.fromName.replace(/["<>]/g, '')}" <${cfg.fromAddress}>` : cfg.fromAddress,
+    to: toName ? `"${toName.replace(/["<>]/g, '')}" <${toEmail}>` : toEmail,
+    subject, html, text
+  };
+  if (cfg.replyTo) mail.replyTo = cfg.replyTo;
+  if (cfg.bcc) mail.bcc = cfg.bcc;
+  if (attachment) mail.attachments = [{ filename: attachment.filename, content: Buffer.from(attachment.contentBase64, 'base64'), contentType: attachment.mime || 'application/pdf' }];
+  try {
+    const info = await transport.sendMail(mail);
+    const id = info && info.messageId;
+    if (id) return { outcome: 'sent', messageId: String(id).slice(0, 200) };
+    return { outcome: 'unconfirmed', error: 'Gmail accepted the message but gave no message id, so delivery could not be confirmed. Check the Sent folder before sending again.' };
+  } catch (e) {
+    const code = e.code || '';
+    if (code === 'EAUTH') return { outcome: 'failed', error: `Gmail refused the sign-in (${e.responseCode || 'auth'}). Check GMAIL_USER and GMAIL_APP_PASSWORD — it must be a Google App Password, not the normal account password. Nothing was sent.` };
+    if (['EENVELOPE', 'EMESSAGE', 'ENOTFOUND', 'ECONNECTION', 'EDNS', 'ETIMEDOUT_BEFORE'].includes(code)) return { outcome: 'failed', error: `Gmail refused the email (${code}): ${String(e.response || e.message || '').slice(0, 300)}. Nothing was sent.` };
+    return { outcome: 'unconfirmed', error: `The connection to Gmail broke (${code || e.message}). It is not known whether the email was delivered. Check the Sent folder before sending again.` };
+  } finally { try { transport.close(); } catch (_) {} }
+}
+
 // Returns { outcome: 'sent'|'failed'|'unconfirmed', messageId, error }. 'sent' only when the provider answers 2xx WITH a message id.
 async function deliver(cfg, { toEmail, toName, subject, html, text, attachment, idempotencyKey }) {
+  if (cfg.provider === 'gmail') return deliverGmail(cfg, { toEmail, toName, subject, html, text, attachment });
   const from = cfg.fromName ? { name: cfg.fromName, email: cfg.fromAddress } : { email: cfg.fromAddress };
   let url = cfg.apiUrl, headers, body;
   if (cfg.provider === 'brevo') {
@@ -323,9 +372,10 @@ async function deliver(cfg, { toEmail, toName, subject, html, text, attachment, 
 /* ------------------------------------------------------------------ account emails */
 // Sent once, when an account is created (or first given a password). The generated password is written in this email and
 // nowhere else: only its salted hash is stored, so the mail is the person's one copy until they change it.
-async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, username, password }) {
-  const cfg = emailConfig();
-  if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Add EMAIL_PROVIDER, EMAIL_API_KEY and EMAIL_FROM_ADDRESS in Render > Environment (see README).' };
+async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, username, password, credentials }) {
+  // The person doing the inviting sends the mail from their own Gmail when they have set one up (⚙️ Email & Images).
+  const cfg = emailConfig(credentials);
+  if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Add your Gmail address and Google App Password in ⚙️ Email & Images (or set EMAIL_PROVIDER, EMAIL_API_KEY and EMAIL_FROM_ADDRESS on the server).' };
   const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
   const subject = `${company} — your login password`;
   const html = `<!doctype html>
@@ -358,9 +408,15 @@ async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, userna
 }
 
 /* ------------------------------------------------------------------ the module */
-function createCrm({ pool, siteProtected, authenticate, getUsers }) {
+function createCrm({ pool, siteProtected, authenticate, getUsers, getIntegrations }) {
   let ready = false;
   const log = (...a) => console.log('[crm]', ...a);
+  // Each person sends from their own Gmail (and can use their own Cloudinary account). When they have set up nothing,
+  // the server's own GMAIL_* / CLOUDINARY_* variables are used, so the app keeps working as before.
+  const integrationsOf = userId => {
+    if (typeof getIntegrations !== 'function') return null;
+    try { return getIntegrations(String(userId || '')) || null; } catch (_) { return null; }
+  };
 
   async function tx(fn) {
     const c = await pool.connect();
@@ -736,25 +792,26 @@ function createCrm({ pool, siteProtected, authenticate, getUsers }) {
 
   /* ---------- sending ---------- */
   function emailBlocked(cfg) {
-    if (!cfg.enabled) return 'Email sending is not set up yet. Add EMAIL_PROVIDER, EMAIL_API_KEY and EMAIL_FROM_ADDRESS in Render > Environment (see README).';
+    if (!cfg.enabled) return 'Email sending is not set up yet. Open ⚙️ Email & Images and save your Gmail address with a Google App Password (or use EMAIL_PROVIDER, EMAIL_API_KEY and EMAIL_FROM_ADDRESS for Brevo / Resend on the server).';
     if (!siteProtected) return 'For safety, email sending stays off until SITE_PASSWORD is set in Render > Environment (otherwise anyone who finds the address could send email from your account).';
     return '';
   }
 
-  function buildEmailFor(q, items, cust, body, actor) {
+  function buildEmailFor(q, items, cust, body, actor, imageUrl) {
     const subjectRaw = oneLine(body.subject, 300) || oneLine(q.subject, 300) || `Quotation ${q.id}`;
     const subject = subjectRaw.replace(/\{QTNO\}/g, q.id);
     const message = body.message !== undefined ? str(body.message, 5000) : q.message;
     const terms = Array.isArray(body.terms) ? body.terms.slice(0, 15) : [];
     const r = renderEmail({
-      quotationNo: q.id, quotationDate: q.quotationDate, customerName: q.customerName, contactPerson: cust.contact_person, message, items, sender: body.sender, terms,
+      quotationNo: q.id, quotationDate: q.quotationDate, customerName: q.customerName, contactPerson: cust.contact_person, message, items, sender: body.sender, terms, imageUrl,
       validTill: isYmd(body.validTill) ? body.validTill : items.find(i => i.validTill)?.validTill || '', preparedBy: actor.name !== 'Unknown user' ? actor.name : ''
     });
     return { subject, message, ...r };
   }
 
   async function sendQuotation(id, body, ip, me) {
-    const cfg = emailConfig();
+    const own = integrationsOf(me.id); // this person's own Gmail / Cloudinary, when they have set them up
+    const cfg = emailConfig(own);
     const blocked = emailBlocked(cfg);
     if (blocked) throw new HttpError(503, blocked, { code: 'email_not_configured' });
     const actor = actorOf(me);
@@ -765,12 +822,22 @@ function createCrm({ pool, siteProtected, authenticate, getUsers }) {
     const prior = (await pool.query('SELECT * FROM crm_email_logs WHERE idempotency_key = $1', [key])).rows[0];
     if (prior) return settledResult(prior, me);
 
-    let att = null;
-    if (body.attachment) {
+    let att = null, imageUrl = '', imageWarning = '';
+    if (body.image) {
+      // The quotation picture: attached to the email, and hosted on Cloudinary so the customer (or a WhatsApp
+      // forward) can open the same image from a link. A Cloudinary failure never stops the email.
+      const b64 = String(body.image.contentBase64 || '').replace(/\s+/g, '');
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || b64.length > 11 * 1024 * 1024) throw new HttpError(400, 'The quotation image is not valid or is too large (max 8 MB).');
+      const buf = Buffer.from(b64, 'base64');
+      if (!(buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47)) throw new HttpError(400, 'The quotation image is not a PNG picture.');
+      att = { filename: oneLine(body.image.filename, 120).replace(/[^\w.\- ()]+/g, '_') || `${id}.png`, contentBase64: b64, mime: 'image/png' };
+      const up = await cloudinaryLib.uploadImage(buf, { publicId: `${id}-${Date.now()}`, mime: 'image/png', account: own && own.cloudinary });
+      if (up.ok) imageUrl = up.url; else imageWarning = up.error;
+    } else if (body.attachment) {
       const b64 = String(body.attachment.contentBase64 || '').replace(/\s+/g, '');
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || b64.length > 6 * 1024 * 1024) throw new HttpError(400, 'The PDF attachment is not valid or is too large.');
       if (Buffer.from(b64.slice(0, 16), 'base64').subarray(0, 4).toString() !== '%PDF') throw new HttpError(400, 'The attachment is not a PDF.');
-      att = { filename: oneLine(body.attachment.filename, 120).replace(/[^\w.\- ()]+/g, '_') || `${id}.pdf`, contentBase64: b64 };
+      att = { filename: oneLine(body.attachment.filename, 120).replace(/[^\w.\- ()]+/g, '_') || `${id}.pdf`, contentBase64: b64, mime: 'application/pdf' };
     }
 
     // 2) reserve the attempt (row locked so two different clicks cannot both send)
@@ -789,7 +856,7 @@ function createCrm({ pool, siteProtected, authenticate, getUsers }) {
       if (used >= cfg.maxPerHour) throw new HttpError(429, `Email limit reached (${cfg.maxPerHour} per hour). Try again later.`);
       q = (await attachDetails(db, [(await db.query(QSELECT + ' WHERE q.id = $1', [id])).rows[0]]))[0];
       items = q.items;
-      const built = buildEmailFor(q, items, cust, body, actor);
+      const built = buildEmailFor(q, items, cust, body, actor, imageUrl);
       const priorSend = Number((await db.query("SELECT COUNT(*) AS n FROM crm_email_logs WHERE quotation_id = $1 AND status = 'sent'", [id])).rows[0].n);
       mail = { id: 'EML-' + crypto.randomUUID(), kind: priorSend ? 'resend' : 'send', toEmail: cust.email, toName: cust.contact_person || cust.name, ...built };
       const ins = await db.query(
@@ -826,7 +893,7 @@ function createCrm({ pool, siteProtected, authenticate, getUsers }) {
         details: { emailId: mail.id, to: mail.toEmail, subject: mail.subject, status: finalStatus, error: res.error || '', providerMessageId: res.messageId || '', attachment: att ? att.filename : '' } });
     });
     const out = (await pool.query('SELECT * FROM crm_email_logs WHERE id = $1', [mail.id])).rows[0];
-    return { ok: finalStatus === 'sent', email: emailOut(out), quotation: await getQuotation(pool, id) };
+    return { ok: finalStatus === 'sent', email: emailOut(out), quotation: await getQuotation(pool, id), imageUrl, imageWarning };
   }
 
   async function settledResult(prior, me) {
@@ -972,8 +1039,12 @@ function createCrm({ pool, siteProtected, authenticate, getUsers }) {
     const R = p => '/api/crm' + p;
 
     app.get(R('/config'), guard(async (req, res) => {
-      const cfg = emailConfig();
-      res.json({ ok: true, customerTypes: CUSTOMER_TYPES, emailEnabled: cfg.enabled && !emailBlocked(cfg), emailBlockedReason: emailBlocked(cfg), provider: cfg.enabled ? cfg.provider : '', fromAddress: cfg.enabled ? cfg.fromAddress : '', bccConfigured: !!cfg.bcc, siteProtected: !!siteProtected, today: todayYmd() });
+      // Open route (the page asks before it knows who is signed in), so the caller is read here. Each person sees their
+      // own setup: their Gmail when they have one, otherwise whatever the server is configured with.
+      const me = typeof authenticate === 'function' ? authenticate(req) : null;
+      const own = me ? integrationsOf(me.id) : null;
+      const cfg = emailConfig(own);
+      res.json({ ok: true, customerTypes: CUSTOMER_TYPES, emailEnabled: cfg.enabled && !emailBlocked(cfg), emailBlockedReason: emailBlocked(cfg), provider: cfg.enabled ? cfg.provider : '', fromAddress: cfg.enabled ? cfg.fromAddress : '', ownGmail: !!(own && own.gmailUser), bccConfigured: !!cfg.bcc, cloudinaryEnabled: cloudinaryLib.cloudinaryConfig(own && own.cloudinary).enabled, siteProtected: !!siteProtected, today: todayYmd() });
     }, { open: true }));
     // Admin only: who owns how many customers (feeds the "Owner" filter)
     app.get(R('/owners'), guard(async (req, res) => {

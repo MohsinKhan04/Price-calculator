@@ -1,3 +1,12 @@
+# Version 3.9.11: the route maps are drawn by Google Maps
+
+- **No more "Access blocked" tiles.** The maps used OpenStreetMap's volunteer tile servers, which refused this app's requests (*403 — Access blocked*). Both maps — the full **Route & Refinery Map** and the small route map on a quote — are now drawn by **Google Maps**.
+- **Turn it on.** Add `GOOGLE_MAPS_API_KEY` in Render > Environment (Google Cloud → *Maps JavaScript API* → a browser key restricted to your site's address). The page asks the server for the key; it is never written into `index.html`.
+- **Never a dead box.** If the key is missing or refused, the map quietly falls back to the free Esri street map — same coloured pins, same solid highway line or dashed straight line.
+- No price, route, customer or quotation logic was touched.
+
+---
+
 # Version 3.9.10: two account emails that follow the first sign-in
 
 - **First sign-in.** The first time an account signs in, the person is emailed the login details they just used (Gmail / username, password, sign-in link). It leaves from the **Admin's Gmail** — the Admin who created the account when they have saved their own Gmail in ⚙️ Email & Images, otherwise any Admin who has, otherwise the server's `GMAIL_USER`.

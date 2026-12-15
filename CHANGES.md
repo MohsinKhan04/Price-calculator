@@ -1,3 +1,13 @@
+# Version 3.9.9: every person can set up their own sending Gmail (and Cloudinary) inside the app
+
+- **⚙️ Email & Images.** A new button in the header (and a panel on the User & Admin page) lets each signed-in person save their own sending Gmail address, Google App Password, and Cloudinary cloud name / API key / API secret — no server settings and no redeploy. Quotations, invites and password emails then leave from **that person's** mailbox, so customers see the salesperson's own address instead of one shared company login.
+- **Kept safe.** The App Password and the Cloudinary API secret are encrypted (AES-256-GCM, key derived from the server's own session secret) before they are stored with the account, and are never sent back to any browser: the screen only says which fields are already saved. Leaving a password or secret blank keeps the saved one. **Remove saved setup** deletes them.
+- **Nobody is blocked.** A person who has not saved anything keeps using the server's `GMAIL_USER` / `GMAIL_APP_PASSWORD` (or Brevo / Resend) and `CLOUDINARY_*` variables, exactly as before. The send screen says who the mail will come from, and the quotation image box explains when Cloudinary is not set up.
+- **The Admin can see the team's status:** each account on the User & Admin page shows **✉️ Own Gmail** or **✉️ Not set up**.
+- No price, route, customer or quotation logic was touched.
+
+---
+
 # Version 3.9.8: quotations can be sent as an image, through Gmail, and hosted on Cloudinary
 
 - **Send the quotation as a picture.** The send screen has a new box, *Attach the quotation as an image (PNG), hosted on Cloudinary*, ticked by default. The app draws the same A4 letterhead quotation as a PNG, attaches it to the email and (when Cloudinary is set up) hosts it so the customer — or anyone you forward it to on WhatsApp — can open the same image from a link. The confirmation shows the link. The PDF box is still there, now unticked by default.

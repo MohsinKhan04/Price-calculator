@@ -314,6 +314,7 @@
                 <span id="header-user-email" class="text-[10px] text-slate-400 truncate hidden xs:inline">admin@goverdhanenergy.com</span>
               </div>
             </div>
+            <button id="btn-open-integrations" type="button" class="px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-bold transition-colors" title="Your own sending Gmail &amp; Cloudinary account">⚙️</button>
             <button id="btn-open-auth-modal" type="button" class="px-2 sm:px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold transition-colors flex items-center gap-1" title="Sign In with your Gmail or Switch Account">
               <span id="btn-auth-label">Gmail Sign In</span>
             </button>
@@ -706,6 +707,59 @@
           <span>🔓</span>
           <span>Verify &amp; Switch Account</span>
         </button>
+      </form>
+    </div>
+  </div>
+  <!-- ========================================== -->
+  <!-- MY SENDING EMAIL & IMAGES MODAL (each person's own setup) -->
+  <!-- ========================================== -->
+  <div id="modal-integrations" hidden class="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="surface-card bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200 space-y-4">
+      <div class="flex items-start justify-between border-b border-slate-100 pb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-full bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600 text-sm">⚙️</div>
+          <div>
+            <h3 class="text-base font-extrabold text-slate-900 leading-tight">My Sending Email &amp; Images</h3>
+            <p class="text-xs text-slate-500">Quotations you send leave from your own Gmail. Saved for your account only.</p>
+          </div>
+        </div>
+        <button id="btn-close-integrations" type="button" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+      </div>
+
+      <div id="int-status" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">Loading…</div>
+
+      <form id="form-integrations" class="space-y-3" autocomplete="off">
+        <div class="text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Sending Gmail</div>
+        <div class="field">
+          <label class="lbl" for="int-gmail-user">Your Gmail address</label>
+          <input type="email" id="int-gmail-user" placeholder="e.g. amit@yourcompany.com" autocomplete="off">
+        </div>
+        <div class="field">
+          <label class="lbl" for="int-gmail-pass">Google App Password</label>
+          <input type="password" id="int-gmail-pass" placeholder="16 letters from Google (not your normal password)" autocomplete="new-password">
+          <div class="tiny">Google Account → Security → 2-Step Verification → App passwords.</div>
+        </div>
+
+        <div class="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 pt-2 border-t border-slate-100">Cloudinary (quotation images)</div>
+        <div class="field">
+          <label class="lbl" for="int-cloud-name">Cloud name</label>
+          <input type="text" id="int-cloud-name" placeholder="e.g. my-company" autocomplete="off">
+        </div>
+        <div class="field">
+          <label class="lbl" for="int-cloud-key">API key</label>
+          <input type="text" id="int-cloud-key" placeholder="Cloudinary API key" autocomplete="off">
+        </div>
+        <div class="field">
+          <label class="lbl" for="int-cloud-secret">API secret</label>
+          <input type="password" id="int-cloud-secret" placeholder="Cloudinary API secret" autocomplete="new-password">
+        </div>
+        <p class="tiny" style="margin:0">Leave a password or secret blank to keep the one already saved. Images are optional — the email still goes out with the picture attached.</p>
+
+        <div id="int-error" hidden class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold"></div>
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <button type="submit" id="int-save" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs">💾 Save my settings</button>
+          <button type="button" id="int-clear" class="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-xl text-xs">Remove saved setup</button>
+        </div>
       </form>
     </div>
   </div>
@@ -11025,6 +11079,41 @@ function viewSaved() {
   });
 }
 /* ================= VIEW 10: USER & ADMIN MANAGEMENT PANEL ================= */
+// ⚙️ Email & Images — each person's own sending Gmail and Cloudinary account. The server encrypts the App Password and
+// the API secret and never sends them back: this screen only shows what is already set up.
+async function loadIntegrationsPanel() {
+  const box = $("#int-status");
+  if (box) box.textContent = "Loading…";
+  try {
+    const res = await apiRequest("/api/integrations/me");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) throw new Error(data.error || "Could not load your setup.");
+    const i = data.integrations || {};
+    const s = data.server || {};
+    if ($("#int-gmail-user")) $("#int-gmail-user").value = i.gmailUser || "";
+    if ($("#int-gmail-pass")) { $("#int-gmail-pass").value = ""; $("#int-gmail-pass").placeholder = i.hasGmailPassword ? "Saved — leave blank to keep it" : "16 letters from Google (not your normal password)"; }
+    if ($("#int-cloud-name")) $("#int-cloud-name").value = i.cloudinaryCloudName || "";
+    if ($("#int-cloud-key")) $("#int-cloud-key").value = i.cloudinaryApiKey || "";
+    if ($("#int-cloud-secret")) { $("#int-cloud-secret").value = ""; $("#int-cloud-secret").placeholder = i.hasCloudinarySecret ? "Saved — leave blank to keep it" : "Cloudinary API secret"; }
+    if (box) {
+      const line = (ok, on, off) => `<div style="margin-top:3px">${ok ? "✅" : "⚪"} ${ok ? on : off}</div>`;
+      box.innerHTML = `<b>Your setup</b>`
+        + line(i.emailReady, `Quotations send from <b>${esc(i.gmailUser)}</b>`, "No sending Gmail saved yet")
+        + line(i.imagesReady, "Cloudinary image hosting is ready", "Cloudinary not saved — images still attach to the email")
+        + (!i.emailReady && s.email ? `<div class="tiny" style="margin-top:5px">Until you save yours, the shared server email account is used.</div>` : "");
+    }
+  } catch (e) {
+    if (box) box.textContent = e.message || "Could not load your setup.";
+  }
+}
+function openIntegrationsPanel() {
+  if (!S.currentUser) { toast("Sign in first to set up your sending email."); return; }
+  const m = $("#modal-integrations");
+  if (!m) return;
+  m.hidden = false;
+  loadIntegrationsPanel();
+}
+
 function viewUsersAdmin() {
   const isAdmin = S.currentUser?.role === "admin";
   if (!isAdmin) { toast("Only the Admin can manage accounts and passwords."); navigateToTab("quote"); return; }
@@ -11103,6 +11192,17 @@ function viewUsersAdmin() {
     <button type="button" class="ua-stat" data-ua-f="edit"><div class="ic">✏️</div><div><b>${approvedUsers.filter(x => x.u.role !== "admin" && x.u.canEditMaster).length}</b><span class="l">Can edit master</span></div></button>
     <button type="button" class="ua-stat" data-ua-f="blocked"><div class="ic">🚫</div><div><b>${approvedUsers.filter(x => x.u.active === false).length}</b><span class="l">Blocked</span></div></button>
     <div class="ua-stat" style="cursor:default"><div class="ic">${pendingUsers.length ? "⏳" : "✅"}</div><div><b>${pendingUsers.length}</b><span class="l">Pending</span></div></div>
+  </div>
+
+  <!-- 0. MY OWN SENDING EMAIL & CLOUDINARY -->
+  <div class="ua-panel" style="border-top:4px solid var(--accent)">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h3 class="text-sm font-extrabold flex items-center gap-2"><span>⚙️</span><span>Your sending Gmail &amp; Cloudinary</span></h3>
+        <p class="tiny" style="margin:2px 0 0">Quotations you email leave from your own address. Every team member sets up their own — nobody has to share one mailbox.</p>
+      </div>
+      <button type="button" class="btn primary" id="btn-open-integrations-from-users">⚙️ Open my setup</button>
+    </div>
   </div>
 
   <!-- 1. PENDING SIGN-UP APPROVAL QUEUE -->
@@ -11246,6 +11346,9 @@ function viewUsersAdmin() {
             <div class="ua-name">${esc(u.name || "(no name)")}
               <span class="ua-badge ${u.role === "admin" ? "admin" : u.role === "viewer" ? "viewer" : "user"}">${u.role === "admin" ? "👑 Admin" : u.role === "viewer" ? "👁️ Viewer" : "👤 Sales user"}</span>
               ${isMe ? `<span class="ua-badge you">You</span>` : ""}${u.active === false ? `<span class="ua-badge blocked">Blocked</span>` : ""}
+              ${u.integrationsPublic?.emailReady
+                ? `<span class="ua-badge" style="background:var(--accent-soft);color:var(--accent)" title="Quotations from this account send from ${esc(u.integrationsPublic.gmailUser)}">✉️ Own Gmail</span>`
+                : `<span class="ua-badge" style="background:var(--sunk);color:var(--muted)" title="No sending Gmail saved yet — quotations from this account use the shared server email">✉️ Not set up</span>`}
             </div>
             <div class="ua-mail" title="${esc(mail)}">${esc(mail)}</div>
             <div class="tiny">Username: <span class="font-mono">${esc(u.username || "—")}</span></div>
@@ -11356,6 +11459,7 @@ function viewUsersAdmin() {
   });
 
   $("#btn-open-login-from-tab")?.addEventListener("click", () => { $("#modal-auth").hidden = false; });
+  $("#btn-open-integrations-from-users")?.addEventListener("click", openIntegrationsPanel);
   $("#btn-refresh-signup-requests")?.addEventListener("click", async () => {
     await pullFromNeon(false, true);
     viewUsersAdmin();
@@ -11814,6 +11918,56 @@ async function boot() {
   $("#btn-manage-users-link")?.addEventListener("click", () => {
     $("#modal-auth").hidden = true;
     location.hash = "#admin-users";
+  });
+
+  // ⚙️ Email & Images modal (each person's own sending Gmail / Cloudinary account)
+  $("#btn-open-integrations")?.addEventListener("click", openIntegrationsPanel);
+  $("#btn-close-integrations")?.addEventListener("click", () => { $("#modal-integrations").hidden = true; });
+  $("#modal-integrations")?.addEventListener("mousedown", e => { if (e.target.id === "modal-integrations") $("#modal-integrations").hidden = true; });
+  $("#form-integrations")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    const err = $("#int-error"), btn = $("#int-save");
+    if (err) err.hidden = true;
+    if (!S.currentUser) { toast("Sign in first to save your settings."); return; }
+    if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+    try {
+      const res = await apiRequest("/api/integrations/me", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gmailUser: $("#int-gmail-user")?.value || "",
+          gmailAppPassword: $("#int-gmail-pass")?.value || "",
+          cloudinaryCloudName: $("#int-cloud-name")?.value || "",
+          cloudinaryApiKey: $("#int-cloud-key")?.value || "",
+          cloudinaryApiSecret: $("#int-cloud-secret")?.value || ""
+        }),
+        timeoutMs: 20000
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) { if (err) { err.hidden = false; err.textContent = data.error || "Could not save your settings."; } return; }
+      CRM.cfg = null; // the send screen asks for the status again next time it opens
+      await loadIntegrationsPanel();
+      toast("✅ Saved. Your quotations will go out from your own Gmail.");
+    } catch (_) {
+      if (err) { err.hidden = false; err.textContent = "Cannot reach the server. Please retry."; }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save my settings"; }
+    }
+  });
+  $("#int-clear")?.addEventListener("click", async () => {
+    if (!S.currentUser) return;
+    const err = $("#int-error");
+    if (err) err.hidden = true;
+    try {
+      const res = await apiRequest("/api/integrations/me", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clear: true }), timeoutMs: 20000 });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) { if (err) { err.hidden = false; err.textContent = data.error || "Could not remove your setup."; } return; }
+      CRM.cfg = null;
+      await loadIntegrationsPanel();
+      toast("Removed your saved setup.");
+    } catch (_) {
+      if (err) { err.hidden = false; err.textContent = "Cannot reach the server. Please retry."; }
+    }
   });
 
   // Full-Screen Security Gate Tab Switching (Sign In / Sign Up / Forgot Password)
@@ -12703,7 +12857,7 @@ async function crmOpenSendModal(opts) {
       <div class="stack" style="gap:10px"><div class="field"><label class="lbl" for="sm-subject">Subject</label><input type="text" id="sm-subject" maxlength="300" value="${esc(defSubject)}"><span class="tiny">{QTNO} becomes the quotation number.</span></div>
         <div class="field"><label class="lbl" for="sm-message">Message (shown above the rate table)</label><textarea id="sm-message" rows="6" maxlength="5000">${esc(defMessage)}</textarea></div>
         <div class="field"><label class="lbl" for="sm-remarks">Internal remarks <span class="tiny">(not sent)</span></label><input type="text" id="sm-remarks" maxlength="2000" value="${esc(isNew ? "" : q.remarks)}" ${isNew ? "" : "disabled"}></div>
-        <label class="tiny" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sm-image" checked> Attach the quotation as an image (PNG), hosted on Cloudinary</label>
+        <label class="tiny" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sm-image" checked> Attach the quotation as an image (PNG)${cfg.cloudinaryEnabled ? ", hosted on Cloudinary" : " — add Cloudinary in ⚙️ Email & Images to get a shareable link"}</label>
         <label class="tiny" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sm-attach"> Attach the PDF quotation (letterhead) to the email</label></div>
       <div><span class="lbl">Preview — exactly what the customer receives</span><iframe class="crm-prev" id="sm-prev" sandbox="" title="Email preview"></iframe></div></div>`,
     footer: `<span class="tiny" id="sm-foot" style="margin-right:auto"></span>${isNew ? `<button type="button" class="btn" id="sm-draft" ${S.canQuote ? "" : "disabled"}>Save as draft</button>` : ""}<button type="button" class="btn" id="sm-pdf">📄 PDF preview</button><button type="button" class="btn" id="sm-cancel">Cancel</button><button type="button" class="btn primary" id="sm-send">✉ Send…</button>`,
@@ -12726,7 +12880,7 @@ async function crmOpenSendModal(opts) {
     const b = el("#sm-send"); b.disabled = !canSend(); b.textContent = st.armed ? "✉ Click again to CONFIRM & send now" : st.busy ? "Sending…" : sendLabel();
     b.style.background = st.armed ? "var(--up)" : ""; b.style.borderColor = st.armed ? "var(--up)" : "";
     const d = el("#sm-draft"); if (d) d.disabled = !S.canQuote || st.busy || st.done || !!st.quotation;
-    el("#sm-foot").textContent = !cfg.emailEnabled ? "Email sending is not set up on the server" : !crmOk(cust.email) ? "Customer has no valid email" : st.armed ? `Will send to ${cust.email}` : "";
+    el("#sm-foot").textContent = !cfg.emailEnabled ? "Set up your sending Gmail in ⚙️ Email & Images first" : !crmOk(cust.email) ? "Customer has no valid email" : st.armed ? `Will send to ${cust.email}${cfg.ownGmail ? " from " + cfg.fromAddress : ""}` : "";
   };
   const preview = () => {
     clearTimeout(st.prevTimer);

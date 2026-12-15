@@ -102,10 +102,30 @@ function identify(auth, token, users) {
   return isLoginAllowed(u) ? identityOf(u) : null;
 }
 
-const stripSecrets = u => { const { password, requestedNewPassword, ...rest } = u || {}; return rest; };
+// A person's own sending Gmail and Cloudinary credentials are saved with the account, but the secrets inside them never
+// leave the server: a browser only learns which fields are already set up (so the screen can say "saved").
+const publicIntegrations = i => {
+  if (!i || typeof i !== 'object') return null;
+  return {
+    gmailUser: clean(i.gmailUser, 200),
+    hasGmailPassword: !!i.gmailAppPassword,
+    cloudinaryCloudName: clean(i.cloudinaryCloudName, 120),
+    cloudinaryApiKey: clean(i.cloudinaryApiKey, 120),
+    hasCloudinarySecret: !!i.cloudinaryApiSecret,
+    emailReady: !!(i.gmailUser && i.gmailAppPassword),
+    imagesReady: !!(i.cloudinaryCloudName && i.cloudinaryApiKey && i.cloudinaryApiSecret),
+    updatedAt: clean(i.updatedAt, 40)
+  };
+};
+const stripIntegrations = u => {
+  if (!u || typeof u !== 'object') return u;
+  const { integrations, ...rest } = u;
+  return integrations ? { ...rest, integrationsPublic: publicIntegrations(integrations) } : rest;
+};
+const stripSecrets = u => { const { password, requestedNewPassword, ...rest } = u || {}; return stripIntegrations(rest); };
 // Even the Admin's own browser never needs a password hash: an Admin approves a reset by moving the pending hash into
 // the account, which works without ever seeing the stored password.
-const stripPassword = u => { const { password, ...rest } = u || {}; return rest; };
+const stripPassword = u => { const { password, ...rest } = u || {}; return stripIntegrations(rest); };
 
 /* ------------------------------------------------------------- legacy shared lists: quotes and quote logs */
 const ownsQuote = (q, me) => !!me && !!q && String(q.by || '') === me.id;

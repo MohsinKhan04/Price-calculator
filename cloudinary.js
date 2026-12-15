@@ -5,10 +5,13 @@
 const crypto = require('crypto');
 const https = require('https');
 
-function cloudinaryConfig() {
-  const cloud = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
-  const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
-  const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
+// `account` (optional) is the signed-in person's own Cloudinary account, saved in the app. When they have one it is used;
+// otherwise the server's CLOUDINARY_* variables are.
+function cloudinaryConfig(account) {
+  const own = account && typeof account === 'object' ? account : null;
+  const cloud = (own ? own.cloud : process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+  const apiKey = (own ? own.apiKey : process.env.CLOUDINARY_API_KEY || '').trim();
+  const apiSecret = (own ? own.apiSecret : process.env.CLOUDINARY_API_SECRET || '').trim();
   const folder = (process.env.CLOUDINARY_FOLDER || 'quotations').trim();
   const timeoutMs = Number(process.env.CLOUDINARY_TIMEOUT_MS) > 0 ? Number(process.env.CLOUDINARY_TIMEOUT_MS) : 20000;
   return { cloud, apiKey, apiSecret, folder, timeoutMs, enabled: !!cloud && !!apiKey && !!apiSecret };
@@ -34,9 +37,9 @@ function postMultipart(host, path, boundary, body, timeoutMs) {
 
 // Uploads a PNG/JPEG buffer and resolves { ok, url, publicId, error }. A failure never throws: the caller decides
 // whether the quotation still goes out without the link.
-async function uploadImage(buffer, { publicId = '', folder = '', mime = 'image/png' } = {}) {
-  const cfg = cloudinaryConfig();
-  if (!cfg.enabled) return { ok: false, error: 'Cloudinary is not set up yet. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET in Render > Environment.' };
+async function uploadImage(buffer, { publicId = '', folder = '', mime = 'image/png', account = null } = {}) {
+  const cfg = cloudinaryConfig(account);
+  if (!cfg.enabled) return { ok: false, error: 'Cloudinary is not set up yet. Add your Cloudinary cloud name, API key and API secret in ⚙️ Email & Images (or CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET on the server).' };
   if (!buffer || !buffer.length) return { ok: false, error: 'The image was empty.' };
 
   const timestamp = Math.floor(Date.now() / 1000);

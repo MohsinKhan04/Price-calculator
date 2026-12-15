@@ -47,7 +47,23 @@ New menu group **Customers & Quotations**: Customer Master, Create & Email Quota
 
 **Needs:** the Neon database (`DATABASE_URL`). The new tables are created automatically on the first start; you do not run any SQL. Without the database the old app works as before and the new screens say "needs the database".
 
-### Turn on sending email (3 steps)
+### Each person's own sending Gmail (inside the app — recommended)
+
+Every signed-in person opens **⚙️ Email & Images** (the ⚙️ button in the header, or the panel at the top of the User & Admin page) and saves their own setup:
+
+| Field | What it is |
+|---|---|
+| Your Gmail address | the address that person's quotations should come from |
+| Google App Password | 16 letters from Google (Security → 2-Step Verification → App passwords). The normal password will not work |
+| Cloud name / API key / API secret | optional — that person's Cloudinary account, for the quotation image link |
+
+So each salesperson emails from **their own** mailbox and the customer sees that person's address, instead of everybody sharing one company login. The App Password and the Cloudinary secret are encrypted before they are stored (AES-256-GCM, with a key derived from `SESSION_SECRET`, or from the database address when that is not set) and are never sent back to any browser — the screen only reports which fields are saved. Leave a password or secret blank to keep the one already saved.
+
+- The User & Admin page shows **✉️ Own Gmail** on each account that has saved one and **✉️ Not set up** on the rest, so the Admin can see who still has to do it.
+- A person who has not saved one falls back to the server's `GMAIL_USER` / `GMAIL_APP_PASSWORD` (or Brevo / Resend), so nothing breaks while the team is being set up. Invite and password emails go out from the Admin's own Gmail when they have saved one.
+- **Remove saved setup** puts that person back on the shared server account.
+
+### Turn on the shared sending account (optional, used as the fallback)
 
 Sending is **off** until all of this is set, so nothing can be emailed by accident.
 

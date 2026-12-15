@@ -1,3 +1,11 @@
+# Version 3.9.10: two account emails that follow the first sign-in
+
+- **First sign-in.** The first time an account signs in, the person is emailed the login details they just used (Gmail / username, password, sign-in link). It leaves from the **Admin's Gmail** — the Admin who created the account when they have saved their own Gmail in ⚙️ Email & Images, otherwise any Admin who has, otherwise the server's `GMAIL_USER`.
+- **A later sign-in.** Once that person has saved their **own** Gmail in ⚙️ Email & Images, their next sign-in sends a one-time *"please change your password"* note **from their own mailbox**. It carries no password — only the reminder and how to change it (sign-in page → Forgot password, or ask the Admin). It is sent once per account, not on every sign-in.
+- **Sign-in is never held up.** Both emails are sent after the page has been answered, and a missing mailbox only writes a line to the server log. No price, route, customer, quotation or permission logic was touched.
+
+---
+
 # Version 3.9.9: every person can set up their own sending Gmail (and Cloudinary) inside the app
 
 - **⚙️ Email & Images.** A new button in the header (and a panel on the User & Admin page) lets each signed-in person save their own sending Gmail address, Google App Password, and Cloudinary cloud name / API key / API secret — no server settings and no redeploy. Quotations, invites and password emails then leave from **that person's** mailbox, so customers see the salesperson's own address instead of one shared company login.

@@ -198,6 +198,61 @@ function startCrm() {
 }
 process.on('unhandledRejection', err => console.error('Unhandled rejection (ignored):', err && err.message ? err.message : err));
 
+// Which mailbox an account notice leaves from: the Admin who created the account when they have saved their own Gmail
+// (⚙️ Email & Images), otherwise any Admin who has, otherwise the server's own GMAIL_* settings (used by crm.js).
+function adminMailCreds(preferredAdminId) {
+  const users = Array.isArray(memoryStore.users) ? memoryStore.users : [];
+  const admins = users.filter(u => u && u.role === 'admin' && u.active !== false && u.status !== 'rejected');
+  const preferred = preferredAdminId ? admins.find(u => String(u.id) === String(preferredAdminId)) : null;
+  for (const a of (preferred ? [preferred, ...admins.filter(x => x !== preferred)] : admins)) {
+    const c = integrationCreds(a.id);
+    if (c && c.gmailUser) return c;
+  }
+  return null;
+}
+
+// Saves sign-in bookkeeping on the account (first sign-in, which notices have gone out). Never throws into the caller.
+async function markSignIn(userId, patch) {
+  if (!Array.isArray(memoryStore.users)) return;
+  await serialize(async () => {
+    const list = memoryStore.users.map(u => (u && String(u.id) === String(userId)) ? { ...u, ...patch } : u);
+    const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
+    if (pool) await persistToDb([['users', list]], metaObj);
+    memoryStore.users = list; memoryStore._meta = metaObj;
+    latestServerMs = Math.max(latestServerMs, Date.now());
+  });
+  broadcastSyncEvent({ key: 'users' });
+}
+
+// The two account emails tied to signing in. Both run after the page has been answered, so a slow or missing mailbox can
+// never hold up a sign-in, and a failure is only logged.
+//  • the very first sign-in ever: the login details they just used, from the Admin's Gmail;
+//  • later, once they have saved their own Gmail: a one-time "change your password" note from their own mailbox.
+async function sendSignInNotices({ account, firstSignIn, typedPassword, req }) {
+  try {
+    if (!account.email) return;
+    const settings = memoryStore.settings || {};
+    const base = {
+      toEmail: account.email, toName: account.name, companyName: settings.companyName,
+      loginUrl: `${req.protocol}://${req.get('host')}/`, username: account.username || account.email
+    };
+    if (firstSignIn) {
+      const r = await crmLib.sendLoginNotice({ ...base, kind: 'first', password: typedPassword, credentials: adminMailCreds(account.invitedBy) });
+      if (r.ok) await markSignIn(account.id, { passwordMailSentAt: new Date().toISOString() });
+      else console.warn('First sign-in email was not sent:', r.error);
+      return;
+    }
+    if (account.changePasswordMailSentAt) return;
+    const own = integrationCreds(account.id); // nothing to send from until they have saved their own Gmail
+    if (!own || !own.gmailUser) return;
+    const r = await crmLib.sendLoginNotice({ ...base, kind: 'change', credentials: own });
+    if (r.ok) await markSignIn(account.id, { changePasswordMailSentAt: new Date().toISOString() });
+    else console.warn('Change-password email was not sent:', r.error);
+  } catch (e) {
+    console.error('Sign-in email failed:', e.message);
+  }
+}
+
 // While the database is still waking up (or unreachable), the API answers 503 instead of an empty store,
 // so no browser can mistake "not loaded yet" for "empty" and re-seed over real data.
 function requireDb(req, res, next) {
@@ -585,8 +640,12 @@ app.post('/api/auth/login', requireDb, async (req, res) => {
       }
     }
     const { password: _, requestedNewPassword: __, ...safeUser } = found;
+    const firstSignIn = !found.firstLoginAt; // the account has never been signed in to before
     // the token is the person's proof of identity for every later request (see auth.js)
     res.json({ success: true, user: safeUser, token: auth.sign(found.id) });
+    // After the answer, so neither the database write nor a slow mailbox can hold up or break a sign-in
+    if (firstSignIn) markSignIn(found.id, { firstLoginAt: new Date().toISOString() }).catch(e => console.error('Could not record the first sign-in:', e.message));
+    sendSignInNotices({ account: found, firstSignIn, typedPassword: password, req });
   } catch (err) {
     console.error('Error in POST /api/auth/login:', err.message);
     res.status(500).json({ success: false, error: 'Server error' });
@@ -677,7 +736,7 @@ app.post('/api/auth/users/invite', requireDb, async (req, res) => {
       const now = Date.now();
       let u = list.find(x => String(x.email || '').toLowerCase() === email || String(x.username || '').toLowerCase() === email);
       if (!u) {
-        u = { id: 'u_' + crypto.randomUUID(), username: email.split('@')[0], email, name, role, canEditMaster: role === 'admin' ? true : (body.canEditMaster === undefined ? role !== 'viewer' : !!body.canEditMaster), canQuote: true, active: true, status: 'approved', createdAt: new Date().toISOString(), updatedAtMs: now };
+        u = { id: 'u_' + crypto.randomUUID(), username: email.split('@')[0], email, name, role, canEditMaster: role === 'admin' ? true : (body.canEditMaster === undefined ? role !== 'viewer' : !!body.canEditMaster), canQuote: true, active: true, status: 'approved', invitedBy: me.id, createdAt: new Date().toISOString(), updatedAtMs: now };
         list.push(u);
       } else {
         u.name = name; u.email = email; u.role = role;

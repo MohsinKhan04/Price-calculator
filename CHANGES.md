@@ -1,3 +1,11 @@
+# Version 3.9.8: one name per person, change-your-own-password, and a phone-fit pass
+
+- **Name shown once.** The account cards and the *Edit details* form no longer show a second "Username". The Gmail is the sign-in name; an older separate username keeps working and is left alone, unless it was only a copy of the old Gmail (then it follows the corrected Gmail).
+- **Change my password.** Anybody signed in can open *Account / Gmail Sign In* → **🔑 Change my password**, type the current password, the new one twice, and save. The current password is checked first (8 wrong tries lock it for 15 minutes), the new one is stored only as a salted hash, and nobody is signed out. New endpoint `POST /api/auth/password/change` in `server.js`. The Admin's *Set password* for others is unchanged.
+- **Phone fit.** Checked all 16 screens at 360 px and 390 px wide: no screen is wider than the phone any more. The company logo no longer overlaps the sign-in badge (the long company name is hidden on phones to make room), buttons and boxes are larger to tap, input boxes use 16 px text so iPhones do not zoom in when you tap one, wide tables scroll inside their own box, and dialogs scroll when taller than the screen.
+
+---
+
 # Version 3.9.7: User & Admin tab redesigned, and a wrong Gmail or name can now be corrected
 
 - **Fixed:** correcting a person's Gmail (or name or username) did nothing. The server recognised an account by its Gmail, so a corrected address looked like a new person and the old wrong one was kept (or came back as a duplicate). Accounts are now matched by their id, so the correction replaces the old details. The password, access level and quotations stay with the account, and the person signs in with the new Gmail and the same password.
@@ -400,6 +408,9 @@ Checked again after the changes: 133 server checks, 107 + 19 + 25 browser checks
 # Version 3: Customer Master, emailed quotations, quotation history and rate analysis
 
 New code is kept apart from the old code: one new file (`crm.js`), six new database tables (all start with `crm_`), and small additions to `server.js` and `index.html`. Nothing was removed or rewritten.
+
+## 3.9.9
+- Edit-account dialog redesigned: avatar header, icon fields, live "will sign in with …" hint, close button. Only Full name and Gmail are shown (no Username).
 
 ## What you get
 

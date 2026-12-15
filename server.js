@@ -648,6 +648,51 @@ app.post('/api/auth/users/invite', requireDb, async (req, res) => {
   }
 });
 
+// Anybody who is signed in can change their OWN password. They must type the current one first, so a borrowed, unlocked screen
+// cannot be used to take over the account. Only the salted hash is stored; the sign-in ticket stays valid (nobody is signed out).
+const pwChangeFailures = new Map(); // user id -> { n, first, until }
+app.post('/api/auth/password/change', requireDb, async (req, res) => {
+  try {
+    const me = meOf(req);
+    if (!me) return res.status(401).json({ success: false, error: 'Please sign in again.' });
+    const rec = pwChangeFailures.get(me.id);
+    if (rec && rec.until > Date.now()) return res.status(429).json({ success: false, error: 'Too many wrong passwords. Please try again in a few minutes.' });
+    const cur = String((req.body || {}).currentPassword || '');
+    const next = String((req.body || {}).newPassword || '').trim();
+    if (next.length < 4) return res.status(400).json({ success: false, error: 'New password must be at least 4 characters.' });
+    if (next === cur) return res.status(400).json({ success: false, error: 'Choose a password different from the current one.' });
+    let result = 'missing';
+    await serialize(async () => {
+      const list = Array.isArray(memoryStore.users) ? memoryStore.users.map(u => ({ ...u })) : [];
+      const u = list.find(x => x && String(x.id) === String(me.id));
+      if (!u) return;
+      if (!authLib.verifyPassword(u.password, cur)) { result = 'wrong'; return; }
+      u.password = authLib.hashPassword(next);
+      u.updatedAtMs = Date.now();
+      delete u.resetRequested; delete u.requestedNewPassword; delete u.resetRequestedAt;
+      const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
+      if (pool) await persistToDb([['users', list]], metaObj);
+      memoryStore.users = list; memoryStore._meta = metaObj;
+      latestServerMs = Math.max(latestServerMs, Date.now());
+      result = 'ok';
+    });
+    if (result === 'wrong') {
+      const now = Date.now();
+      const r = rec && now - rec.first < 15 * 60 * 1000 ? rec : { n: 0, first: now, until: 0 };
+      r.n += 1; if (r.n >= 8) r.until = now + 15 * 60 * 1000;
+      pruneMap(pwChangeFailures); pwChangeFailures.set(me.id, r);
+      return res.status(401).json({ success: false, error: 'The current password is not correct.' });
+    }
+    if (result !== 'ok') return res.status(404).json({ success: false, error: 'Your account was not found. Please sign in again.' });
+    pwChangeFailures.delete(me.id);
+    broadcastSyncEvent({ key: 'users' });
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Error in POST /api/auth/password/change:', err.message);
+    res.status(500).json({ success: false, error: 'Server error, please retry.' });
+  }
+});
+
 // An Admin sets a new password for any account, their own included. The Admin either types the password or leaves it empty,
 // in which case one is generated and emailed to the account's Gmail. Only the salted hash is stored, exactly as on invite.
 // Sign-in tickets are not touched, so nobody (the Admin included) is signed out by this.

@@ -188,6 +188,21 @@
       h2 { font-size: 18px; }
       .toolbar .field { min-width: 100%; max-width: none; }
     }
+    /* ===== Phone fit (v3.9.8): nothing may push the page sideways; the logo keeps inside its box ===== */
+    #company-logo-img { display: block; height: auto; width: auto; max-height: 34px; max-width: 120px; object-fit: contain; }
+    @media (max-width: 640px) {
+      #logo-trigger-box { padding: 3px 6px; max-width: 96px; }
+      #company-logo-img { max-height: 28px; max-width: 80px; }
+      #brand-name-trigger { display: none; }
+      .mhead, .mtabs, .sechead, .panel, .stack, .toolbar { min-width: 0; max-width: 100%; }
+      #view { min-width: 0; max-width: 100%; overflow-x: clip; }
+      #view img, #view canvas, #view video { max-width: 100%; height: auto; }
+      #view table { max-width: 100%; }
+      .tw { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      .btn { min-height: 38px; }
+      .modal-card, .ua-dlg { max-height: 92vh; overflow-y: auto; }
+      input, select, textarea { font-size: 16px; }   /* stops the phone zooming in when a box is tapped */
+    }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     .mtabs a { display: grid; gap: 2px; text-decoration: none; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; border-bottom: 3px solid var(--line); transition: all 0.15s ease; }
@@ -689,6 +704,21 @@
           <button id="btn-modal-signout" type="button" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold">🚪 Sign Out</button>
         </div>
       </div>
+
+      <!-- Change my own password -->
+      <details id="mypw-box" class="rounded-xl border border-slate-200 bg-white" style="padding:0">
+        <summary style="cursor:pointer;padding:11px 14px;font-weight:800;font-size:13px;list-style:none;display:flex;align-items:center;justify-content:space-between">
+          <span>🔑 Change my password</span><span class="tiny" style="font-weight:600">tap to open</span>
+        </summary>
+        <form id="form-mypw" autocomplete="off" style="padding:0 14px 14px;display:grid;gap:10px">
+          <div class="field"><label class="lbl" for="mypw-cur">Current password</label><input type="password" id="mypw-cur" autocomplete="current-password" required></div>
+          <div class="field"><label class="lbl" for="mypw-new">New password (at least 4 characters)</label><input type="password" id="mypw-new" autocomplete="new-password" required minlength="4"></div>
+          <div class="field"><label class="lbl" for="mypw-new2">Type the new password again</label><input type="password" id="mypw-new2" autocomplete="new-password" required></div>
+          <label class="tiny" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="mypw-show"> Show passwords</label>
+          <div id="mypw-msg" class="text-xs font-bold" style="min-height:16px"></div>
+          <button type="submit" class="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs" id="mypw-save">Save new password</button>
+        </form>
+      </details>
 
       <!-- Switch to Another Approved Account (Requires Password) -->
       <form id="form-gmail-login" class="space-y-3.5">
@@ -11003,7 +11033,20 @@ function viewUsersAdmin() {
     .ua-invite input,.ua-invite select{width:100%}
     .ua-modal{position:fixed;inset:0;z-index:80;background:rgba(2,6,23,.6);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px;animation:uaFade .15s}
     .ua-dlg{width:100%;max-width:460px;background:var(--surface);color:var(--ink);border-radius:20px;padding:22px;box-shadow:0 30px 70px -20px rgba(0,0,0,.55);animation:uaPop .18s}
-    .ua-dlg h3{margin:0 0 2px;font-size:18px;font-weight:800}
+    .ua-dlg h3{margin:0;font-size:18px;font-weight:800}
+    .ue-head{display:flex;align-items:center;gap:14px;margin-bottom:6px}
+    .ue-av{flex:none;width:52px;height:52px;border-radius:16px;display:grid;place-items:center;color:#fff;font-weight:800;font-size:18px;font-family:var(--f-display);background:linear-gradient(135deg,var(--accent),#7c3aed);box-shadow:0 8px 18px -8px var(--accent)}
+    .ue-x{margin-left:auto;align-self:flex-start;border:0;background:var(--sunk);color:var(--muted);width:30px;height:30px;border-radius:50%;cursor:pointer;font-size:13px}
+    .ue-x:hover{background:var(--line);color:var(--ink)}
+    .ue-field{margin-top:14px}
+    .ue-field label{margin:0 0 6px}
+    .ue-box{display:flex;align-items:center;gap:8px;border:1.5px solid var(--line);border-radius:12px;background:var(--sunk);padding:0 12px;transition:border-color .15s,box-shadow .15s}
+    .ue-box:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);background:var(--surface)}
+    .ue-box input{border:0!important;background:transparent!important;outline:none!important;box-shadow:none!important;padding:12px 0!important}
+    .ue-hint{font-size:12px;font-weight:700;margin-top:6px;min-height:16px}
+    .ue-note{margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--accent-soft);color:var(--ink);font-size:12.5px}
+    .ue-foot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+    .ue-foot .btn{padding:10px 18px}
     .ua-dlg label{display:block;font-size:11.5px;font-weight:800;color:var(--muted);margin:14px 0 5px;text-transform:uppercase;letter-spacing:.04em}
     .ua-dlg input,.ua-invite input[type=email]{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--sunk);color:var(--ink);font-size:13px}
     .ua-dlg input:focus,.ua-invite input[type=email]:focus{outline:2px solid var(--accent);outline-offset:0}
@@ -11163,7 +11206,6 @@ function viewUsersAdmin() {
               ${isMe ? `<span class="ua-badge you">You</span>` : ""}${u.active === false ? `<span class="ua-badge blocked">Blocked</span>` : ""}
             </div>
             <div class="ua-mail" title="${esc(mail)}">${esc(mail)}</div>
-            <div class="tiny">Username: <span class="font-mono">${esc(u.username || "—")}</span></div>
           </div>
         </div>
         <div class="ua-perms">
@@ -11225,13 +11267,19 @@ function viewUsersAdmin() {
     wrap.className = "ua-modal";
     wrap.innerHTML = `
       <form class="ua-dlg" autocomplete="off" novalidate>
-        <h3>✏️ Edit account details</h3>
-        <p class="tiny" style="margin:0">Fix a wrong name or Gmail here. The password, access level and all saved quotations stay exactly as they are.</p>
-        <label for="ue-name">Full name</label><input id="ue-name" type="text" value="${esc(u.name || "")}" required>
-        <label for="ue-mail">Gmail address</label><input id="ue-mail" type="email" class="font-mono" value="${esc(u.email || "")}" required>
-        <label for="ue-user">Username</label><input id="ue-user" type="text" class="font-mono" value="${esc(u.username || "")}">
+        <div class="ue-head">
+          <div class="ue-av" id="ue-av"></div>
+          <div style="min-width:0"><h3>Edit account details</h3><div class="tiny" style="margin-top:2px">${u.role === "admin" ? "👑 Admin" : u.role === "viewer" ? "👁️ Viewer" : "👤 Sales user"}</div></div>
+          <button type="button" class="ue-x" id="ue-close" aria-label="Close">✕</button>
+        </div>
+        <div class="ue-field"><label for="ue-name">Full name</label>
+          <div class="ue-box"><span>👤</span><input id="ue-name" type="text" value="${esc(u.name || "")}" placeholder="e.g. Amit Verma" required></div></div>
+        <div class="ue-field"><label for="ue-mail">Gmail address</label>
+          <div class="ue-box"><span>✉️</span><input id="ue-mail" type="email" class="font-mono" value="${esc(u.email || "")}" placeholder="name@gmail.com" required></div>
+          <div class="ue-hint" id="ue-hint"></div></div>
+        <div class="ue-note">🔒 Password, access level and saved quotations stay exactly as they are.</div>
         <div class="ua-err" id="ue-err"></div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+        <div class="ue-foot">
           <button type="button" class="btn" id="ue-cancel">Cancel</button>
           <button type="submit" class="btn primary" id="ue-save">Save changes</button>
         </div>
@@ -11241,22 +11289,32 @@ function viewUsersAdmin() {
     wrap.addEventListener("mousedown", ev => { if (ev.target === wrap) close(); });
     wrap.addEventListener("keydown", ev => { if (ev.key === "Escape") close(); });
     wrap.querySelector("#ue-cancel").onclick = close;
+    wrap.querySelector("#ue-close").onclick = close;
+    const paint = () => {
+      const nm = wrap.querySelector("#ue-name").value.trim(), em = wrap.querySelector("#ue-mail").value.trim().toLowerCase();
+      wrap.querySelector("#ue-av").textContent = (nm || "?").split(/\s+/).slice(0, 2).map(w => w[0] || "").join("").toUpperCase() || "?";
+      const changed = em && em !== String(u.email || "").toLowerCase();
+      wrap.querySelector("#ue-hint").textContent = em ? (changed ? "They will sign in with " + em + " from now on." : "This is the Gmail they sign in with.") : "";
+      wrap.querySelector("#ue-hint").style.color = changed ? "var(--accent)" : "var(--muted)";
+    };
+    wrap.querySelector("#ue-name").addEventListener("input", paint); wrap.querySelector("#ue-mail").addEventListener("input", paint); paint();
     wrap.querySelector("#ue-name").focus();
     wrap.querySelector("form").onsubmit = async ev => {
       ev.preventDefault();
       const err = m => { wrap.querySelector("#ue-err").textContent = m; };
       const name = wrap.querySelector("#ue-name").value.trim();
       const email = wrap.querySelector("#ue-mail").value.trim().toLowerCase();
-      let username = wrap.querySelector("#ue-user").value.trim();
       if (!name) return err("Enter the person's name.");
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return err("That Gmail address does not look right.");
-      if (!username) username = email;
-      const clash = S.users.find((o, j) => j !== idx && (String(o.email || "").toLowerCase() === email || String(o.username || "").toLowerCase() === username.toLowerCase() || String(o.username || "").toLowerCase() === email || String(o.email || "").toLowerCase() === username.toLowerCase()));
+      const clash = S.users.find((o, j) => j !== idx && (String(o.email || "").toLowerCase() === email || String(o.username || "").toLowerCase() === email));
       if (clash) return err(`“${clash.name || clash.email}” already uses that Gmail or username.`);
       const oldMail = String(u.email || "").toLowerCase();
-      if (name === u.name && email === oldMail && username === u.username) { close(); return; }
+      if (name === u.name && email === oldMail) { close(); return; }
       const save = wrap.querySelector("#ue-save"); save.disabled = true; save.textContent = "Saving…";
-      u.name = name; u.email = email; u.username = username;
+      // The Gmail is the sign-in name. A separate username is kept as it was, unless it was only a copy of the old Gmail.
+      const oldUser = String(u.username || "").toLowerCase();
+      u.name = name; u.email = email;
+      if (!oldUser || oldUser === oldMail) u.username = email;
       u.updatedAtMs = Date.now();
       markLocalMutation();
       saveLocal("users", S.users);
@@ -11724,6 +11782,32 @@ async function boot() {
 
   // Auth Modal Wiring
   $("#btn-open-auth-modal")?.addEventListener("click", () => { $("#modal-auth").hidden = false; });
+  if (!window.__mypwBound) {
+    window.__mypwBound = true;
+    document.addEventListener("submit", async ev => {
+      if (ev.target.id !== "form-mypw") return;
+      ev.preventDefault();
+      const msg = document.getElementById("mypw-msg"), btn = document.getElementById("mypw-save");
+      const say = (m, good) => { msg.textContent = m; msg.style.color = good ? "#059669" : "#e11d48"; };
+      const cur = document.getElementById("mypw-cur").value, n1 = document.getElementById("mypw-new").value, n2 = document.getElementById("mypw-new2").value;
+      if (!S.currentUser) return say("Please sign in first.");
+      if (n1.trim().length < 4) return say("The new password needs at least 4 characters.");
+      if (n1 !== n2) return say("The two new passwords are not the same.");
+      if (n1 === cur) return say("Choose a password different from the current one.");
+      btn.disabled = true; btn.textContent = "Saving…";
+      try {
+        const res = await apiRequest("/api/auth/password/change", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ currentPassword: cur, newPassword: n1.trim() }), timeoutMs: 40000 });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) say(data.error || "Could not change the password. Please retry.");
+        else { say("✅ Password changed. Use the new one next time you sign in.", true); ev.target.reset(); toast("✅ Your password was changed."); }
+      } catch (e) { say("Cannot reach the server. Please retry."); }
+      btn.disabled = false; btn.textContent = "Save new password";
+    });
+    document.addEventListener("change", ev => {
+      if (ev.target.id !== "mypw-show") return;
+      ["mypw-cur", "mypw-new", "mypw-new2"].forEach(id => { const el = document.getElementById(id); if (el) el.type = ev.target.checked ? "text" : "password"; });
+    });
+  }
   $("#btn-banner-switch-admin")?.addEventListener("click", () => { $("#modal-auth").hidden = false; });
   $("#btn-close-auth-modal")?.addEventListener("click", () => { $("#modal-auth").hidden = true; });
   $("#btn-manage-users-link")?.addEventListener("click", () => {

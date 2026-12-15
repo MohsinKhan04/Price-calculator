@@ -6091,6 +6091,7 @@ function viewTransporters() {
         <div class="text-xs text-slate-500">Select a Transporter, then manage its fleet, the <b>Products</b> it carries (e.g. MTO, C9, LDO) and its <b>Origin → Delivery Sub-Locations</b> with rates.</div>
       </div>
       <div class="flex flex-wrap gap-2">
+        ${S.currentUser?.role === "admin" && T.length ? `<button type="button" id="clear-tr-cap" class="btn small" title="Blank every tanker capacity (and a plain '20 KL Tanker' type name) so they can be typed in fresh. Nothing else changes.">🧹 Clear all tanker capacities</button>` : ""}
         ${S.currentUser?.role === "admin" && T.length ? `<button type="button" id="del-all-transporters" class="btn small danger">🗑️ Delete All (${T.length})</button>` : ""}
         ${canEdit ? `<label class="btn small" for="up-step-transporters" style="cursor:pointer">⬆ Upload Transporters (.xlsx)</label><input type="file" id="up-step-transporters" accept=".xlsx,.xlsm,.xlsb,.xls,.ods,.csv,.tsv,.txt,.pdf,.png,.jpg,.jpeg,.webp,.bmp,.gif" hidden>` : `<span class="badge badge-gray">🔒 View-Only</span>`}
       </div>
@@ -6673,6 +6674,21 @@ function viewTransporters() {
     viewTransporters();
   });
 
+  const ctc = document.getElementById("clear-tr-cap");
+  if (ctc) ctc.onclick = () => {
+    if (S.currentUser?.role !== "admin") return;
+    if (!ctc.dataset.armed) { ctc.dataset.armed = "1"; ctc.textContent = "⚠️ Confirm: blank every capacity?"; return; }
+    let n = 0;
+    (S.transporters?.list || []).forEach(tr => (tr.vehicles || []).forEach(v => {
+      if (v.capacity != null && v.capacity !== "") n++;
+      v.capacity = null;
+      if (GENERIC_TANKER.test(String(v.category || ""))) v.category = "";   // a custom name such as "Insulated" is kept
+    }));
+    saveLocal("transporters", S.transporters);
+    saveT(0);
+    viewTransporters();
+    toast(`🧹 Cleared ${n} tanker capacit${n === 1 ? "y" : "ies"}. Type the real ones in each transporter's Manage panel.`);
+  };
   const dat = document.getElementById("del-all-transporters");
   if (dat) dat.onclick = async () => {
     if (!canEdit) return;

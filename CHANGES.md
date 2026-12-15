@@ -1,3 +1,10 @@
+# Version 3.9.6: start-fresh buttons for tanker capacities
+
+- **🧹 Clear all tanker capacities** (Master File → Transporters, Admin only, asks twice): blanks every tanker capacity and any plain "NN KL/MT ..." type name, so the real numbers can be typed in again. Names that are not a plain size (such as "Insulated"), phone numbers, products, origins and rates are not touched. A capacity typed afterwards is saved at once and its plain name follows it ("24" becomes "24 KL Tanker").
+- Clearing refinery rates uses the existing **Delete All** button on Master File → Refinery rates (Admin only, asks twice). It empties every price revision and leaves refineries, products, transporters and transport rates as they are; checked that it stays empty after a reload.
+
+---
+
 # Version 3.9.5: tanker labels follow the real capacity, and only the Admin can touch accounts
 
 **Tanker capacity.** A transporter card showed the tanker's *name* (for example "20 KL Tanker"), which could disagree with its saved capacity, and every new tanker was given 20 KL without being asked. Now the card shows the real capacity when the name is a plain "NN KL/MT Tanker" that disagrees with it (a custom name such as "Insulated" is kept), editing the capacity updates such a plain name, and a new transporter or tanker starts with no capacity instead of 20. Saved capacities are never changed by the app.

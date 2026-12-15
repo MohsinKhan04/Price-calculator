@@ -3423,8 +3423,67 @@ function calcRoadDistanceKm(fromTown, toTown) {
   return Math.max(10, Math.round(straightKm * 1.24));
 }
 
+/* ===== Maps: Google Maps when the server has a GOOGLE_MAPS_API_KEY, Leaflet otherwise ===== */
+// The key is a public browser key, served by /api/config/public, so it is never written into this file.
+let mapsKeyPromise = null;
+function googleMapsKey() {
+  if (!mapsKeyPromise) {
+    mapsKeyPromise = apiRequest("/api/config/public", { timeoutMs: 8000 })
+      .then(r => r.json()).then(j => (j && j.googleMapsKey) || "").catch(() => "");
+  }
+  return mapsKeyPromise;
+}
+// Google draws an error box instead of throwing when the key is refused; gm_authFailure tells us straight away, so the
+// map can fall back to Leaflet instead of showing a dead box.
+let gmapsAuthFailed = false;
+window.gm_authFailure = () => { gmapsAuthFailed = true; };
+function createGoogleMap(maps, el, options) {
+  return new Promise((resolve, reject) => {
+    let refused = false;
+    const prev = window.gm_authFailure;
+    window.gm_authFailure = () => { refused = true; gmapsAuthFailed = true; if (typeof prev === "function") prev(); };
+    let map;
+    try { map = new maps.Map(el, options); } catch (e) { return reject(e); }
+    setTimeout(() => (refused ? reject(new Error("Google Maps key was refused")) : resolve(map)), 1000);
+  });
+}
+let gmapsLoading = null;
+function loadGoogleMaps(key) {
+  if (window.google && window.google.maps) return Promise.resolve(window.google.maps);
+  if (!gmapsLoading) {
+    gmapsLoading = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "https://maps.googleapis.com/maps/api/js?key=" + encodeURIComponent(key) + "&v=weekly";
+      s.async = true; s.defer = true;
+      s.onload = () => (window.google && window.google.maps ? resolve(window.google.maps) : reject(new Error("Google Maps did not load")));
+      s.onerror = () => reject(new Error("Google Maps could not be reached"));
+      document.head.appendChild(s);
+    });
+  }
+  return gmapsLoading;
+}
+// The same coloured pill as before, drawn as an SVG marker
+function pillMarker(maps, text, bg, border) {
+  const label = String(text || "").slice(0, 34);
+  const w = Math.max(88, 28 + label.length * 7.2), h = 28;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect x="1" y="1" rx="${h / 2}" ry="${h / 2}" width="${w - 2}" height="${h - 2}" fill="${bg}" stroke="${border}" stroke-width="2"/><text x="${w / 2}" y="${h / 2 + 4}" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="11.5" font-weight="700" fill="#fff">${esc(label)}</text></svg>`;
+  return { url: "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg), scaledSize: new maps.Size(w, h), anchor: new maps.Point(w / 2, h / 2) };
+}
+// A real highway shape is drawn solid; a straight fallback line is drawn dashed
+function routeLine(maps, map, points, solid) {
+  return new maps.Polyline({
+    map, path: points.map(p => ({ lat: p[0], lng: p[1] })), strokeColor: "#4f46e5", strokeWeight: 4, clickable: false,
+    ...(solid ? { strokeOpacity: 0.95 } : { strokeOpacity: 0, icons: [{ icon: { path: "M 0,-1 0,1", strokeOpacity: 1, strokeColor: "#4f46e5", scale: 3 }, offset: "0", repeat: "13px" }] })
+  });
+}
+function fitMapTo(maps, map, points, pad) {
+  const b = new maps.LatLngBounds();
+  points.forEach(p => b.extend({ lat: p[0], lng: p[1] }));
+  map.fitBounds(b, { top: pad, right: pad, bottom: pad, left: pad });
+}
+
 let activeQuoteLeafletMap = null;
-function mountInlineQuoteMap(containerId, fromTown, toTown, refineryName) {
+async function mountInlineQuoteMap(containerId, fromTown, toTown, refineryName) {
   const el = document.getElementById(containerId);
   if (!el) return;
   const c1 = getCoordsForTown(fromTown) || [20.5937, 78.9629];
@@ -3432,7 +3491,36 @@ function mountInlineQuoteMap(containerId, fromTown, toTown, refineryName) {
   const distKm = calcRoadDistanceKm(fromTown, toTown);
   const pairKey = `${c1[0].toFixed(3)},${c1[1].toFixed(3)}->${c2[0].toFixed(3)},${c2[1].toFixed(3)}`;
   const highwayGeom = dynamicRouteGeomCache[pairKey];
+  const twoEnds = !!(toTown && (c1[0] !== c2[0] || c1[1] !== c2[1]));
 
+  // 1: Google Maps, when the server has a key
+  const key = await googleMapsKey();
+  if (key && !gmapsAuthFailed) {
+    try {
+      const maps = await loadGoogleMaps(key);
+      if (!document.body.contains(el)) return;
+      if (activeQuoteLeafletMap) { activeQuoteLeafletMap.remove(); activeQuoteLeafletMap = null; }
+      el.innerHTML = "";
+      const map = await createGoogleMap(maps, el, { center: { lat: c1[0], lng: c1[1] }, zoom: 6, mapTypeControl: false, streetViewControl: false, fullscreenControl: false, clickableIcons: false });
+      if (!document.body.contains(el)) return;
+      const info = new maps.InfoWindow();
+      const refM = new maps.Marker({ map, position: { lat: c1[0], lng: c1[1] }, icon: pillMarker(maps, `🏭 ${fromTown || refineryName}`, "#4f46e5", "#ffffff"), title: refineryName || fromTown });
+      refM.addListener("click", () => { info.setContent(`<b>🏭 ${esc(refineryName)}</b><br>Loading: ${esc(fromTown)}`); info.open({ map, anchor: refM }); });
+      if (twoEnds) {
+        const delM = new maps.Marker({ map, position: { lat: c2[0], lng: c2[1] }, icon: pillMarker(maps, `📍 ${toTown || "Delivery"}`, "#e11d48", "#ffffff"), title: toTown });
+        delM.addListener("click", () => { info.setContent(`<b>📍 Delivery Location</b><br>${esc(toTown)}${distKm ? `<br>~${distKm} km highway distance` : ""}`); info.open({ map, anchor: delM }); });
+        const polyPts = highwayGeom && highwayGeom.length > 1 ? highwayGeom : [c1, c2];
+        routeLine(maps, map, polyPts, !!(highwayGeom && highwayGeom.length > 1));
+        fitMapTo(maps, map, polyPts, 45);
+      } else {
+        map.setZoom(8);
+      }
+      setTimeout(() => maps.event.trigger(map, "resize"), 150);
+      return;
+    } catch (e) { el.innerHTML = ""; }
+  }
+
+  // 2: Leaflet fallback (used while no Google Maps key is set)
   if (window.L) {
     try {
       if (activeQuoteLeafletMap) {
@@ -3441,8 +3529,8 @@ function mountInlineQuoteMap(containerId, fromTown, toTown, refineryName) {
       }
       const map = L.map(el, { scrollWheelZoom: false }).setView([(c1[0] + c2[0]) / 2, (c1[1] + c2[1]) / 2], 6);
       activeQuoteLeafletMap = map;
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: "&copy; OpenStreetMap"
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+        attribution: "Tiles &copy; Esri", maxZoom: 19
       }).addTo(map);
 
       const refIcon = L.divIcon({
@@ -3586,21 +3674,24 @@ function viewMap() {
     toast("⚡ Loaded route into Calculator!");
   });
 
-  // Render Leaflet Map with all active refineries + selected delivery route
-  setTimeout(() => {
-    const el = document.getElementById("dedicated-map-canvas");
-    if (!el || !window.L) return;
-    try {
-      if (dedicatedLeafletMap) {
-        dedicatedLeafletMap.remove();
-        dedicatedLeafletMap = null;
-      }
-      const map = L.map(el).setView([21.1458, 79.0882], 5);
-      dedicatedLeafletMap = map;
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: "&copy; OpenStreetMap contributors"
-      }).addTo(map);
+  // Draw the map: Google Maps when a key is configured, Leaflet otherwise
+  setTimeout(() => { renderRouteMap({ sources, selSrc, ms, distKm, fromLoc }); }, 50);
+}
 
+// Google Maps version of the route map, with the Leaflet map as the fallback
+async function renderRouteMap({ sources, selSrc, ms, distKm, fromLoc }) {
+  const el = document.getElementById("dedicated-map-canvas");
+  if (!el) return;
+  const key = await googleMapsKey();
+  if (key && !gmapsAuthFailed) {
+    try {
+      const maps = await loadGoogleMaps(key);
+      if (!document.body.contains(el)) return;
+      if (dedicatedLeafletMap) { dedicatedLeafletMap.remove(); dedicatedLeafletMap = null; }
+      el.innerHTML = "";
+      const map = await createGoogleMap(maps, el, { center: { lat: 21.1458, lng: 79.0882 }, zoom: 5, mapTypeControl: false, streetViewControl: false, fullscreenControl: false, clickableIcons: false });
+      if (!document.body.contains(el)) return;
+      const info = new maps.InfoWindow();
       const boundsPts = [];
       sources.forEach(s => {
         const locs = getRefineryLocations(s);
@@ -3608,40 +3699,88 @@ function viewMap() {
         const coords = getCoordsForTown(locName) || getCoordsForTown(s.name);
         if (!coords) return;
         const isSel = selSrc && s.id === selSrc.id;
-        const icon = L.divIcon({
-          className: "",
-          html: `<div style="background:${isSel ? "#4f46e5" : "#0f172a"};color:#fff;font-weight:800;font-size:11px;padding:4px 9px;border-radius:999px;border:2px solid ${isSel ? "#fbbf24" : "#fff"};box-shadow:0 2px 8px rgba(0,0,0,0.35);white-space:nowrap">🏭 ${esc(s.name)}</div>`,
-          iconAnchor: [45, 14]
+        const m = new maps.Marker({
+          map, position: { lat: coords[0], lng: coords[1] }, title: s.name,
+          icon: pillMarker(maps, `🏭 ${s.name}`, isSel ? "#4f46e5" : "#0f172a", isSel ? "#fbbf24" : "#ffffff")
         });
-        const m = L.marker(coords, { icon }).addTo(map);
-        m.bindPopup(`<b>🏭 ${esc(s.name)}</b><br>Location: ${esc(locs.join(", ") || s.loading)}<br>Products: ${esc(_safeRefineryProducts(s).join(", "))}`);
-        m.on("click", () => { ms.sourceId = s.id; viewMap(); });
+        m.addListener("click", () => { ms.sourceId = s.id; viewMap(); });
         if (isSel) boundsPts.push(coords);
       });
-
       const delCoords = getCoordsForTown(ms.delivery);
       const selCoords = getCoordsForTown(fromLoc) || (selSrc && getCoordsForTown(selSrc.name));
       if (delCoords) {
-        const delIcon = L.divIcon({
-          className: "",
-          html: `<div style="background:#e11d48;color:#fff;font-weight:800;font-size:11.5px;padding:5px 10px;border-radius:999px;border:2px solid #fff;box-shadow:0 3px 10px rgba(225,29,72,0.45);white-space:nowrap">📍 ${esc(ms.delivery)}</div>`,
-          iconAnchor: [45, 14]
-        });
-        L.marker(delCoords, { icon: delIcon }).addTo(map).bindPopup(`<b>📍 Delivery: ${esc(ms.delivery)}</b>${distKm ? `<br>~${distKm} km from ${esc(fromLoc)}` : ""}`).openPopup();
+        const delM = new maps.Marker({ map, position: { lat: delCoords[0], lng: delCoords[1] }, icon: pillMarker(maps, `📍 ${ms.delivery}`, "#e11d48", "#ffffff"), title: ms.delivery, zIndex: 999 });
+        delM.addListener("click", () => { info.setContent(`<b>📍 Delivery: ${esc(ms.delivery)}</b>${distKm ? `<br>~${distKm} km from ${esc(fromLoc)}` : ""}`); info.open({ map, anchor: delM }); });
         boundsPts.push(delCoords);
       }
       if (selCoords && delCoords && (selCoords[0] !== delCoords[0] || selCoords[1] !== delCoords[1])) {
         const pairKey = `${selCoords[0].toFixed(3)},${selCoords[1].toFixed(3)}->${delCoords[0].toFixed(3)},${delCoords[1].toFixed(3)}`;
         const highwayGeom = dynamicRouteGeomCache[pairKey];
         const polyPts = highwayGeom && highwayGeom.length > 1 ? highwayGeom : [selCoords, delCoords];
-        const poly = L.polyline(polyPts, { color: "#4f46e5", weight: 4, ...(highwayGeom ? {} : { dashArray: "8, 6" }) }).addTo(map);
-        map.fitBounds(poly.getBounds(), { padding: [55, 55] });
+        routeLine(maps, map, polyPts, !!(highwayGeom && highwayGeom.length > 1));
+        fitMapTo(maps, map, polyPts, 55);
       } else if (boundsPts.length === 1) {
-        map.setView(boundsPts[0], 7);
+        map.setCenter({ lat: boundsPts[0][0], lng: boundsPts[0][1] });
+        map.setZoom(7);
       }
-      setTimeout(() => map.invalidateSize(), 150);
-    } catch (e) {}
-  }, 50);
+      setTimeout(() => maps.event.trigger(map, "resize"), 150);
+      return;
+    } catch (e) { el.innerHTML = ""; }
+  }
+
+  // Leaflet fallback (used while no Google Maps key is set)
+  if (!window.L) return;
+  try {
+    if (dedicatedLeafletMap) {
+      dedicatedLeafletMap.remove();
+      dedicatedLeafletMap = null;
+    }
+    const map = L.map(el).setView([21.1458, 79.0882], 5);
+    dedicatedLeafletMap = map;
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+      attribution: "Tiles &copy; Esri", maxZoom: 19
+    }).addTo(map);
+
+    const boundsPts = [];
+    sources.forEach(s => {
+      const locs = getRefineryLocations(s);
+      const locName = locs[0] || s.loading || s.name;
+      const coords = getCoordsForTown(locName) || getCoordsForTown(s.name);
+      if (!coords) return;
+      const isSel = selSrc && s.id === selSrc.id;
+      const icon = L.divIcon({
+        className: "",
+        html: `<div style="background:${isSel ? "#4f46e5" : "#0f172a"};color:#fff;font-weight:800;font-size:11px;padding:4px 9px;border-radius:999px;border:2px solid ${isSel ? "#fbbf24" : "#fff"};box-shadow:0 2px 8px rgba(0,0,0,0.35);white-space:nowrap">🏭 ${esc(s.name)}</div>`,
+        iconAnchor: [45, 14]
+      });
+      const m = L.marker(coords, { icon }).addTo(map);
+      m.bindPopup(`<b>🏭 ${esc(s.name)}</b><br>Location: ${esc(locs.join(", ") || s.loading)}<br>Products: ${esc(_safeRefineryProducts(s).join(", "))}`);
+      m.on("click", () => { ms.sourceId = s.id; viewMap(); });
+      if (isSel) boundsPts.push(coords);
+    });
+
+    const delCoords = getCoordsForTown(ms.delivery);
+    const selCoords = getCoordsForTown(fromLoc) || (selSrc && getCoordsForTown(selSrc.name));
+    if (delCoords) {
+      const delIcon = L.divIcon({
+        className: "",
+        html: `<div style="background:#e11d48;color:#fff;font-weight:800;font-size:11.5px;padding:5px 10px;border-radius:999px;border:2px solid #fff;box-shadow:0 3px 10px rgba(225,29,72,0.45);white-space:nowrap">📍 ${esc(ms.delivery)}</div>`,
+        iconAnchor: [45, 14]
+      });
+      L.marker(delCoords, { icon: delIcon }).addTo(map).bindPopup(`<b>📍 Delivery: ${esc(ms.delivery)}</b>${distKm ? `<br>~${distKm} km from ${esc(fromLoc)}` : ""}`).openPopup();
+      boundsPts.push(delCoords);
+    }
+    if (selCoords && delCoords && (selCoords[0] !== delCoords[0] || selCoords[1] !== delCoords[1])) {
+      const pairKey = `${selCoords[0].toFixed(3)},${selCoords[1].toFixed(3)}->${delCoords[0].toFixed(3)},${delCoords[1].toFixed(3)}`;
+      const highwayGeom = dynamicRouteGeomCache[pairKey];
+      const polyPts = highwayGeom && highwayGeom.length > 1 ? highwayGeom : [selCoords, delCoords];
+      const poly = L.polyline(polyPts, { color: "#4f46e5", weight: 4, ...(highwayGeom ? {} : { dashArray: "8, 6" }) }).addTo(map);
+      map.fitBounds(poly.getBounds(), { padding: [55, 55] });
+    } else if (boundsPts.length === 1) {
+      map.setView(boundsPts[0], 7);
+    }
+    setTimeout(() => map.invalidateSize(), 150);
+  } catch (e) {}
 }
 
 /* ================= VIEW 1: GET A PRICE (QUOTE CALCULATOR IN OUR UI) ================= */

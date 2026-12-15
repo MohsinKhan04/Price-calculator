@@ -412,6 +412,12 @@ async function initDatabase() {
 }
 initDatabase();
 
+// Public browser configuration. GOOGLE_MAPS_API_KEY is a browser key (restrict it by HTTP referrer in Google Cloud), so
+// the page may know it — but it lives in the server's environment, never in index.html.
+app.get('/api/config/public', (req, res) => {
+  res.json({ googleMapsKey: String(process.env.GOOGLE_MAPS_API_KEY || '').trim() });
+});
+
 // Health check (kept short: it is public even when SITE_PASSWORD is set, and the only route that is).
 // It reports "degraded" with a 503 while the database is unreachable, so a monitor or load balancer cannot mistake a
 // server that cannot save anything for a healthy one. Without a database the app runs in memory, which is healthy.

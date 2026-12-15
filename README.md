@@ -175,6 +175,7 @@ Add these under **Environment Variables** in Render. None of them is required to
 | `SESSION_SECRET` | **Recommended.** Long random text that signs sign-in tickets. If not set, a key derived from `DATABASE_URL` / `SITE_PASSWORD` is used (changing the Neon password then signs everyone out once). |
 | `RECOVERY_PIN` | Optional. The Master Recovery Key for *Forgot password*, checked on the server. There is no built-in key any more: without this (or a key saved in the app) *Forgot password* sends the request to the Admin to approve instead. |
 | `DB_SSL_STRICT` | Certificates are **verified by default**. Set it to `false` only for a local database with a self-signed certificate — never for Neon or another hosted database. |
+| `GOOGLE_MAPS_API_KEY` | A **browser** key from Google Cloud (enable *Maps JavaScript API*, restrict the key to your site's address). With it both route maps are drawn by Google Maps; without it they use the free Esri street map. The key is public by design — the page asks the server for it, it is never written into the page. |
 
 ### Tests
 

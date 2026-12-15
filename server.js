@@ -241,34 +241,41 @@ function mergeServerUsers(existingUsers, incomingUsers, authSettings) {
   if (!Array.isArray(existingUsers) || !existingUsers.length) return incomingUsers;
   const deletedKeys = new Set(((authSettings && authSettings.deletedUserKeys) || []).map(k => String(k).toLowerCase()));
   const getKey = u => String((u && (u.email || u.username || u.id)) || '').trim().toLowerCase();
-  const byKey = new Map();
+  // An account is the same account when its id matches, even if the Admin has just corrected its Gmail, username or name.
+  // (Matching on the Gmail alone made a corrected address look like a brand-new person and brought the old, wrong one back.)
+  const tokens = u => [u && u.id ? 'id:' + u.id : null, getKey(u) ? 'k:' + getKey(u) : null].filter(Boolean);
+  const out = [];
+  const at = new Map();
+  const find = u => { for (const t of tokens(u)) if (at.has(t)) return at.get(t); return -1; };
+  const put = (u, i) => tokens(u).forEach(t => at.set(t, i));
 
   for (const u of incomingUsers) {
-    const k = getKey(u);
-    if (!k) continue;
-    byKey.set(k, u);
+    if (!u || !tokens(u).length) continue;
+    const i = find(u);
+    if (i >= 0) { out[i] = u; put(u, i); } else { out.push(u); put(u, out.length - 1); }
   }
   for (const oldU of existingUsers) {
     const k = getKey(oldU);
-    if (!k || deletedKeys.has(k)) continue;
-    if (!byKey.has(k)) {
+    if (!k) continue;
+    const i = find(oldU);
+    if (i < 0) {
       // Preserve pending sign-up requests or active accounts that a stale client didn't know about yet
-      byKey.set(k, oldU);
-    } else {
-      const inc = byKey.get(k);
-      if ((inc.password === undefined || inc.password === null || inc.password === '') && oldU.password) inc.password = oldU.password; // never wipe a saved password
-      const oldTs = Number(oldU.updatedAtMs) || 0;
-      const incTs = Number(inc.updatedAtMs) || 0;
-      if (oldTs > incTs) {
-        byKey.set(k, oldU);
-      } else if (oldU.resetRequested && !inc.resetRequested && oldTs >= incTs) {
-        inc.resetRequested = true;
-        inc.requestedNewPassword = oldU.requestedNewPassword;
-        inc.resetRequestedAt = oldU.resetRequestedAt;
-      }
+      if (!deletedKeys.has(k)) { out.push(oldU); put(oldU, out.length - 1); }
+      continue;
+    }
+    const inc = out[i];
+    if ((inc.password === undefined || inc.password === null || inc.password === '') && oldU.password) inc.password = oldU.password; // never wipe a saved password
+    const oldTs = Number(oldU.updatedAtMs) || 0;
+    const incTs = Number(inc.updatedAtMs) || 0;
+    if (oldTs > incTs) {
+      out[i] = oldU; put(oldU, i);
+    } else if (oldU.resetRequested && !inc.resetRequested && oldTs >= incTs) {
+      inc.resetRequested = true;
+      inc.requestedNewPassword = oldU.requestedNewPassword;
+      inc.resetRequestedAt = oldU.resetRequestedAt;
     }
   }
-  return Array.from(byKey.values());
+  return out;
 }
 
 // Connected Server-Sent Events (SSE) clients for instant multi-device push

@@ -1,3 +1,12 @@
+# Version 3.9.7: User & Admin tab redesigned, and a wrong Gmail or name can now be corrected
+
+- **Fixed:** correcting a person's Gmail (or name or username) did nothing. The server recognised an account by its Gmail, so a corrected address looked like a new person and the old wrong one was kept (or came back as a duplicate). Accounts are now matched by their id, so the correction replaces the old details. The password, access level and quotations stay with the account, and the person signs in with the new Gmail and the same password.
+- **✏️ Edit details** on every account opens a small form for name, Gmail and username. It checks the address, refuses one already used by another account, and saves only when you press *Save changes* (before, every typed letter was saved as you typed).
+- **New look for the tab:** summary tiles (accounts, admins, can edit master, blocked, pending) that also act as filters, a search box, and one card per person with an avatar, role badge, "You" marker, and switches for *Edit master*, *Quoting* and *Can log in*. Password, invite link, switch-to-user and remove work as before.
+- Nothing else in the app was changed. `server.js` is needed on Render for the Gmail fix.
+
+---
+
 # Version 3.9.6: start-fresh buttons for tanker capacities
 
 - **🧹 Clear all tanker capacities** (Master File → Transporters, Admin only, asks twice): blanks every tanker capacity and any plain "NN KL/MT ..." type name, so the real numbers can be typed in again. Names that are not a plain size (such as "Insulated"), phone numbers, products, origins and rates are not touched. A capacity typed afterwards is saved at once and its plain name follows it ("24" becomes "24 KL Tanker").

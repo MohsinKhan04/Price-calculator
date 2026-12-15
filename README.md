@@ -51,8 +51,17 @@ New menu group **Customers & Quotations**: Customer Master, Create & Email Quota
 
 Sending is **off** until all of this is set, so nothing can be emailed by accident.
 
-1. Make a free account with an email service. Brevo (brevo.com) and Resend (resend.com) are supported. Add and verify the address you want quotations to come *from*, and create an **API key**. (Menu names change from time to time; look for "Senders" and "API keys".)
-2. In Render > Environment add:
+**Gmail (the company's own address).** Turn on 2-Step Verification on that Google account, then open **Security → App passwords** and create one for "Mail". In Render > Environment add:
+
+| Variable | What it is |
+|---|---|
+| `GMAIL_USER` | the sending Gmail address, for example `quotes@yourcompany.com` |
+| `GMAIL_APP_PASSWORD` | the 16-character App Password from Google. It lives only on the server; the web page never sees it |
+| `EMAIL_FROM_NAME` | optional, the name customers see, for example `Goverdhan Energy & Petrochemicals` |
+
+Gmail is picked automatically once those two are set (or name it with `EMAIL_PROVIDER=gmail`). The customer's reply goes back to that same Gmail address unless `EMAIL_REPLY_TO` says otherwise. A Google **App Password** is required — the normal Gmail password will not work.
+
+**Or an email service (Brevo / Resend).** Make a free account, add and verify the address you want quotations to come *from*, and create an **API key**. In Render > Environment add:
 
 | Variable | What it is |
 |---|---|
@@ -69,6 +78,22 @@ Sending is **off** until all of this is set, so nothing can be emailed by accide
 3. Save, let Render redeploy, then send **one test quotation to yourself** before using it with customers.
 
 Tip: a company-domain sender (with the service's SPF/DKIM setup) reaches inboxes far more reliably than a free Gmail/Yahoo address.
+
+### Turn on the quotation image (Cloudinary)
+
+Every quotation can be emailed as a **PNG picture** instead of (or as well as) the PDF. The picture is attached to the email and also hosted on Cloudinary, so the same image can be opened from a link — handy for forwarding on WhatsApp.
+
+1. Make a free account at cloudinary.com and open **Dashboard** for your cloud.
+2. In Render > Environment add:
+
+| Variable | What it is |
+|---|---|
+| `CLOUDINARY_CLOUD_NAME` | the "Cloud name" on the Cloudinary dashboard |
+| `CLOUDINARY_API_KEY` | the API key on the same page |
+| `CLOUDINARY_API_SECRET` | the API secret on the same page. It lives only on the server |
+| `CLOUDINARY_FOLDER` | optional, the folder the images are kept in, default `quotations` |
+
+3. Save and redeploy. On the send screen the box **"Attach the quotation as an image (PNG), hosted on Cloudinary"** is ticked by default; the confirmation shows the image's link. If Cloudinary is not set up (or a upload fails), the email still goes out with the image attached and the send screen says the link could not be made.
 
 ### How to use it
 

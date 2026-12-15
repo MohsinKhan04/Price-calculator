@@ -10667,6 +10667,91 @@ function buildQuotationPdf(doc){
   const out=new Uint8Array(off);let p=0;parts.forEach(u=>{out.set(u,p);p+=u.length});return out;
 }
 
+/* ---------- The same A4 quotation as a PNG picture (sent to the customer as an image) ---------- */
+function loadPdfLogo() {
+  return new Promise(resolve => { const img = new Image(); img.onload = () => resolve(img); img.onerror = () => resolve(null); img.src = "data:image/jpeg;base64," + PDF_LOGO; });
+}
+async function buildQuotationImage(doc) {
+  const T = tpl(), W = 595.28, H = 841.89, M = 42, SC = 2;
+  const pages = []; let ops = [], y;
+  const C = { brand: "#17633F", lime: "#F2AE12", limeSoft: "#FEF6E0", ink: "#1B2414", muted: "#5F6B59", line: "#D5DECB", white: "#FFFFFF" };
+  const text = (s, x, yy, size = 10, bold = false, color = C.ink, align = "left") => ops.push({ k: "t", s: String(s ?? ""), x, y: yy, size, bold, color, align });
+  const rect = (x, yy, w, h, color) => ops.push({ k: "r", x, y: yy, w, h, color });
+  const line = (x1, y1, x2, y2, color = C.line, wd = 0.6) => ops.push({ k: "l", x1, y1, x2, y2, color, wd });
+  const image = (x, yy, w, h) => ops.push({ k: "i", x, y: yy, w, h });
+  const footer = () => { const f = [T.website, T.email, T.phone].filter(Boolean).join("   |   ") || T.footer; line(M, 34, W - M, 34, C.lime, 1); if (f) text(f, W / 2, 22, 8, false, C.muted, "center"); text(`${doc.number}`, M, 22, 8, false, C.muted); text(`Page ${pages.length + 1}`, W - M, 22, 8, false, C.muted, "right"); };
+  const newPage = () => { if (ops.length) { footer(); pages.push(ops); } ops = []; y = H - M; };
+  const need = h => { if (y - h < 52) { newPage(); y -= 6; } };
+  newPage();
+  const lh = 48, lw = lh * 497 / 149; image(M, y - lh, lw, lh);
+  let ry = y - 10; text(T.companyName, W - M, ry, 12, true, C.brand, "right"); ry -= 13;
+  for (const l of wrap(T.address, 8.5, false, 240)) { text(l, W - M, ry, 8.5, false, C.muted, "right"); ry -= 11; }
+  const contact = [T.phone && ("Ph: " + T.phone), T.email].filter(Boolean).join("   "); if (contact) { text(contact, W - M, ry, 8.5, false, C.muted, "right"); ry -= 11; }
+  if (T.gstin) { text("GSTIN: " + T.gstin, W - M, ry, 8.5, false, C.muted, "right"); ry -= 11; }
+  y = Math.min(y - lh, ry) - 10; rect(M, y, W - 2 * M, 3, C.lime); rect(M + (W - 2 * M) * 0.22, y, (W - 2 * M) * 0.78, 3, C.brand); y -= 30;
+  text(T.title, M, y, 20, true, C.brand);
+  const meta = [["Quotation No.", doc.number], ["Date", fmtDate(doc.date)], ["Valid till", fmtDate(dayBefore(nextRevision(doc.lines[0]?.cycleDate || doc.date)))]];
+  let my = y + 8; meta.forEach(([k, v]) => { text(k, W - M - 120, my, 8.5, false, C.muted); text(v, W - M, my, 9, true, C.ink, "right"); my -= 12; });
+  y -= 34;
+  text("To", M, y, 8.5, false, C.muted); y -= 13; text(doc.cust?.name || "", M, y, 11, true); y -= 13;
+  for (const l of wrap(doc.cust?.address || "", 9.5, false, 300)) { if (!l) continue; text(l, M, y, 9.5); y -= 12; }
+  if (doc.cust?.gstin) { text("GSTIN: " + doc.cust.gstin, M, y, 9.5); y -= 12; }
+  if (doc.cust?.attn) { y -= 2; text("Kind attn: " + doc.cust.attn, M, y, 9.5, true); y -= 12; }
+  if (doc.ref) { text("Your ref.: " + doc.ref, M, y, 9.5); y -= 12; }
+  y -= 10;
+  for (const l of wrap("Subject: " + fillTokens(T.subject, doc), 10, true, W - 2 * M)) { text(l, M, y, 10, true); y -= 13; }
+  y -= 6; if (T.greeting) { text(fillTokens(T.greeting, doc), M, y, 10); y -= 16; }
+  for (const l of wrap(fillTokens(T.intro, doc), 10, false, W - 2 * M)) { text(l, M, y, 10); y -= 13; }
+  y -= 8;
+  const showAmt = T.showAmount && doc.lines.some(l => l.qty);
+  const cols = [["#", 18, "left"], ["Product", showAmt ? 112 : 150, "left"], ["Delivered at", showAmt ? 70 : 96, "left"], ["Qty", showAmt ? 54 : 0, "right"], ["Rate (Rs.) excl. GST", 74, "right"], ["GST", 32, "right"], ["Rate (Rs.) incl. GST", 74, "right"], ["Amount (Rs.) incl. GST", showAmt ? W - 2 * M - 18 - 112 - 70 - 54 - 74 - 32 - 74 : 0, "right"]].filter(c => c[1] > 0);
+  if (!showAmt) { const used = cols.reduce((a, c) => a + c[1], 0); cols[1][1] += W - 2 * M - used; }
+  const drawHead = () => { rect(M, y - 20, W - 2 * M, 22, C.brand); let x = M; cols.forEach(([h, w, al]) => { const tx = al === "right" ? x + w - 6 : x + 6; const ls = wrap(h, 7.5, true, w - 8); ls.slice(0, 2).forEach((l, i) => text(l, tx, y - (ls.length > 1 ? 8 : 12) - i * 8.5, 7.5, true, C.white, al)); x += w; }); y -= 22; };
+  need(60); drawHead();
+  doc.lines.forEach((l, i) => {
+    const vals = [String(i + 1), l.product + (T.showSource && l.source ? ` (ex ${l.source})` : ""), l.location, l.qty ? `${nf(l.qty, 2)} ${l.unit}` : "", `${rs(l.rate)}\n/ ${l.unit}`, `${nf(l.gst)}%`, `${rs(l.rateGst)}\n/ ${l.unit}`, l.qty ? rs(l.rateGst * l.qty) : "-"];
+    const keep = [0, 1, 2, ...(showAmt ? [3] : []), 4, 5, 6, ...(showAmt ? [7] : [])];
+    const cells = keep.map((k, ci) => wrap(vals[k], 8.8, false, cols[ci][1] - 10));
+    const h = Math.max(...cells.map(c => c.length)) * 11 + 10;
+    if (y - h < 70) { newPage(); y -= 6; drawHead(); }
+    if (i % 2 === 1) rect(M, y - h, W - 2 * M, h, C.limeSoft);
+    let x = M; cells.forEach((ls, ci) => { const [, w, al] = cols[ci]; const tx = al === "right" ? x + w - 6 : x + 6; ls.forEach((t, li) => text(t, tx, y - 14 - li * 11, 8.8, ci === 1 || ci === cols.findIndex(c => c[0].startsWith("Rate (Rs.) excl")) && li === 0, C.ink, al)); x += w; });
+    y -= h; line(M, y, W - 2 * M + M, y);
+  });
+  if (showAmt) { const tot = doc.lines.reduce((a, l) => a + (l.qty ? l.rateGst * l.qty : 0), 0); need(22); rect(M, y - 20, W - 2 * M, 20, C.limeSoft); text("Total (incl. GST)", W - M - cols[cols.length - 1][1] - 14, y - 14, 9, true, C.ink, "right"); text(rs(tot), W - M - 6, y - 14, 9.5, true, C.brand, "right"); y -= 20; }
+  y -= 10; text("All amounts in Indian Rupees.", M, y, 8, false, C.muted); y -= 22;
+  const terms = (T.terms || []).map(t => fillTokens(t, doc)).filter(Boolean);
+  if (terms.length) { need(40); text("Terms and conditions", M, y, 10.5, true, C.brand); y -= 15; terms.forEach((t, i) => { const ls = wrap(t, 9, false, W - 2 * M - 18); need(ls.length * 11.5 + 2); text(`${i + 1}.`, M, y, 9, true, C.muted); ls.forEach(l => { text(l, M + 16, y, 9); y -= 11.5; }); y -= 2; }); }
+  y -= 10;
+  if (T.closing) { for (const l of wrap(fillTokens(T.closing, doc), 10, false, W - 2 * M)) { need(14); text(l, M, y, 10); y -= 13; } }
+  need(70); y -= 14; text("For " + T.companyName, M, y, 10, true); y -= 44;
+  if (T.signName) { text(T.signName, M, y, 10, true); y -= 12; } text(T.signTitle, M, y, 9, false, C.muted);
+  footer(); pages.push(ops);
+  const gap = 12, cw = Math.round(W * SC), ch = Math.round(H * SC);
+  const cv = document.createElement("canvas");
+  cv.width = cw; cv.height = ch * pages.length + gap * (pages.length - 1);
+  const g = cv.getContext("2d");
+  g.fillStyle = "#FFFFFF"; g.fillRect(0, 0, cv.width, cv.height);
+  const logo = await loadPdfLogo();
+  pages.forEach((pg, pi) => {
+    g.save(); g.translate(0, pi * (ch + gap)); g.scale(SC, SC);
+    for (const o of pg) {
+      if (o.k === "t") {
+        g.fillStyle = o.color;
+        g.font = `${o.bold ? "bold " : ""}${o.size}px Helvetica, Arial, sans-serif`;
+        g.textAlign = o.align === "right" ? "right" : o.align === "center" ? "center" : "left";
+        g.textBaseline = "alphabetic";
+        g.fillText(String(o.s).replace(/\n+/g, " "), o.x, H - o.y);
+      } else if (o.k === "r") { g.fillStyle = o.color; g.fillRect(o.x, H - o.y - o.h, o.w, o.h); }
+      else if (o.k === "l") { g.strokeStyle = o.color; g.lineWidth = o.wd; g.beginPath(); g.moveTo(o.x1, H - o.y1); g.lineTo(o.x2, H - o.y2); g.stroke(); }
+      else if (o.k === "i" && logo) { g.drawImage(logo, o.x, H - o.y - o.h, o.w, o.h); }
+    }
+    g.restore();
+  });
+  const blob = await new Promise(r => cv.toBlob(r, "image/png"));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 /* ================= VIEW 8: MASTER FILE — QUOTATION TEMPLATE ================= */
 function viewTemplate() {
   const T = tpl(); S.template = S.template || {};
@@ -12618,7 +12703,8 @@ async function crmOpenSendModal(opts) {
       <div class="stack" style="gap:10px"><div class="field"><label class="lbl" for="sm-subject">Subject</label><input type="text" id="sm-subject" maxlength="300" value="${esc(defSubject)}"><span class="tiny">{QTNO} becomes the quotation number.</span></div>
         <div class="field"><label class="lbl" for="sm-message">Message (shown above the rate table)</label><textarea id="sm-message" rows="6" maxlength="5000">${esc(defMessage)}</textarea></div>
         <div class="field"><label class="lbl" for="sm-remarks">Internal remarks <span class="tiny">(not sent)</span></label><input type="text" id="sm-remarks" maxlength="2000" value="${esc(isNew ? "" : q.remarks)}" ${isNew ? "" : "disabled"}></div>
-        <label class="tiny" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sm-attach" checked> Attach the PDF quotation (letterhead) to the email</label></div>
+        <label class="tiny" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sm-image" checked> Attach the quotation as an image (PNG), hosted on Cloudinary</label>
+        <label class="tiny" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sm-attach"> Attach the PDF quotation (letterhead) to the email</label></div>
       <div><span class="lbl">Preview — exactly what the customer receives</span><iframe class="crm-prev" id="sm-prev" sandbox="" title="Email preview"></iframe></div></div>`,
     footer: `<span class="tiny" id="sm-foot" style="margin-right:auto"></span>${isNew ? `<button type="button" class="btn" id="sm-draft" ${S.canQuote ? "" : "disabled"}>Save as draft</button>` : ""}<button type="button" class="btn" id="sm-pdf">📄 PDF preview</button><button type="button" class="btn" id="sm-cancel">Cancel</button><button type="button" class="btn primary" id="sm-send">✉ Send…</button>`,
     onClose: () => { clearTimeout(st.armTimer); clearTimeout(st.prevTimer); } });
@@ -12675,12 +12761,13 @@ async function crmOpenSendModal(opts) {
     clearTimeout(st.armTimer); st.armed = false; st.busy = true; m.busy = true; alertBox(""); paintFooter();
     try {
       const qq = await ensureQuotation();
-      let attachment = null;
-      if (el("#sm-attach").checked) { const doc = crmPdfDoc(qq); attachment = { filename: `Quotation_${qq.id}.pdf`, contentBase64: crmBytesToB64(buildQuotationPdf(doc)) }; }
-      const r = await crmApi("POST", `/quotations/${encodeURIComponent(qq.id)}/send`, { idempotencyKey: st.key, subject: el("#sm-subject").value, message: el("#sm-message").value, sender: senderOf(), terms: termsFor(), validTill: validFor(), attachment, actor: crmActor() });
+      let attachment = null, image = null;
+      if (el("#sm-image").checked) { image = { filename: `Quotation_${qq.id}.png`, contentBase64: crmBytesToB64(await buildQuotationImage(crmPdfDoc(qq))) }; }
+      if (el("#sm-attach").checked) { attachment = { filename: `Quotation_${qq.id}.pdf`, contentBase64: crmBytesToB64(buildQuotationPdf(crmPdfDoc(qq))) }; }
+      const r = await crmApi("POST", `/quotations/${encodeURIComponent(qq.id)}/send`, { idempotencyKey: st.key, subject: el("#sm-subject").value, message: el("#sm-message").value, sender: senderOf(), terms: termsFor(), validTill: validFor(), attachment, image, actor: crmActor() });
       m.busy = false; st.busy = false;
       if (r.quotation) st.quotation = r.quotation;
-      if (r.ok && r.email) { st.done = true; alertBox(`✅ <b>Sent</b> to ${esc(r.email.toEmail)} at ${crmFmtDT(r.email.completedAt)}. Saved as <b>${esc(qq.id)}</b> (email record ${esc(r.email.id.slice(0, 12))}).${r.duplicate ? " (This was already sent earlier — no second email was sent.)" : ""}`, "ok"); el("#sm-cancel").textContent = "Close"; afterChange(); }
+      if (r.ok && r.email) { st.done = true; alertBox(`✅ <b>Sent</b> to ${esc(r.email.toEmail)} at ${crmFmtDT(r.email.completedAt)}. Saved as <b>${esc(qq.id)}</b> (email record ${esc(r.email.id.slice(0, 12))}).${r.duplicate ? " (This was already sent earlier — no second email was sent.)" : ""}${r.imageUrl ? `<br>The image is online at <a href="${esc(r.imageUrl)}" target="_blank" rel="noopener">${esc(r.imageUrl)}</a>.` : ""}${r.imageWarning ? `<br>⚠️ The image was attached, but Cloudinary could not host it: ${esc(r.imageWarning)}` : ""}`, "ok"); el("#sm-cancel").textContent = "Close"; afterChange(); }
       else if (r.email && r.email.status === "unconfirmed") { st.key = crmUid(); st.retry = true; alertBox(`⚠️ <b>Not confirmed.</b> ${esc(r.email.error)} <br>Check your mailbox / email service before using “Try sending again”, or the customer may get it twice.`); afterChange(); }
       else if (r.email) { st.key = crmUid(); st.retry = true; alertBox(`❌ <b>Not sent.</b> ${esc(r.email.error)}<br>The quotation ${esc(qq.id)} is saved as <b>Failed</b>. You can try again.`); afterChange(); }
       else if (r.status === 0) alertBox(`⚠️ <b>No answer from the server.</b> ${esc(r.error)} It is safe to press send again: if the first attempt went through, a second email will <b>not</b> be sent. You can also check Quotation History.`);

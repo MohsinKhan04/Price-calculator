@@ -370,14 +370,9 @@ async function deliver(cfg, { toEmail, toName, subject, html, text, attachment, 
 }
 
 /* ------------------------------------------------------------------ account emails */
-// Sent once, when an account is created (or first given a password). The generated password is written in this email and
-// nowhere else: only its salted hash is stored, so the mail is the person's one copy until they change it.
-async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, username, password, credentials }) {
-  // The person doing the inviting sends the mail from their own Gmail when they have set one up (⚙️ Email & Images).
-  const cfg = emailConfig(credentials);
-  if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Add your Gmail address and Google App Password in ⚙️ Email & Images (or set EMAIL_PROVIDER, EMAIL_API_KEY and EMAIL_FROM_ADDRESS on the server).' };
-  const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
-  const subject = `${company} — your login password`;
+// One shell for every account notice (invite, first sign-in, change-password reminder), so the wording can differ
+// without the markup drifting apart. `intro` and `note` are our own sentences; every row value is escaped by the caller.
+function accountMailShell({ company, subject, toName, intro, rows, note }) {
   const html = `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
 <body style="margin:0;padding:0;background:#f3f5f0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:#1b2414">
@@ -386,23 +381,71 @@ async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, userna
   <tr><td style="background:#17633F;padding:20px 26px;font-size:19px;font-weight:700;color:#ffffff">${esc(company)}</td></tr>
   <tr><td style="padding:24px 26px;font-size:14px;line-height:1.55">
     <p style="margin:0 0 12px 0">Hello ${esc(oneLine(toName, 120) || 'there')},</p>
-    <p style="margin:0 0 14px 0">A team account has been created for you. Sign in with the details below — this password stays valid until you change it yourself.</p>
+    <p style="margin:0 0 14px 0">${intro}</p>
     <table role="presentation" cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-size:14px">
-      <tr><td style="padding:6px 14px 6px 0;color:#5f6b59">Gmail / username</td><td style="padding:6px 0;font-family:monospace;font-weight:700">${esc(oneLine(username || toEmail, 160))}</td></tr>
-      <tr><td style="padding:6px 14px 6px 0;color:#5f6b59">Password</td><td style="padding:6px 0;font-family:monospace;font-weight:700;letter-spacing:.04em">${esc(password)}</td></tr>
-      <tr><td style="padding:6px 14px 6px 0;color:#5f6b59">Sign in at</td><td style="padding:6px 0"><a href="${esc(loginUrl)}" style="color:#17633F">${esc(loginUrl)}</a></td></tr>
+      ${rows.map(r => `<tr><td style="padding:6px 14px 6px 0;color:#5f6b59">${esc(r.label)}</td><td style="padding:6px 0">${r.html}</td></tr>`).join('\n      ')}
     </table>
-    <p style="margin:16px 0 0 0;color:#5f6b59;font-size:12px">Please keep this email private. If you did not expect it, tell your Admin and do not sign in.</p>
+    <p style="margin:16px 0 0 0;color:#5f6b59;font-size:12px">${note}</p>
   </td></tr>
 </table></td></tr></table></body></html>`;
   const text = [
-    company, '', `Hello ${oneLine(toName, 120) || 'there'},`, '',
-    'A team account has been created for you. Sign in with the details below — this password stays valid until you change it yourself.', '',
-    `Gmail / username: ${oneLine(username || toEmail, 160)}`, `Password: ${password}`, `Sign in at: ${loginUrl}`, '',
-    'Please keep this email private.'
+    company, '', `Hello ${oneLine(toName, 120) || 'there'},`, '', intro, '',
+    ...rows.map(r => `${r.label}: ${r.text}`), '', note
   ].join('\n');
+  return { html, text };
+}
+
+// Sent once, when an account is created (or first given a password). The generated password is written in this email and
+// nowhere else: only its salted hash is stored, so the mail is the person's one copy until they change it.
+async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, username, password, credentials }) {
+  // The person doing the inviting sends the mail from their own Gmail when they have set one up (⚙️ Email & Images).
+  const cfg = emailConfig(credentials);
+  if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Add your Gmail address and Google App Password in ⚙️ Email & Images (or set EMAIL_PROVIDER, EMAIL_API_KEY and EMAIL_FROM_ADDRESS on the server).' };
+  const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
+  const subject = `${company} — your login password`;
+  const { html, text } = accountMailShell({
+    company, subject, toName,
+    intro: 'A team account has been created for you. Sign in with the details below — this password stays valid until you change it yourself.',
+    rows: [
+      { label: 'Gmail / username', html: `<span style="font-family:monospace;font-weight:700">${esc(oneLine(username || toEmail, 160))}</span>`, text: oneLine(username || toEmail, 160) },
+      { label: 'Password', html: `<span style="font-family:monospace;font-weight:700;letter-spacing:.04em">${esc(password)}</span>`, text: password },
+      { label: 'Sign in at', html: `<a href="${esc(loginUrl)}" style="color:#17633F">${esc(loginUrl)}</a>`, text: loginUrl }
+    ],
+    note: 'Please keep this email private. If you did not expect it, tell your Admin and do not sign in.'
+  });
   let res;
   try { res = await deliver(cfg, { toEmail, toName: oneLine(toName, 120), subject, html, text, idempotencyKey: 'ACC-' + crypto.randomUUID() }); }
+  catch (e) { return { ok: false, error: 'Unexpected error while sending: ' + String(e.message).slice(0, 200) }; }
+  return res.outcome === 'sent' ? { ok: true } : { ok: false, error: res.error || 'The email service did not confirm delivery. Check its dashboard before retrying.' };
+}
+
+// Sent because somebody signed in (see server.js):
+//  kind 'first'  — their very first sign-in: the login details they just used, mailed from the Admin's Gmail;
+//  kind 'change' — a later sign-in, once they have saved their own Gmail: a "please change your password" note from
+//                  their own mailbox. It carries no password.
+async function sendLoginNotice({ kind, toEmail, toName, companyName, loginUrl, username, password, credentials }) {
+  const cfg = emailConfig(credentials);
+  if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Add a Gmail address and Google App Password in ⚙️ Email & Images (or set GMAIL_USER and GMAIL_APP_PASSWORD on the server).' };
+  const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
+  const first = kind === 'first';
+  const subject = first ? `${company} — your login password` : `${company} — please change your password`;
+  const rows = [
+    { label: 'Gmail / username', html: `<span style="font-family:monospace;font-weight:700">${esc(oneLine(username || toEmail, 160))}</span>`, text: oneLine(username || toEmail, 160) },
+    ...(first ? [{ label: 'Password', html: `<span style="font-family:monospace;font-weight:700;letter-spacing:.04em">${esc(password)}</span>`, text: password }] : []),
+    { label: 'Sign in at', html: `<a href="${esc(loginUrl)}" style="color:#17633F">${esc(loginUrl)}</a>`, text: loginUrl }
+  ];
+  const { html, text } = accountMailShell({
+    company, subject, toName,
+    intro: first
+      ? 'This is your first sign-in to the team account. Here are the login details you used, so you have them in writing.'
+      : 'You are still using the password your Admin set for you. Please choose a password of your own, so that only you know it.',
+    rows,
+    note: first
+      ? 'Please keep this email private. If you did not sign in just now, tell your Admin at once.'
+      : "To change it: on the sign-in page open 'Forgot password', enter your Gmail and a new password (your Admin may need to approve it), or ask your Admin to set one for you."
+  });
+  let res;
+  try { res = await deliver(cfg, { toEmail, toName: oneLine(toName, 120), subject, html, text, idempotencyKey: 'LOGIN-' + crypto.randomUUID() }); }
   catch (e) { return { ok: false, error: 'Unexpected error while sending: ' + String(e.message).slice(0, 200) }; }
   return res.outcome === 'sent' ? { ok: true } : { ok: false, error: res.error || 'The email service did not confirm delivery. Check its dashboard before retrying.' };
 }
@@ -1106,4 +1149,4 @@ function createCrm({ pool, siteProtected, authenticate, getUsers, getIntegration
   return { init, register, isReady: () => ready };
 }
 
-module.exports = { createCrm, renderEmail, sendAccountEmail, nameKey, CUSTOMER_TYPES };
+module.exports = { createCrm, renderEmail, sendAccountEmail, sendLoginNotice, nameKey, CUSTOMER_TYPES };

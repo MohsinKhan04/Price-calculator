@@ -409,6 +409,9 @@ Checked again after the changes: 133 server checks, 107 + 19 + 25 browser checks
 
 New code is kept apart from the old code: one new file (`crm.js`), six new database tables (all start with `crm_`), and small additions to `server.js` and `index.html`. Nothing was removed or rewritten.
 
+## 3.9.16
+- Price breakup now also shows GST: drawer line shows Basic + Transport = rate, + GST % amount = rate incl. GST; the PDF breakup table gained GST and Rate incl. GST columns.
+
 ## 3.9.15
 - Quotation shows a price breakup per unit: Basic price (our price + margin, credit cost included but not shown) + Transport = Rate. In the quotation drawer, the WhatsApp/Email message and a "Price breakup" table in the PDF.
 - The red "− Discount" tile on the result card is hidden unless a customer discount is typed.

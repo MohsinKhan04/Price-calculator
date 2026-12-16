@@ -409,6 +409,11 @@ Checked again after the changes: 133 server checks, 107 + 19 + 25 browser checks
 
 New code is kept apart from the old code: one new file (`crm.js`), six new database tables (all start with `crm_`), and small additions to `server.js` and `index.html`. Nothing was removed or rewritten.
 
+## 3.9.17
+- Prices stay PER KL / PER UNIT (transport rate x 1). Full-tanker billing stays an optional admin setting, OFF by default.
+- Result card says how transport was worked out ("2 tankers x 25 KL ... billed on 50 KL") or warns when no tanker capacity is set (price then cannot change with quantity).
+- A line already in the quotation is flagged if it no longer matches the calculator (quantity / credit / rate changed) with a prompt to press Update line.
+
 ## 3.9.16
 - Price breakup now also shows GST: drawer line shows Basic + Transport = rate, + GST % amount = rate incl. GST; the PDF breakup table gained GST and Rate incl. GST columns.
 

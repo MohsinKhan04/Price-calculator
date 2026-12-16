@@ -220,6 +220,7 @@
     .qd-head .btn{background:rgba(255,255,255,.18);border-color:transparent;color:#fff}
     .qd-body{flex:1;overflow-y:auto;padding:16px 18px;display:grid;gap:12px;align-content:start}
     .qd-bk{display:block;margin-top:5px;font-size:11.5px;line-height:1.5;color:var(--ink);background:var(--surface,#fff);border:1px solid var(--line);border-radius:8px;padding:4px 8px;width:fit-content}
+    .qd-stale{display:block;margin-top:5px;font-size:11.5px;font-weight:600;color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:4px 8px}
     .qd-empty{display:grid;gap:4px;justify-items:center;text-align:center;padding:22px 12px;border:1.5px dashed var(--line);border-radius:14px;color:var(--muted)}
     .qd-foot{display:flex;gap:8px;flex-wrap:wrap;padding:12px 18px;border-top:1px solid var(--line);background:var(--sunk)}
     .qd-foot #qsave{flex:1 1 100%;justify-content:center;padding:11px}
@@ -5166,6 +5167,16 @@ function renderQuoteResults() {
               ${fixedR != null ? `<span class="px-2 py-0.5 rounded bg-sky-950 border border-sky-700 text-sky-300 font-mono">✓ Saved Fixed Rate: ${inr(fixedR)}/${unit}</span>` : `<span class="px-2 py-0.5 rounded bg-emerald-950 border border-emerald-600 text-emerald-300 font-mono">⚡ Live Map Road-Distance Est.: ${B.distKm ? `~${nf(B.distKm)} km @ ₹${B.calibratedPerKm}/km` : "Auto-Calculated"}</span>`}
               ${diffFr !== 0 && fixedR != null ? `<span class="px-2 py-0.5 rounded ${diffFr < 0 ? "bg-emerald-500 text-slate-950" : "bg-amber-400 text-slate-950"} font-extrabold font-mono">${diffFr < 0 ? `Bargained −${inr(Math.abs(diffFr))}` : `Bargained +${inr(diffFr)}`}</span>` : ""}
             </div>
+            ${(() => {
+              if (B.freightSrc !== "fixed route" && B.freightSrc !== "corridor fixed") return "";
+              const qn = num(q.qty) || 0;
+              if (B.veh && qn > 0 && R.st.fullTruckBilling) {
+                const capN = num(B.veh.capacity), billed = B.trucks * capN;
+                return `<div class="text-[11px] text-sky-200">🚛 ${B.trucks} tanker${B.trucks > 1 ? "s" : ""} × ${nf(capN)} ${unit}${billed !== qn ? ` — ${nf(qn, 2)} ${unit} ordered, transport billed on ${nf(billed)} ${unit}` : ""} · ${inr(B.freight, 2)}/${unit}</div>`;
+              }
+              if (qn > 0 && R.st.fullTruckBilling && !B.veh) return `<div class="text-[11px] text-amber-300 font-bold">⚠ Tanker capacity is not set${B.route ? " for " + esc(trName(B.route) || "this transporter") : ""}, so transport is charged per ${unit} and does not change with quantity. Set it in Transporters &amp; Fleet.</div>`;
+              return "";
+            })()}
             <div class="text-[11px] text-slate-300">
               ${trList.length ? `<details class="hero-tr"><summary>📞 ${trList.length} transporter${trList.length > 1 ? "s" : ""} to call &amp; bargain <span class="hero-tr-first">· ${esc(trList[0].name)}${trList[0].phone ? ` (${esc(trList[0].phone)})` : ""}</span></summary><b>${trList.map(t => `${esc(t.name)}${t.phone ? ` (${esc(t.phone)})` : ""}`).join(" · ")}</b></details>` : `Fixed route rate can be bargained up or down below:`}
             </div>
@@ -10569,7 +10580,7 @@ function quotationPanel(r, R) {
   const d = qdoc(), u = R.pr.unit, open = !!UI.qOpen;
   const inBasket = d.lines.findIndex(l => l.productId === R.pr.id && norm(l.location) === norm(UI.q.loc));
   const total = d.lines.reduce((a, l) => a + (l.qty ? l.rateGst * l.qty : 0), 0);
-  const lines = d.lines.length ? `<div class="qlines">${d.lines.map((l, i) => `<div class="qline"><span><b>${esc(l.product)}</b><span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""} · ${l.credit ? l.credit + " days" : "advance"} · ex ${esc(l.source)}</span>${(() => { const b = lineBreakup(l); return b ? `<span class="qd-bk">Basic price <b>${inr(b.basic)}</b> + Transport <b>${inr(b.transport)}</b> = <b>${inr(b.rate)}</b><br>+ GST ${nf(b.gstPct)}% <b>${inr(b.gst, 2)}</b> = <b>${inr(b.rateGst, 2)}</b> incl. GST</span>` : ""; })()}</span><span class="n"><b>${inr(l.rate)}</b><span class="tiny" style="display:block">per ${l.unit} + GST</span></span><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>`).join("")}</div>`
+  const lines = d.lines.length ? `<div class="qlines">${d.lines.map((l, i) => `<div class="qline"><span><b>${esc(l.product)}</b><span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""} · ${l.credit ? l.credit + " days" : "advance"} · ex ${esc(l.source)}</span>${(() => { const same = norm(l.location) === norm(UI.q.loc) && l.productId === R.pr.id; if (!same) return ""; const diff = Math.abs((l.rate || 0) - r.rate) > 0.5 || (num(l.qty) || 0) !== (R.qty || 0) || (l.credit || 0) !== (R.days || 0); return diff ? `<span class="qd-stale">⚠ Calculator now shows ${inr(r.rate)} for ${R.qty ? nf(R.qty, 2) + " " + u : "no quantity"}${R.days ? ", " + R.days + " days credit" : ", advance"} — press <b>Update line</b> to refresh this line.</span>` : ""; })()}${(() => { const b = lineBreakup(l); return b ? `<span class="qd-bk">Basic price <b>${inr(b.basic)}</b> + Transport <b>${inr(b.transport)}</b> = <b>${inr(b.rate)}</b><br>+ GST ${nf(b.gstPct)}% <b>${inr(b.gst, 2)}</b> = <b>${inr(b.rateGst, 2)}</b> incl. GST</span>` : ""; })()}</span><span class="n"><b>${inr(l.rate)}</b><span class="tiny" style="display:block">per ${l.unit} + GST</span></span><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>`).join("")}</div>`
     : `<div class="qd-empty"><div style="font-size:30px">🧾</div><b>No products added yet</b><span class="tiny">Press <b>＋ Add to quotation</b> below the result. Add as many products as you need, then save one PDF.</span></div>`;
   return `<div class="qdock" role="region" aria-label="Quotation actions">
     <div class="qd-rate"><span class="tiny">Customer rate</span><b>${inr(r.rate)}</b><span class="tiny">/${u} + GST</span></div>

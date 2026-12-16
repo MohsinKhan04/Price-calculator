@@ -219,6 +219,7 @@
     .qd-head .tiny{color:#e0e7ff}
     .qd-head .btn{background:rgba(255,255,255,.18);border-color:transparent;color:#fff}
     .qd-body{flex:1;overflow-y:auto;padding:16px 18px;display:grid;gap:12px;align-content:start}
+    .qd-bk{display:block;margin-top:5px;font-size:11.5px;color:var(--ink);background:var(--surface,#fff);border:1px solid var(--line);border-radius:8px;padding:3px 8px;width:fit-content}
     .qd-empty{display:grid;gap:4px;justify-items:center;text-align:center;padding:22px 12px;border:1.5px dashed var(--line);border-radius:14px;color:var(--muted)}
     .qd-foot{display:flex;gap:8px;flex-wrap:wrap;padding:12px 18px;border-top:1px solid var(--line);background:var(--sunk)}
     .qd-foot #qsave{flex:1 1 100%;justify-content:center;padding:11px}
@@ -238,7 +239,7 @@
     #qform>*{margin-top:11px!important}
     #qform>*:first-child{margin-top:0!important}
     @media (min-width:1000px){ #qchips{grid-template-columns:minmax(0,3fr) minmax(0,2fr)!important} }
-    @media (min-width:1100px){ #hero-tiles{grid-template-columns:repeat(8,minmax(0,1fr))!important} }
+    @media (min-width:1100px){ #hero-tiles{grid-template-columns:repeat(var(--tiles,8),minmax(0,1fr))!important} }
     #hero-tiles>div{padding:7px 8px!important}
     #hero-tiles>div>span:last-child{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     #hero-tiles .text-base{font-size:15px;line-height:1.25}
@@ -5098,7 +5099,7 @@ function renderQuoteResults() {
       </div>
 
       <!-- Price build-up: basic - refinery discount = our price; our price + margin - discount + transport = customer rate -->
-      <div class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2 pt-3 text-center" id="hero-tiles">
+      <div class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2 pt-3 text-center" id="hero-tiles" style="--tiles:${R.custDisc ? 8 : 7}">
         <div class="bg-slate-800/60 border border-slate-700/60 rounded-xl p-3">
           <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Basic Price</span>
           <div class="text-base font-bold text-white font-mono mt-0.5">${inr(B.basic)}</div>
@@ -5127,11 +5128,12 @@ function renderQuoteResults() {
           <div class="text-base font-bold text-amber-300 font-mono mt-0.5">+${inr(R.margin)}</div>
           <span class="text-[10px] text-slate-400">${R.margin ? "Typed by you" : "None added"}</span>
         </div>
-        <div class="bg-slate-800/60 border border-rose-500/30 rounded-xl p-3">
+        ${R.custDisc ? `        <div class="bg-slate-800/60 border border-rose-500/30 rounded-xl p-3">
           <span class="text-[10px] uppercase font-bold text-rose-300 tracking-wider">− Discount</span>
           <div class="text-base font-bold text-rose-300 font-mono mt-0.5">−${inr(R.custDisc)}</div>
-          <span class="text-[10px] text-slate-400">${R.custDisc ? "To the customer" : "None given"}</span>
+          <span class="text-[10px] text-slate-400">To the customer</span>
         </div>
+` : ""}
         <div class="bg-slate-800/60 border border-slate-700/60 rounded-xl p-3">
           <span class="text-[10px] uppercase font-bold text-orange-400 tracking-wider">+ Credit Cost</span>
           <div class="text-base font-bold text-orange-400 font-mono mt-0.5">+${inr(B.credit)}</div>
@@ -5357,7 +5359,7 @@ function selectText(el) { const r = document.createRange(); r.selectNodeContents
 
 function quoteMessage(r, R) {
   const q = UI.q, u = R.pr.unit, valid = nextRevision(R.cyc.effectiveDate);
-  return `${q.customer ? `Dear ${q.customer},\n\n` : ""}Our offer for ${R.pr.name}, delivered at ${q.loc}:\n\nRate: ${inr(r.rate)} per ${u} + GST ${nf(R.gst)}%\nRate incl. GST: ${inr(r.rateGst, 2)} per ${u}${R.qty ? `\nQuantity: ${nf(R.qty, 2)} ${u} (approx. order value ${inr(r.orderValue)} incl. GST)` : ""}\nPayment: ${R.days ? nf(R.days) + " days credit" : "advance"}\nValidity: till ${fmtDate(dayBefore(valid))} (next refinery price revision)\n\n${tpl().companyName}`;
+  return `${q.customer ? `Dear ${q.customer},\n\n` : ""}Our offer for ${R.pr.name}, delivered at ${q.loc}:\n\nBasic price: ${inr(r.rate - r.freight)} per ${u}\nTransport: ${inr(r.freight)} per ${u}\nRate: ${inr(r.rate)} per ${u} + GST ${nf(R.gst)}%\nRate incl. GST: ${inr(r.rateGst, 2)} per ${u}${R.qty ? `\nQuantity: ${nf(R.qty, 2)} ${u} (approx. order value ${inr(r.orderValue)} incl. GST)` : ""}\nPayment: ${R.days ? nf(R.days) + " days credit" : "advance"}\nValidity: till ${fmtDate(dayBefore(valid))} (next refinery price revision)\n\n${tpl().companyName}`;
 }
 
 function breakdown(r, R) {
@@ -10556,11 +10558,17 @@ function lineFrom(r, R) {
     creditCost: Math.round(r.credit * 100) / 100, margin: R.margin, custDiscount: R.custDisc, cycleDate: R.cyc.effectiveDate
   };
 }
+// Customer-facing price breakup per unit (excl. GST): Basic price (our price + margin, with credit cost built in, not shown) + Transport = Rate.
+function lineBreakup(l) {
+  if (l == null || l.rate == null || l.freight == null || !isFinite(l.freight)) return null;
+  const transport = Math.round(l.freight * 100) / 100, basic = Math.round((l.rate - transport) * 100) / 100;
+  return { basic, transport, rate: l.rate };
+}
 function quotationPanel(r, R) {
   const d = qdoc(), u = R.pr.unit, open = !!UI.qOpen;
   const inBasket = d.lines.findIndex(l => l.productId === R.pr.id && norm(l.location) === norm(UI.q.loc));
   const total = d.lines.reduce((a, l) => a + (l.qty ? l.rateGst * l.qty : 0), 0);
-  const lines = d.lines.length ? `<div class="qlines">${d.lines.map((l, i) => `<div class="qline"><span><b>${esc(l.product)}</b><span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""} · ${l.credit ? l.credit + " days" : "advance"} · ex ${esc(l.source)}</span></span><span class="n"><b>${inr(l.rate)}</b><span class="tiny" style="display:block">per ${l.unit} + GST</span></span><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>`).join("")}</div>`
+  const lines = d.lines.length ? `<div class="qlines">${d.lines.map((l, i) => `<div class="qline"><span><b>${esc(l.product)}</b><span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""} · ${l.credit ? l.credit + " days" : "advance"} · ex ${esc(l.source)}</span>${(() => { const b = lineBreakup(l); return b ? `<span class="qd-bk">Basic price <b>${inr(b.basic)}</b> + Transport <b>${inr(b.transport)}</b></span>` : ""; })()}</span><span class="n"><b>${inr(l.rate)}</b><span class="tiny" style="display:block">per ${l.unit} + GST</span></span><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>`).join("")}</div>`
     : `<div class="qd-empty"><div style="font-size:30px">🧾</div><b>No products added yet</b><span class="tiny">Press <b>＋ Add to quotation</b> below the result. Add as many products as you need, then save one PDF.</span></div>`;
   return `<div class="qdock" role="region" aria-label="Quotation actions">
     <div class="qd-rate"><span class="tiny">Customer rate</span><b>${inr(r.rate)}</b><span class="tiny">/${u} + GST</span></div>
@@ -10714,6 +10722,23 @@ function buildQuotationPdf(doc){
     y-=h;line(M,y,W-2*M+M,y);
   });
   if(showAmt){const tot=doc.lines.reduce((a,l)=>a+(l.qty?l.rateGst*l.qty:0),0);need(22);rect(M,y-20,W-2*M,20,C.limeSoft);text("Total (incl. GST)",W-M-cols[cols.length-1][1]-14,y-14,9,true,C.ink,"right");text(rs(tot),W-M-6,y-14,9.5,true,C.brand,"right");y-=20}
+  const bl=doc.lines.filter(l=>lineBreakup(l));
+  if(bl.length){
+    y-=14;need(70);text("Price breakup (per unit, excl. GST)",M,y,10,true,C.brand);y-=8;
+    const bw=92,bcols=[["Product / delivered at",W-2*M-3*bw,"left"],["Basic price (Rs.)",bw,"right"],["Transport (Rs.)",bw,"right"],["Rate excl. GST (Rs.)",bw,"right"]];
+    const bHead=()=>{rect(M,y-20,W-2*M,22,C.brand);let x=M;bcols.forEach(([h,w,al])=>{const tx=al==="right"?x+w-6:x+6;const ls=wrap(h,7.5,true,w-8);ls.slice(0,2).forEach((l,i)=>text(l,tx,y-(ls.length>1?8:12)-i*8.5,7.5,true,C.white,al));x+=w});y-=22};
+    bHead();
+    bl.forEach((l,i)=>{const b=lineBreakup(l);
+      const vals=[`${l.product} - ${l.location} (per ${l.unit})`,rs(b.basic),rs(b.transport),rs(b.rate)];
+      const cells=vals.map((v,ci)=>wrap(v,8.8,false,bcols[ci][1]-10));
+      const h=Math.max(...cells.map(c=>c.length))*11+10;
+      if(y-h<70){newPage();y-=6;bHead()}
+      if(i%2===1)rect(M,y-h,W-2*M,h,C.limeSoft);
+      let x=M;cells.forEach((ls,ci)=>{const[_,w,al]=bcols[ci];const tx=al==="right"?x+w-6:x+6;ls.forEach((tt,li)=>text(tt,tx,y-14-li*11,8.8,ci===3&&li===0,C.ink,al));x+=w});
+      y-=h;line(M,y,W-M,y);
+    });
+    y-=4;
+  }
   y-=10;text("All amounts in Indian Rupees.",M,y,8,false,C.muted);y-=22;
   const terms=(T.terms||[]).map(t=>fillTokens(t,doc)).filter(Boolean);
   if(terms.length){need(40);text("Terms and conditions",M,y,10.5,true,C.brand);y-=15;

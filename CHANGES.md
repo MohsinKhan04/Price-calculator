@@ -409,6 +409,11 @@ Checked again after the changes: 133 server checks, 107 + 19 + 25 browser checks
 
 New code is kept apart from the old code: one new file (`crm.js`), six new database tables (all start with `crm_`), and small additions to `server.js` and `index.html`. Nothing was removed or rewritten.
 
+## 3.9.14
+- Quotation builder moved out of the bottom of the page: a floating bar (customer rate, ＋ Add to quotation, 🧾 Quotation, 📋 Copy) stays on screen, and the quotation opens as a side drawer. No more scrolling down to quote a client.
+- Builder simplified: Customer name; Address & GSTIN optional (collapsed); removed Kind attention and Enquiry ref. (picking a customer no longer fills Kind attn.). Total incl. GST shown when quantities are given.
+- Transport options and Working breakdown now sit side by side (half the height).
+
 ## 3.9.13
 - Quote form made shorter: smaller product/town chips (product chips get the wider column), tighter cards, helper sentences removed (the fields keep their labels), less padding. Same fields and behaviour.
 

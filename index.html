@@ -203,6 +203,27 @@
       .modal-card, .ua-dlg { max-height: 92vh; overflow-y: auto; }
       input, select, textarea { font-size: 16px; }   /* stops the phone zooming in when a box is tapped */
     }
+    /* quotation dock + drawer */
+    .qdock{position:fixed;right:22px;bottom:16px;z-index:60;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px 8px 16px;border-radius:16px;background:#0f172a;color:#fff;box-shadow:0 14px 34px -10px rgba(2,6,23,.55);border:1px solid rgba(148,163,184,.25)}
+    .qd-rate{display:flex;align-items:baseline;gap:6px;margin-right:6px}
+    .qd-rate b{font-size:18px;font-family:'JetBrains Mono',monospace;color:#fbbf24}
+    .qd-rate .tiny{color:#94a3b8}
+    .qdock .btn{padding:8px 13px;font-size:13px}
+    .qd-n{display:inline-grid;place-items:center;min-width:19px;height:19px;border-radius:99px;background:#fff;color:#4338ca;font-size:11px;font-weight:800;margin-left:4px}
+    .qd-back{position:fixed;inset:0;z-index:70;background:rgba(15,23,42,.42)}
+    .qd-back[hidden]{display:none}
+    .qdrawer{position:fixed;top:0;right:0;bottom:0;z-index:71;width:min(430px,100vw);background:var(--surface,#fff);box-shadow:-18px 0 40px -14px rgba(2,6,23,.4);display:flex;flex-direction:column;transform:translateX(105%);transition:transform .22s ease;visibility:hidden}
+    .qdrawer.open{transform:none;visibility:visible}
+    .qd-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 18px;color:#fff;background:linear-gradient(135deg,#4f46e5,#7c3aed)}
+    .qd-head h3{margin:0;font-size:17px;font-weight:800}
+    .qd-head .tiny{color:#e0e7ff}
+    .qd-head .btn{background:rgba(255,255,255,.18);border-color:transparent;color:#fff}
+    .qd-body{flex:1;overflow-y:auto;padding:16px 18px;display:grid;gap:12px;align-content:start}
+    .qd-empty{display:grid;gap:4px;justify-items:center;text-align:center;padding:22px 12px;border:1.5px dashed var(--line);border-radius:14px;color:var(--muted)}
+    .qd-foot{display:flex;gap:8px;flex-wrap:wrap;padding:12px 18px;border-top:1px solid var(--line);background:var(--sunk)}
+    .qd-foot #qsave{flex:1 1 100%;justify-content:center;padding:11px}
+    .qd-foot .btn[disabled]{opacity:.5}
+    @media (max-width:640px){ .qdock{left:8px;right:8px;bottom:8px;justify-content:space-between;padding:8px 10px} .qd-rate{width:100%} .qdock .btn{flex:1 1 auto;justify-content:center} }
     /* compact quote form: less scrolling before the result */
     #qform .chips{gap:5px}
     #qform .chip{padding:3px 9px;font-size:12px;gap:4px}
@@ -5351,8 +5372,7 @@ function breakdown(r, R) {
       <span class="n"><b>${inr(num(x.rate))}</b><span class="tiny" style="display:block">per ${u}</span></span></button>`;
   }).join("");
   const pend = r.ro.pend.map(x => `<div class="topt dis"><span><b>${esc(trName(x) || "Transporter not set")}</b><span class="tiny" style="display:block">${esc(x.loading)} → ${esc(x.delivery)} · rate pending</span></span><span class="n tiny">—</span></div>`).join("");
-  return `<section class="split fade">
-   <div class="stack" style="gap:16px">
+  return `<section class="split fade" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr))">
    <div class="panel pad stack" data-live style="gap:10px">
      <div class="sechead"><h3>Transport options · ${esc(r.s.name)}</h3><span class="tiny">cheapest first · tap to use</span></div>
      <div class="topts">${opts || `<p class="tiny" style="margin:0">No saved transport rate on this route.</p>`}${pend}</div>
@@ -5378,8 +5398,8 @@ function breakdown(r, R) {
      <div class="actions pt-2 border-t border-slate-100 justify-end">
        <button class="btn small" id="savequickquote" type="button" ${S.canQuote ? "" : "disabled"}>🔖 Log Quick Quote</button>
      </div>
-   </div></div>
-   <div style="position:sticky;top:90px">${quotationPanel(r, R)}</div></section>`;
+   </div>
+   </section>${quotationPanel(r, R)}`;
 }
 
 async function saveQuote(r, R) {
@@ -10537,22 +10557,36 @@ function lineFrom(r, R) {
   };
 }
 function quotationPanel(r, R) {
-  const d = qdoc(), u = R.pr.unit;
+  const d = qdoc(), u = R.pr.unit, open = !!UI.qOpen;
   const inBasket = d.lines.findIndex(l => l.productId === R.pr.id && norm(l.location) === norm(UI.q.loc));
-  return `<div class="panel pad stack qpanel" data-live style="gap:12px">
-    <div class="sechead"><h3>Customer Quotation Builder</h3><span class="tiny">${d.lines.length} line${d.lines.length === 1 ? "" : "s"}</span></div>
-    <button class="btn lime w-full justify-center" id="qadd" type="button" ${S.canQuote ? "" : "disabled"}>${inBasket >= 0 ? "🔄 Update this line in quotation" : "＋ Add " + esc(shortName(R.pr)) + " to " + esc(UI.q.loc) + " at " + inr(r.sell) + "/" + u}</button>
-    ${d.lines.length ? `<div class="qlines">${d.lines.map((l, i) => `<div class="qline"><span><b>${esc(l.product)}</b><span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""} · ${l.credit ? l.credit + " days" : "advance"} · ex ${esc(l.source)}</span></span><span class="n"><b>${inr(l.rate)}</b><span class="tiny" style="display:block">per ${l.unit} + GST</span></span><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>`).join("")}</div>` : `<p class="tiny" style="margin:0">Add one or more products to generate a formal A4 PDF quotation on your company letterhead.</p>`}
-    ${d.lines.length ? `
-    <div class="row2"><div class="field"><label class="lbl" for="qc-name">Customer</label><input type="text" id="qc-name" value="${esc(d.cust.name || UI.q.customer)}" placeholder="Company name"></div>
-      <div class="field"><label class="lbl" for="qc-attn">Kind attention</label><input type="text" id="qc-attn" value="${esc(d.cust.attn)}" placeholder="Contact person"></div></div>
-    <div class="field"><label class="lbl" for="qc-addr">Address</label><textarea id="qc-addr" rows="2" placeholder="Customer address">${esc(d.cust.address)}</textarea></div>
-    <div class="row2"><div class="field"><label class="lbl" for="qc-gst">Customer GSTIN</label><input type="text" id="qc-gst" value="${esc(d.cust.gstin)}"></div>
-      <div class="field"><label class="lbl" for="qc-ref">Enquiry ref.</label><input type="text" id="qc-ref" value="${esc(d.ref)}" placeholder="optional"></div></div>
-    <div class="actions"><button class="btn primary" id="qsave" type="button" ${S.canQuote ? "" : "disabled"}>💾 Save &amp; Download PDF</button><button class="btn" id="qdraft" type="button">📄 Draft PDF</button><button class="btn small" id="qclear" type="button">Clear</button></div>
-    <p class="tiny" style="margin:0">Uses the template in Master file → Quotation template. Saving assigns the next quotation number and logs it in Saved quotes.</p>` : ""}
-    <details open><summary class="tiny">Short message for WhatsApp / Email</summary><pre class="msg" id="msgtext" style="margin-top:8px">${esc(quoteMessage(r, R))}</pre><button class="btn small" id="copymsg" type="button" style="margin-top:8px">📋 Copy WhatsApp / Email message</button></details>
-  </div>`;
+  const total = d.lines.reduce((a, l) => a + (l.qty ? l.rateGst * l.qty : 0), 0);
+  const lines = d.lines.length ? `<div class="qlines">${d.lines.map((l, i) => `<div class="qline"><span><b>${esc(l.product)}</b><span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""} · ${l.credit ? l.credit + " days" : "advance"} · ex ${esc(l.source)}</span></span><span class="n"><b>${inr(l.rate)}</b><span class="tiny" style="display:block">per ${l.unit} + GST</span></span><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>`).join("")}</div>`
+    : `<div class="qd-empty"><div style="font-size:30px">🧾</div><b>No products added yet</b><span class="tiny">Press <b>＋ Add to quotation</b> below the result. Add as many products as you need, then save one PDF.</span></div>`;
+  return `<div class="qdock" role="region" aria-label="Quotation actions">
+    <div class="qd-rate"><span class="tiny">Customer rate</span><b>${inr(r.rate)}</b><span class="tiny">/${u} + GST</span></div>
+    <button class="btn lime" id="qadd" type="button" ${S.canQuote ? "" : "disabled"} title="${esc(shortName(R.pr))} to ${esc(UI.q.loc)} at ${inr(r.sell)}/${u}">${inBasket >= 0 ? "🔄 Update line" : "＋ Add to quotation"}</button>
+    <button class="btn primary" id="qopen" type="button">🧾 Quotation${d.lines.length ? ` <span class="qd-n">${d.lines.length}</span>` : ""}</button>
+    <button class="btn" id="copymsg" type="button" title="Copy a short WhatsApp / Email message">📋 Copy</button>
+  </div>
+  <div class="qd-back" id="qd-back" ${open ? "" : "hidden"}></div>
+  <aside class="qdrawer ${open ? "open" : ""}" id="qdrawer" aria-label="Customer quotation">
+    <div class="qd-head"><div><h3>Customer Quotation</h3><span class="tiny">${d.lines.length} line${d.lines.length === 1 ? "" : "s"}${total ? ` · total ${inr(total, 2)} incl. GST` : ""}</span></div><button class="btn small" id="qclose" type="button" aria-label="Close">✕</button></div>
+    <div class="qd-body">
+      ${lines}
+      <div class="field"><label class="lbl" for="qc-name">Customer</label><input type="text" id="qc-name" value="${esc(d.cust.name || UI.q.customer)}" placeholder="Company name"></div>
+      <details ${d.cust.address || d.cust.gstin ? "open" : ""}><summary class="tiny" style="cursor:pointer">Address &amp; GSTIN (optional)</summary>
+        <div class="stack" style="gap:8px;margin-top:8px">
+          <div class="field"><label class="lbl" for="qc-addr">Address</label><textarea id="qc-addr" rows="2" placeholder="Customer address">${esc(d.cust.address)}</textarea></div>
+          <div class="field"><label class="lbl" for="qc-gst">Customer GSTIN</label><input type="text" id="qc-gst" value="${esc(d.cust.gstin)}"></div>
+        </div></details>
+      <details><summary class="tiny" style="cursor:pointer">Short message for WhatsApp / Email</summary><pre class="msg" id="msgtext" style="margin-top:8px">${esc(quoteMessage(r, R))}</pre></details>
+    </div>
+    <div class="qd-foot">
+      <button class="btn primary" id="qsave" type="button" ${S.canQuote && d.lines.length ? "" : "disabled"}>💾 Save &amp; Download PDF</button>
+      <button class="btn" id="qdraft" type="button" ${d.lines.length ? "" : "disabled"}>📄 Draft PDF</button>
+      <button class="btn small" id="qclear" type="button" ${d.lines.length ? "" : "disabled"}>Clear</button>
+    </div>
+  </aside>`;
 }
 function bindQuotationPanel(box, r, R) {
   const d = qdoc();
@@ -10564,15 +10598,21 @@ function bindQuotationPanel(box, r, R) {
     if (i >= 0) d.lines[i] = l; else d.lines.push(l);
     if (!d.cust.name && UI.q.customer) d.cust.name = UI.q.customer;
     saveWorkspaceState(200);
-    toast(i >= 0 ? "Quotation line updated" : "Added to quotation basket");
+    toast(i >= 0 ? "Quotation line updated" : "Added to quotation");
+    UI.qOpen = true;
     renderQuoteResults();
   };
+  const setQ = on => { UI.qOpen = on; box.querySelector("#qdrawer")?.classList.toggle("open", on); const bk = box.querySelector("#qd-back"); if (bk) bk.hidden = !on; };
+  box.querySelector("#qopen")?.addEventListener("click", () => setQ(!UI.qOpen));
+  box.querySelector("#qclose")?.addEventListener("click", () => setQ(false));
+  box.querySelector("#qd-back")?.addEventListener("click", () => setQ(false));
+  if (!window._qEsc) { window._qEsc = true; document.addEventListener("keydown", e => { if (e.key === "Escape" && UI.qOpen) { UI.qOpen = false; document.querySelector("#qdrawer")?.classList.remove("open"); const bk = document.querySelector("#qd-back"); if (bk) bk.hidden = true; } }); }
   box.querySelectorAll("[data-qrm]").forEach(b => b.onclick = () => { d.lines.splice(+b.dataset.qrm, 1); saveWorkspaceState(200); renderQuoteResults(); });
   const f = (id, set) => { const el = box.querySelector(id); if (el) el.addEventListener("input", e => { set(e.target.value); saveWorkspaceState(350); }); };
-  f("#qc-name", v => d.cust.name = v); f("#qc-attn", v => d.cust.attn = v); f("#qc-addr", v => d.cust.address = v); f("#qc-gst", v => d.cust.gstin = v); f("#qc-ref", v => d.ref = v);
+  f("#qc-name", v => d.cust.name = v); f("#qc-addr", v => d.cust.address = v); f("#qc-gst", v => d.cust.gstin = v);
   const dr = box.querySelector("#qdraft"); if (dr) dr.onclick = () => downloadQuotation({ ...d, number: "DRAFT", date: todayISO() });
   const sv = box.querySelector("#qsave"); if (sv) sv.onclick = () => saveQuotation();
-  const cl = box.querySelector("#qclear"); if (cl) cl.onclick = () => { if (!cl.dataset.armed) { cl.dataset.armed = 1; cl.textContent = "Clear all lines?"; return; } UI.qdoc = null; saveWorkspaceState(200); renderQuoteResults(); };
+  const cl = box.querySelector("#qclear"); if (cl) cl.onclick = () => { if (!cl.dataset.armed) { cl.dataset.armed = 1; cl.textContent = "Clear all lines?"; return; } UI.qdoc = null; UI.qOpen = false; saveWorkspaceState(200); renderQuoteResults(); };
 }
 function fyLabel(iso) { const [y, m] = iso.split("-").map(Number); const s = m >= 4 ? y : y - 1; return `${String(s).slice(2)}-${String(s + 1).slice(2)}`; }
 function shortNameOf(id, name) { const p = prodMap()[id]; return p ? shortName(p) : name; }
@@ -10600,7 +10640,7 @@ async function saveQuotation() {
     toast("Saved as " + number + " & downloading PDF!");
     await logQuotationEvent({ action: "Generated & Downloaded A4 PDF Quotation", actionType: "pdf", quoteNumber: number, customer: d.cust.name, location: [...new Set(d.lines.map(l => l.location))].join(", "), product: d.lines.map(l => l.product).join(", "), qty: d.lines.map(l => l.qty ? l.qty + " " + l.unit : "").filter(Boolean).join(", "), rate: d.lines[0]?.rate, rateGst: d.lines[0]?.rateGst, margin: d.lines[0]?.margin, refinery: d.lines.map(l => l.source).join(", ") });
     await downloadQuotation(doc);
-    UI.qdoc = null;
+    UI.qdoc = null; UI.qOpen = false;
     renderQuoteResults();
   } catch (e) { toast("Couldn't save: " + (e?.message || e?.code)); }
   finally { inflight--; setSync(); }
@@ -12437,7 +12477,7 @@ function crmRevise(q) {
 }
 function crmUseCustomerInCalculator(c) {
   UI.q.customer = c.name; UI.q.customerId = c.id;
-  const d = qdoc(); d.cust = { name: c.name, address: [c.billingAddress, [c.city, c.state].filter(Boolean).join(", ")].filter(Boolean).join("\n"), attn: c.contactPerson || "", phone: c.mobile || "", gstin: c.gstNo || "" };
+  const d = qdoc(); d.cust = { name: c.name, address: [c.billingAddress, [c.city, c.state].filter(Boolean).join(", ")].filter(Boolean).join("\n"), attn: "", phone: c.mobile || "", gstin: c.gstNo || "" };
   saveWorkspaceState(200);
 }
 

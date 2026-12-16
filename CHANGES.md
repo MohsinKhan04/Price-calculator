@@ -409,6 +409,9 @@ Checked again after the changes: 133 server checks, 107 + 19 + 25 browser checks
 
 New code is kept apart from the old code: one new file (`crm.js`), six new database tables (all start with `crm_`), and small additions to `server.js` and `index.html`. Nothing was removed or rewritten.
 
+## 3.9.11
+- A quotation now lists only refineries that have a price for that product in the price list. Removed the old fallbacks that borrowed another refinery's price (same company, e.g. HPCL Hazira using HPCL Mumbai's MTO price) or a "benchmark" price. A custom basic typed by hand still works.
+
 ## 3.9.10
 - Route maps now use Google Maps tiles (OpenStreetMap showed "Access blocked"); automatic CARTO fallback if Google refuses tiles.
 

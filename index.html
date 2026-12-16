@@ -2847,41 +2847,9 @@ function findLatestPriceEntryForSource(s, prodId, preferredCycle) {
     }
   }
 
-  // Tier 2: Same Refinery Brand match (e.g. RIL circular price applied to RIL Jamnagar DTA/SEZ, or IOCL circular price applied to IOCL locations)
-  const matchesBrandOnly = entrySid => {
-    const entrySrc = SM[entrySid];
-    const eBrand = entrySrc ? getSourceBrandName(entrySrc) : norm(entrySid).replace(/-/g, " ");
-    return areRefineryBrandsEquivalent(sBrand, eBrand);
-  };
-
-  for (const c of orderedCycles) {
-    for (const prEntry of (c?.prices || [])) {
-      if (doesProductMatch(prEntry.productId, prodId) && matchesBrandOnly(prEntry.sourceId) && num(prEntry.basic) > 0) {
-        return { entry: { ...prEntry, sourceId: s.id }, cycle: c, isBrandFallback: true };
-      }
-    }
-  }
-
-  // Tier 3: Product Benchmark Basic Price from saved cycles (or standard petrochemical benchmark)
-  // so no active refinery is left unquoted at the bottom when comparing routes like Delhi or Nagpur!
-  for (const c of orderedCycles) {
-    const validForProd = (c?.prices || []).filter(prEntry => doesProductMatch(prEntry.productId, prodId) && num(prEntry.basic) > 0);
-    if (validForProd.length > 0) {
-      const refEntry = validForProd[0];
-      return {
-        entry: { sourceId: s.id, productId: prodId, basic: num(refEntry.basic), maxDiscount: 0 },   // another refinery's discount does not belong to this one
-        cycle: c,
-        isBenchmarkBasic: true
-      };
-    }
-  }
-
-  const stdBasic = getStandardBenchmarkForProduct(prodId, P[prodId]?.name);
-  return {
-    entry: { sourceId: s.id, productId: prodId, basic: stdBasic, maxDiscount: 0 },
-    cycle: preferredCycle,
-    isBenchmarkBasic: true
-  };
+  // No price listed for this refinery + product in the price list: it is NOT quoted. (Earlier versions borrowed another
+  // refinery's price of the same company, or a "benchmark" price, so a refinery that does not supply the product showed up.)
+  return { entry: null, cycle: null, isExact: false };
 }
 
 function computeQuote(q) {
@@ -2906,7 +2874,11 @@ function computeQuote(q) {
     const p = foundPrice.entry || { sourceId: s.id, productId: q.product, basic: null, maxDiscount: 0 };
     const mb = num(q.manualBasic[s.id]);
     const basic = mb > 0 ? mb : num(p.basic);
-    if (!(basic > 0)) { noprice.push({ s, p }); continue; }
+    if (!(basic > 0)) {
+      // Only a refinery that is on this revision's list for the product but has a dash for the price is mentioned; a refinery that does not supply the product is simply left out.
+      if ((cyc?.prices || []).some(x => x.sourceId === s.id && doesProductMatch(x.productId, q.product))) noprice.push({ s, p });
+      continue;
+    }
     const isBenchmarkBasic = !(mb > 0) && !!(foundPrice.isBenchmarkBasic || foundPrice.isBrandFallback);
     const basicBadge = mb > 0 ? "custom basic" : foundPrice.isBrandFallback ? "brand circular rate" : foundPrice.isBenchmarkBasic ? "benchmark basic (editable)" : "circular rate";
 

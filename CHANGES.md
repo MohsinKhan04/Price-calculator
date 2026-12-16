@@ -409,6 +409,9 @@ Checked again after the changes: 133 server checks, 107 + 19 + 25 browser checks
 
 New code is kept apart from the old code: one new file (`crm.js`), six new database tables (all start with `crm_`), and small additions to `server.js` and `index.html`. Nothing was removed or rewritten.
 
+## 3.9.13
+- Quote form made shorter: smaller product/town chips (product chips get the wider column), tighter cards, helper sentences removed (the fields keep their labels), less padding. Same fields and behaviour.
+
 ## 3.9.12
 - Price result card made compact: all 8 cost tiles in one row, tighter spacing, long transporter list folded into one tap-to-open line. Less scrolling to reach what is below.
 

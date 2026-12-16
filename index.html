@@ -203,6 +203,20 @@
       .modal-card, .ua-dlg { max-height: 92vh; overflow-y: auto; }
       input, select, textarea { font-size: 16px; }   /* stops the phone zooming in when a box is tapped */
     }
+    /* compact quote form: less scrolling before the result */
+    #qform .chips{gap:5px}
+    #qform .chip{padding:3px 9px;font-size:12px;gap:4px}
+    #qform .chip .liq{transform:scale(.82);margin:-2px -2px -2px -3px}
+    #qform .input-box-card{padding:9px 12px 10px!important}
+    #qform .input-box-card>*{margin-top:5px!important}
+    #qform .input-box-card>*:first-child{margin-top:0!important}
+    #qform .input-box-card>p{display:none}
+    #qform #q-days-hint{display:none}
+    #qform .input-box-card input,#qform .input-box-card select{padding-top:6px!important;padding-bottom:6px!important;font-size:14px}
+    #qform{padding:14px 16px!important}
+    #qform>*{margin-top:11px!important}
+    #qform>*:first-child{margin-top:0!important}
+    @media (min-width:1000px){ #qchips{grid-template-columns:minmax(0,3fr) minmax(0,2fr)!important} }
     @media (min-width:1100px){ #hero-tiles{grid-template-columns:repeat(8,minmax(0,1fr))!important} }
     #hero-tiles>div{padding:7px 8px!important}
     #hero-tiles>div>span:last-child{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -4748,8 +4762,8 @@ function viewQuote() {
     </div>
 
     <!-- Quick Product & Popular Delivery Town Chips -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <div class="space-y-1.5">
+    <div class="grid grid-cols-1 gap-3" id="qchips">
+      <div class="space-y-1.5" id="qchips-prod">
         <span class="text-xs font-extrabold uppercase tracking-wider text-indigo-950 flex items-center gap-1.5">
           <span class="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] inline-flex items-center justify-center">1</span>
           Quick Select Product

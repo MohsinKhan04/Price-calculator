@@ -3288,6 +3288,21 @@ try {
   if (sr) dynamicRoadKmCache = JSON.parse(sr) || {};
 } catch (e) {}
 
+// Base map: Google Maps tiles (OpenStreetMap's public servers block app traffic). If Google ever refuses, falls back to CARTO so the map never shows an error picture.
+function addBaseMap(map) {
+  const g = L.tileLayer("https://mt{s}.google.com/vt/lyrs=m&hl=en&gl=IN&x={x}&y={y}&z={z}", {
+    subdomains: "0123", maxZoom: 20, attribution: "Map data &copy; Google"
+  }).addTo(map);
+  let bad = 0, swapped = false;
+  g.on("tileerror", () => {
+    if (swapped || ++bad < 3) return;
+    swapped = true; map.removeLayer(g);
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+      subdomains: "abcd", maxZoom: 19, attribution: "&copy; OpenStreetMap &copy; CARTO"
+    }).addTo(map);
+  });
+  return g;
+}
 // Live OpenStreetMap Nominatim Geocoder: Resolves ANY new customer town, village, MIDC, or PIN code in India on the fly!
 async function geocodeTownLive(townName) {
   if (!townName) return null;
@@ -3417,9 +3432,7 @@ function mountInlineQuoteMap(containerId, fromTown, toTown, refineryName) {
       }
       const map = L.map(el, { scrollWheelZoom: false }).setView([(c1[0] + c2[0]) / 2, (c1[1] + c2[1]) / 2], 6);
       activeQuoteLeafletMap = map;
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: "&copy; OpenStreetMap"
-      }).addTo(map);
+      addBaseMap(map);
 
       const refIcon = L.divIcon({
         className: "",
@@ -3573,9 +3586,7 @@ function viewMap() {
       }
       const map = L.map(el).setView([21.1458, 79.0882], 5);
       dedicatedLeafletMap = map;
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: "&copy; OpenStreetMap contributors"
-      }).addTo(map);
+      addBaseMap(map);
 
       const boundsPts = [];
       sources.forEach(s => {

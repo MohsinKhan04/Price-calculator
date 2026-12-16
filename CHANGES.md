@@ -409,6 +409,9 @@ Checked again after the changes: 133 server checks, 107 + 19 + 25 browser checks
 
 New code is kept apart from the old code: one new file (`crm.js`), six new database tables (all start with `crm_`), and small additions to `server.js` and `index.html`. Nothing was removed or rewritten.
 
+## 3.9.10
+- Route maps now use Google Maps tiles (OpenStreetMap showed "Access blocked"); automatic CARTO fallback if Google refuses tiles.
+
 ## 3.9.9
 - Edit-account dialog redesigned: avatar header, icon fields, live "will sign in with …" hint, close button. Only Full name and Gmail are shown (no Username).
 

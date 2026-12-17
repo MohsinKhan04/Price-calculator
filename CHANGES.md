@@ -409,6 +409,13 @@ Checked again after the changes: 133 server checks, 107 + 19 + 25 browser checks
 
 New code is kept apart from the old code: one new file (`crm.js`), six new database tables (all start with `crm_`), and small additions to `server.js` and `index.html`. Nothing was removed or rewritten.
 
+## 3.9.19
+- A new quote starts as Cash (0 credit days, no credit cost) unless an admin sets default credit days in Credit Cost & Rules. Credit cost only appears when credit days are entered.
+- The big rate box on the result card now also shows the Order total (quantity x rate) excl. and incl. GST.
+
+## 3.9.18
+- Order total shown as quantity x rate: result card (Product qty x price + Transport qty x rate = total excl. GST + GST = total incl. GST), quotation drawer, WhatsApp/Email message, and an "Order value" table in the PDF. Per-unit pricing is unchanged.
+
 ## 3.9.17
 - Prices stay PER KL / PER UNIT (transport rate x 1). Full-tanker billing stays an optional admin setting, OFF by default.
 - Result card says how transport was worked out ("2 tankers x 25 KL ... billed on 50 KL") or warns when no tanker capacity is set (price then cannot change with quantity).

@@ -1157,7 +1157,8 @@ const inr = (n, d = 0) => n == null || !isFinite(n) ? "—" : "₹" + Number(n).
 const nf = (n, d = 0) => n == null || !isFinite(n) ? "—" : Number(n).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
 const fmtDate = iso => { if (!iso) return "—"; const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }); };
 const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
-const settings = () => Object.assign({}, DEF_SETTINGS, S.settings || {});
+// A quote starts as Cash (no credit days, no credit cost) unless an admin has chosen default credit days (cdSet) in Credit Cost & Rules.
+const settings = () => { const s = Object.assign({}, DEF_SETTINGS, S.settings || {}); if (!s.cdSet) s.defaultCreditDays = 0; return s; };
 const tpl = () => Object.assign({}, DEF_TEMPLATE, S.template || {});
 const prodMap = () => Object.fromEntries((S.catalog?.products || []).map(p => [p.id, p]));
 const srcMap = () => Object.fromEntries((S.catalog?.sources || []).map(s => [s.id, s]));
@@ -5096,6 +5097,11 @@ function renderQuoteResults() {
             <span class="text-xs text-slate-400 font-normal">/ ${unit}</span>
           </div>
           <div class="text-[10px] text-slate-400 mt-0.5 font-mono">GST ${nf(R.gst)}% = ${inr(B.gstAmt, 2)}</div>
+          ${R.qty > 0 ? `<div id="hero-total" class="mt-2 pt-2 border-t border-slate-700">
+            <span class="text-[11px] uppercase tracking-wider text-slate-400 font-bold">Order total · ${nf(R.qty, 2)} ${unit}</span>
+            <div class="text-2xl font-black text-amber-400 font-mono leading-tight">${inr(B.rate * R.qty, 2)} <span class="text-[10px] text-slate-400 font-normal">excl. GST</span></div>
+            <div class="text-lg font-black text-emerald-400 font-mono leading-tight">${inr(B.rateGst * R.qty, 2)} <span class="text-[10px] text-slate-400 font-normal">incl. GST</span></div>
+          </div>` : ""}
         </div>
       </div>
 
@@ -5152,6 +5158,13 @@ function renderQuoteResults() {
         &nbsp;·&nbsp; Customer rate = ${inr(B.net)}${R.margin ? ` + ${inr(R.margin)} margin` : ""}${R.custDisc ? ` − ${inr(R.custDisc)} discount` : ""} + ${inr(B.freight)} transport${B.credit ? ` + ${inr(B.credit, 2)} credit cost` : ""} = <b class="text-amber-300">${inr(B.sell, B.sell % 1 ? 2 : 0)}</b>
         ${B.belowCost ? `<span class="ml-2 px-2 py-0.5 rounded bg-rose-500 text-white font-extrabold not-italic">⚠ Below our cost (${inr(B.landed)})</span>` : ""}
       </div>
+      ${(() => {
+        const o = orderTotals({ qty: R.qty, rate: B.rate, freight: B.freight, rateGst: B.rateGst, gst: R.gst });
+        if (!o) return "";
+        return `<div class="mt-1.5 px-3 py-2 rounded-lg bg-slate-800/70 border border-slate-600/60 text-[11.5px] text-slate-200 font-mono leading-snug" id="hero-order">
+          <b class="text-white">Order total · ${nf(o.qty, 2)} ${unit}</b> &nbsp; Product ${nf(o.qty, 2)} × ${inr(B.rate - B.freight, 2)} = <b>${inr(o.product, 2)}</b> &nbsp;+&nbsp; Transport ${nf(o.qty, 2)} × ${inr(B.freight, 2)} = <b>${inr(o.transport, 2)}</b> &nbsp;=&nbsp; <b class="text-amber-300">${inr(o.sub, 2)}</b> excl. GST &nbsp;+&nbsp; GST ${nf(R.gst)}% <b>${inr(o.gst, 2)}</b> &nbsp;=&nbsp; <b class="text-emerald-400">${inr(o.total, 2)}</b> incl. GST
+        </div>`;
+      })()}
       ${(() => {
         const origLoc = B.route?.loading || getRefineryLocations(B.s)[0] || B.s.loading || B.s.name;
         const fixedR = B.fixedRate;
@@ -5370,7 +5383,7 @@ function selectText(el) { const r = document.createRange(); r.selectNodeContents
 
 function quoteMessage(r, R) {
   const q = UI.q, u = R.pr.unit, valid = nextRevision(R.cyc.effectiveDate);
-  return `${q.customer ? `Dear ${q.customer},\n\n` : ""}Our offer for ${R.pr.name}, delivered at ${q.loc}:\n\nBasic price: ${inr(r.rate - r.freight)} per ${u}\nTransport: ${inr(r.freight)} per ${u}\nRate: ${inr(r.rate)} per ${u} + GST ${nf(R.gst)}%\nRate incl. GST: ${inr(r.rateGst, 2)} per ${u}${R.qty ? `\nQuantity: ${nf(R.qty, 2)} ${u} (approx. order value ${inr(r.orderValue)} incl. GST)` : ""}\nPayment: ${R.days ? nf(R.days) + " days credit" : "advance"}\nValidity: till ${fmtDate(dayBefore(valid))} (next refinery price revision)\n\n${tpl().companyName}`;
+  return `${q.customer ? `Dear ${q.customer},\n\n` : ""}Our offer for ${R.pr.name}, delivered at ${q.loc}:\n\nBasic price: ${inr(r.rate - r.freight)} per ${u}\nTransport: ${inr(r.freight)} per ${u}\nRate: ${inr(r.rate)} per ${u} + GST ${nf(R.gst)}%\nRate incl. GST: ${inr(r.rateGst, 2)} per ${u}${R.qty ? `\nQuantity: ${nf(R.qty, 2)} ${u}\nOrder value: ${nf(R.qty, 2)} × ${inr(r.rate)} = ${inr(r.rate * R.qty)} + GST ${inr((r.rateGst - r.rate) * R.qty)} = ${inr(r.rateGst * R.qty)} incl. GST` : ""}\nPayment: ${R.days ? nf(R.days) + " days credit" : "advance"}\nValidity: till ${fmtDate(dayBefore(valid))} (next refinery price revision)\n\n${tpl().companyName}`;
 }
 
 function breakdown(r, R) {
@@ -6957,6 +6970,7 @@ function viewCredit() {
   const bindS = (id, k, isNum) => $(id).addEventListener("change", e => {
     if (!S.canWrite) return;
     S.settings[k] = e.target.type === "checkbox" ? e.target.checked : isNum ? num(e.target.value) : e.target.value;
+    if (k === "defaultCreditDays") S.settings.cdSet = true;   // an admin's own choice now wins
     saveS(); viewCredit();
   });
   bindS("#s-gst", "gstPct", 1); bindS("#s-int", "interestPct", 1); bindS("#s-diy", "daysInYear", 1); bindS("#s-base", "creditBase"); bindS("#s-days", "defaultCreditDays", 1); bindS("#s-mar", "defaultMargin", 1); bindS("#s-full", "fullTruckBilling"); bindS("#s-fb", "classFallback");
@@ -10570,6 +10584,12 @@ function lineFrom(r, R) {
   };
 }
 // Customer-facing price breakup per unit (excl. GST): Basic price (our price + margin, with credit cost built in, not shown) + Transport = Rate.
+// Whole-order amounts for a line: quantity x per-unit rate, split into product (basic + margin, credit cost inside) and transport.
+function orderTotals(l) {
+  const b = lineBreakup(l), q = num(l && l.qty) || 0;
+  if (!b || !(q > 0)) return null;
+  return { qty: q, product: b.basic * q, transport: b.transport * q, sub: b.rate * q, gst: b.gst * q, total: b.rateGst * q, gstPct: b.gstPct };
+}
 function lineBreakup(l) {
   if (l == null || l.rate == null || l.freight == null || !isFinite(l.freight)) return null;
   const transport = Math.round(l.freight * 100) / 100, basic = Math.round((l.rate - transport) * 100) / 100;
@@ -10580,7 +10600,7 @@ function quotationPanel(r, R) {
   const d = qdoc(), u = R.pr.unit, open = !!UI.qOpen;
   const inBasket = d.lines.findIndex(l => l.productId === R.pr.id && norm(l.location) === norm(UI.q.loc));
   const total = d.lines.reduce((a, l) => a + (l.qty ? l.rateGst * l.qty : 0), 0);
-  const lines = d.lines.length ? `<div class="qlines">${d.lines.map((l, i) => `<div class="qline"><span><b>${esc(l.product)}</b><span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""} · ${l.credit ? l.credit + " days" : "advance"} · ex ${esc(l.source)}</span>${(() => { const same = norm(l.location) === norm(UI.q.loc) && l.productId === R.pr.id; if (!same) return ""; const diff = Math.abs((l.rate || 0) - r.rate) > 0.5 || (num(l.qty) || 0) !== (R.qty || 0) || (l.credit || 0) !== (R.days || 0); return diff ? `<span class="qd-stale">⚠ Calculator now shows ${inr(r.rate)} for ${R.qty ? nf(R.qty, 2) + " " + u : "no quantity"}${R.days ? ", " + R.days + " days credit" : ", advance"} — press <b>Update line</b> to refresh this line.</span>` : ""; })()}${(() => { const b = lineBreakup(l); return b ? `<span class="qd-bk">Basic price <b>${inr(b.basic)}</b> + Transport <b>${inr(b.transport)}</b> = <b>${inr(b.rate)}</b><br>+ GST ${nf(b.gstPct)}% <b>${inr(b.gst, 2)}</b> = <b>${inr(b.rateGst, 2)}</b> incl. GST</span>` : ""; })()}</span><span class="n"><b>${inr(l.rate)}</b><span class="tiny" style="display:block">per ${l.unit} + GST</span></span><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>`).join("")}</div>`
+  const lines = d.lines.length ? `<div class="qlines">${d.lines.map((l, i) => `<div class="qline"><span><b>${esc(l.product)}</b><span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""} · ${l.credit ? l.credit + " days" : "advance"} · ex ${esc(l.source)}</span>${(() => { const same = norm(l.location) === norm(UI.q.loc) && l.productId === R.pr.id; if (!same) return ""; const diff = Math.abs((l.rate || 0) - r.rate) > 0.5 || (num(l.qty) || 0) !== (R.qty || 0) || (l.credit || 0) !== (R.days || 0); return diff ? `<span class="qd-stale">⚠ Calculator now shows ${inr(r.rate)} for ${R.qty ? nf(R.qty, 2) + " " + u : "no quantity"}${R.days ? ", " + R.days + " days credit" : ", advance"} — press <b>Update line</b> to refresh this line.</span>` : ""; })()}${(() => { const b = lineBreakup(l); return b ? `<span class="qd-bk">Basic price <b>${inr(b.basic)}</b> + Transport <b>${inr(b.transport)}</b> = <b>${inr(b.rate)}</b><br>+ GST ${nf(b.gstPct)}% <b>${inr(b.gst, 2)}</b> = <b>${inr(b.rateGst, 2)}</b> incl. GST per ${l.unit}${(() => { const o = orderTotals(l); return o ? `<br><b>Order: ${nf(o.qty, 2)} ${l.unit}</b> × ${inr(b.rate, 2)} = <b>${inr(o.sub, 2)}</b> + GST <b>${inr(o.gst, 2)}</b> = <b>${inr(o.total, 2)}</b>` : ""; })()}</span>` : ""; })()}</span><span class="n"><b>${inr(l.rate)}</b><span class="tiny" style="display:block">per ${l.unit} + GST</span></span><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>`).join("")}</div>`
     : `<div class="qd-empty"><div style="font-size:30px">🧾</div><b>No products added yet</b><span class="tiny">Press <b>＋ Add to quotation</b> below the result. Add as many products as you need, then save one PDF.</span></div>`;
   return `<div class="qdock" role="region" aria-label="Quotation actions">
     <div class="qd-rate"><span class="tiny">Customer rate</span><b>${inr(r.rate)}</b><span class="tiny">/${u} + GST</span></div>
@@ -10749,6 +10769,24 @@ function buildQuotationPdf(doc){
       let x=M;cells.forEach((ls,ci)=>{const[_,w,al]=bcols[ci];const tx=al==="right"?x+w-6:x+6;ls.forEach((tt,li)=>text(tt,tx,y-14-li*11,8.8,(ci===3||ci===5)&&li===0,C.ink,al));x+=w});
       y-=h;line(M,y,W-M,y);
     });
+    y-=4;
+  }
+  const ol=doc.lines.filter(l=>orderTotals(l));
+  if(ol.length){
+    y-=8;need(70);text("Order value (quantity x rate)",M,y,10,true,C.brand);y-=8;
+    const oc=[["Product",W-2*M-6*66,"left"],["Qty",66,"right"],["Basic price (Rs.)",66,"right"],["Transport (Rs.)",66,"right"],["Total excl. GST (Rs.)",66,"right"],["GST (Rs.)",66,"right"],["Total incl. GST (Rs.)",66,"right"]];
+    const oHead=()=>{rect(M,y-20,W-2*M,22,C.brand);let x=M;oc.forEach(([h,w,al])=>{const tx=al==="right"?x+w-5:x+5;const ls=wrap(h,7,true,w-6);ls.slice(0,2).forEach((l,i)=>text(l,tx,y-(ls.length>1?8:12)-i*8.5,7,true,C.white,al));x+=w});y-=22};
+    oHead();
+    ol.forEach((l,i)=>{const o=orderTotals(l);
+      const vals=[`${l.product}`,`${nf(o.qty,2)} ${l.unit}`,rs(o.product),rs(o.transport),rs(o.sub),rs(o.gst),rs(o.total)];
+      const cells=vals.map((v,ci)=>wrap(v,8,false,oc[ci][1]-8));
+      const h=Math.max(...cells.map(c=>c.length))*10+10;
+      if(y-h<70){newPage();y-=6;oHead()}
+      if(i%2===1)rect(M,y-h,W-2*M,h,C.limeSoft);
+      let x=M;cells.forEach((ls,ci)=>{const[_,w,al]=oc[ci];const tx=al==="right"?x+w-5:x+5;ls.forEach((tt,li)=>text(tt,tx,y-13-li*10,8,ci===6,C.ink,al));x+=w});
+      y-=h;line(M,y,W-M,y);
+    });
+    if(ol.length>1){const g=ol.reduce((a,l)=>a+orderTotals(l).total,0);need(20);rect(M,y-18,W-2*M,18,C.limeSoft);text("Grand total (incl. GST)",W-M-72,y-12,9,true,C.ink,"right");text(rs(g),W-M-5,y-12,9,true,C.brand,"right");y-=18}
     y-=4;
   }
   y-=10;text("All amounts in Indian Rupees.",M,y,8,false,C.muted);y-=22;

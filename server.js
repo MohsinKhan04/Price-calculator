@@ -403,6 +403,16 @@ function resolveWrite(key, value, me, authSettingsForMerge) {
   }
   // A sales user may create quotations, so the quote counter is theirs too (a whole number only, never a jump backwards)
   if (key === 'quoteSeq' && me) {
+    // The app stores one counter per financial year, e.g. { "26-27": 12 }; each counter only moves forward
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const cur = (memoryStore.quoteSeq && typeof memoryStore.quoteSeq === 'object') ? memoryStore.quoteSeq : {};
+      const out = { ...cur };
+      for (const k of Object.keys(value)) {
+        const n = Math.floor(Number(value[k]));
+        if (/^\d{2}-\d{2}$/.test(k) && Number.isFinite(n) && n > 0) out[k] = Math.max(n, Math.floor(Number(cur[k])) || 0);
+      }
+      return out;
+    }
     const n = Number(value);
     if (!Number.isFinite(n) || n <= 0) return SKIP;
     // The counter only moves forward, so two people quoting at once can never reuse a quotation number

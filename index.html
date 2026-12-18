@@ -290,6 +290,21 @@
     .qd-head .tiny{color:#d7ecdf}
     .qd-head .btn{background:rgba(255,255,255,.18);border-color:transparent;color:#fff}
     .qd-body{flex:1;overflow-y:auto;padding:16px 18px;display:grid;gap:12px;align-content:start}
+    .qline2{border:1px solid var(--line);border-radius:12px;background:#fff;padding:12px 14px}
+    .ql-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px}
+    .ql-head b{font-size:15px}
+    .ql-row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-top:1px dashed var(--line);font-size:13px;color:var(--muted)}
+    .ql-row b{font-family:'JetBrains Mono',monospace;color:var(--ink)}
+    .ql-tot{font-weight:700;color:var(--ink)}
+    .ql-gst{background:var(--accent-soft);margin:4px -8px 0;padding:7px 8px;border-radius:8px;border-top:0}
+    .ql-gst b{color:var(--accent);font-size:15px}
+    #qsaved{position:fixed;inset:0;z-index:300;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;padding:16px}
+    .qs-card{background:#fff;border-radius:18px;padding:24px 22px;width:min(380px,100%);text-align:center;display:grid;gap:8px;box-shadow:0 24px 60px -20px rgba(2,6,23,.5)}
+    .qs-card h3{margin:0;font-size:18px;color:var(--ink)}
+    .qs-ok{width:48px;height:48px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font-size:26px;font-weight:800;display:flex;align-items:center;justify-content:center;margin:0 auto}
+    .qs-no{margin:0;font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--accent)}
+    .qs-btns{display:grid;gap:8px;margin:8px 0}
+    .qs-btns .btn{justify-content:center;text-decoration:none}
     .qd-bk{display:block;margin-top:5px;font-size:11.5px;line-height:1.5;color:var(--ink);background:var(--surface,#fff);border:1px solid var(--line);border-radius:8px;padding:4px 8px;width:fit-content}
     .qd-stale{display:block;margin-top:5px;font-size:11.5px;font-weight:600;color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:4px 8px}
     .qd-empty{display:grid;gap:4px;justify-items:center;text-align:center;padding:22px 12px;border:1.5px dashed var(--line);border-radius:14px;color:var(--muted)}
@@ -10679,7 +10694,14 @@ function quotationPanel(r, R) {
   if (!(d.cust.name || "").trim() && UI.q.customer) d.cust.name = UI.q.customer;
   const inBasket = d.lines.findIndex(l => l.productId === R.pr.id && norm(l.location) === norm(UI.q.loc));
   const total = d.lines.reduce((a, l) => a + (l.qty ? l.rateGst * l.qty : 0), 0);
-  const lines = d.lines.length ? `<div class="qlines">${d.lines.map((l, i) => `<div class="qline"><span><b>${esc(l.product)}</b><span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""} · ${l.credit ? l.credit + " days" : "advance"} · ex ${esc(l.source)}</span>${(() => { const same = norm(l.location) === norm(UI.q.loc) && l.productId === R.pr.id; if (!same) return ""; const diff = Math.abs((l.rate || 0) - r.rate) > 0.5 || (num(l.qty) || 0) !== (R.qty || 0) || (l.credit || 0) !== (R.days || 0); return diff ? `<span class="qd-stale">⚠ Calculator now shows ${inr(r.rate)} for ${R.qty ? nf(R.qty, 2) + " " + u : "no quantity"}${R.days ? ", " + R.days + " days credit" : ", advance"} — press <b>Update line</b> to refresh this line.</span>` : ""; })()}${(() => { const b = lineBreakup(l); return b ? `<span class="qd-bk">Basic price <b>${inr(b.basic)}</b> + Transport <b>${inr(b.transport)}</b> = <b>${inr(b.rate)}</b><br>+ GST ${nf(b.gstPct)}% <b>${inr(b.gst, 2)}</b> = <b>${inr(b.rateGst, 2)}</b> incl. GST per ${l.unit}${(() => { const o = orderTotals(l); return o ? `<br><b>Order: ${nf(o.qty, 2)} ${l.unit}</b> × ${inr(b.rate, 2)} = <b>${inr(o.sub, 2)}</b> + GST <b>${inr(o.gst, 2)}</b> = <b>${inr(o.total, 2)}</b>` : ""; })()}</span>` : ""; })()}</span><span class="n"><b>${inr(l.rate)}</b><span class="tiny" style="display:block">per ${l.unit} + GST</span></span><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>`).join("")}</div>`
+  const lines = d.lines.length ? `<div class="qlines">${d.lines.map((l, i) => {
+    const b = lineBreakup(l);
+    const same = norm(l.location) === norm(UI.q.loc) && l.productId === R.pr.id;
+    const stale = same && (Math.abs((l.rate || 0) - r.rate) > 0.5 || (num(l.qty) || 0) !== (R.qty || 0) || (l.credit || 0) !== (R.days || 0));
+    return `<div class="qline2"><div class="ql-head"><div><b>${esc(l.product)}</b><span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""} · price per ${l.unit}</span></div><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>
+      ${b ? `<div class="ql-row"><span>Basic price</span><b>${inr(b.basic)}</b></div><div class="ql-row"><span>Transport</span><b>${inr(b.transport)}</b></div><div class="ql-row ql-tot"><span>Without GST</span><b>${inr(b.rate)}</b></div><div class="ql-row ql-tot ql-gst"><span>With GST (${nf(b.gstPct)}%)</span><b>${inr(b.rateGst, 2)}</b></div>` : `<div class="ql-row ql-tot"><span>Rate without GST</span><b>${inr(l.rate)}</b></div>`}
+      ${stale ? `<span class="qd-stale">⚠ The calculator now shows ${inr(r.rate)} — press <b>Update line</b> to refresh this line.</span>` : ""}</div>`;
+  }).join("")}</div>`
     : `<div class="qd-empty"><div style="font-size:30px">🧾</div><b>No products added yet</b><span class="tiny">Press <b>＋ Add to quotation</b> below the result. Add as many products as you need, then save one PDF.</span></div>`;
   return `<div class="qdock" role="region" aria-label="Quotation actions">
     <div class="qd-rate"><span class="tiny">Customer rate</span><b>${inr(r.rate)}</b><span class="tiny">/${u} + GST</span></div>
@@ -10738,7 +10760,7 @@ function bindQuotationPanel(box, r, R) {
 function fyLabel(iso) { const [y, m] = iso.split("-").map(Number); const s = m >= 4 ? y : y - 1; return `${String(s).slice(2)}-${String(s + 1).slice(2)}`; }
 function shortNameOf(id, name) { const p = prodMap()[id]; return p ? shortName(p) : name; }
 
-async function saveQuotation() {
+async function saveQuotation(opts) {
   if (!S.canQuote) { toast("Sign in as Sales User or Admin to save quotations."); return null; }
   const d = pullCust(); if (!d.lines.length) return null;
   if (!d.cust.name.trim()) { toast("Enter the customer name first"); return null; }
@@ -10761,15 +10783,32 @@ async function saveQuotation() {
     await S.db.collection("quotes").add(doc);
     toast("Saved as " + number + " & downloading PDF!");
     await logQuotationEvent({ action: "Generated & Downloaded A4 PDF Quotation", actionType: "pdf", quoteNumber: number, customer: d.cust.name, location: [...new Set(d.lines.map(l => l.location))].join(", "), product: d.lines.map(l => l.product).join(", "), qty: d.lines.map(l => l.qty ? l.qty + " " + l.unit : "").filter(Boolean).join(", "), rate: d.lines[0]?.rate, rateGst: d.lines[0]?.rateGst, margin: d.lines[0]?.margin, refinery: d.lines.map(l => l.source).join(", ") });
-    await downloadQuotation(doc);
+    const file = await downloadQuotation(doc);
     saved = doc;
     UI.qdoc = null; UI.qOpen = false;
     renderQuoteResults();
+    if (!(opts && opts.silent)) showSavedDialog(doc, file);
   } catch (e) { toast("Couldn't save: " + (e?.message || e?.code)); }
   finally { inflight--; setSync(); }
   return saved;
 }
 
+function gmailUrl(doc) {
+  const subj = `Quotation ${doc.number} - ${doc.productName} - ${tpl().companyName}`;
+  return "https://mail.google.com/mail/?view=cm&fs=1&tf=1&su=" + encodeURIComponent(subj) + "&body=" + encodeURIComponent(gmailBody(doc));
+}
+function showSavedDialog(doc, file) {
+  document.getElementById("qsaved")?.remove();
+  const url = file && file.blob ? URL.createObjectURL(file.blob) : "";
+  const el = document.createElement("div");
+  el.id = "qsaved";
+  el.innerHTML = `<div class="qs-card" role="dialog" aria-label="Quotation saved"><div class="qs-ok">✓</div><h3>Quotation saved</h3><p class="qs-no">${esc(doc.number)}</p><p class="tiny">${esc(doc.cust?.name || "")}</p>
+    <div class="qs-btns">${url ? `<a class="btn primary" id="qs-dl" href="${url}" download="${esc(file.fname)}">⬇ Download PDF</a><a class="btn" href="${url}" target="_blank" rel="noopener">Open PDF</a>` : ""}<a class="btn lime" id="qs-gm" href="${gmailUrl(doc)}" target="_blank" rel="noopener">✉️ Send via Gmail</a></div>
+    <p class="tiny">If the PDF did not download on its own, press Download PDF.</p><button class="btn small" id="qs-x" type="button">Close</button></div>`;
+  document.body.appendChild(el);
+  const close = () => { el.remove(); if (url) setTimeout(() => URL.revokeObjectURL(url), 60000); };
+  el.querySelector("#qs-x").onclick = close; el.addEventListener("click", e => { if (e.target === el) close(); });
+}
 function gmailBody(doc) {
   const L = doc.lines || [], co = tpl().companyName;
   const parts = L.map(l => {
@@ -10786,10 +10825,9 @@ async function sendQuotationGmail(box) {
   if (!S.canQuote || !d.lines.length) return;
   if (!(d.cust.name || "").trim()) { toast("Enter the customer name first"); box.querySelector("#qc-name")?.focus(); return; }
   const win = window.open("about:blank", "_blank");
-  const doc = await saveQuotation();
+  const doc = await saveQuotation({ silent: true });
   if (!doc) { try { win && win.close(); } catch (e) {} return; }
-  const subj = `Quotation ${doc.number} - ${doc.productName} - ${tpl().companyName}`;
-  const url = "https://mail.google.com/mail/?view=cm&fs=1&tf=1&su=" + encodeURIComponent(subj) + "&body=" + encodeURIComponent(gmailBody(doc));
+  const url = gmailUrl(doc);
   UI.lastGmailUrl = url;
   if (win) { win.location.href = url; toast("Gmail opened - type the client's email and attach the PDF that just downloaded"); }
   else { const w2 = window.open(url, "_blank"); if (!w2) toast("Allow pop-ups for this site, then press Send via Gmail again"); }
@@ -10805,7 +10843,9 @@ function fillTokens(s, doc) {
 async function downloadQuotation(doc) {
   const bytes = buildQuotationPdf(doc);
   const fname = `Quotation_${doc.number.replace(/\//g, "-")}_${(doc.cust?.name || "Customer").replace(/[^\w ]+/g, "").trim().replace(/\s+/g, "_").slice(0, 35)}.pdf`;
-  await triggerBlobDownload(fname, new Blob([bytes], { type: "application/pdf" }));
+  const blob = new Blob([bytes], { type: "application/pdf" });
+  await triggerBlobDownload(fname, blob);
+  return { fname, blob };
 }
 
 /* ---------- Built-In A4 PDF Writer (Helvetica, A4) ---------- */

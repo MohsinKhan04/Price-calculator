@@ -1,3 +1,8 @@
+## 4.0.3 — Clean quotation lines, reliable PDF download
+- Quotation drawer lines now show only: Basic price, Transport, Without GST, With GST (per unit). Internal details (refinery, credit, order text) removed from the drawer.
+- After Save & Download PDF a "Quotation saved" window appears with Download PDF, Open PDF and Send via Gmail buttons, so the PDF can always be downloaded with one tap even if the browser blocks the automatic download.
+- Server: quotation numbers saved by Sales users now persist (the counter was ignored for non-admin users, which could repeat numbers).
+
 ## 4.0.2 — Messages were hidden behind the quotation drawer
 - Pop-up messages ("Enter the customer name first", "Couldn't save: …", "Saved as … & downloading PDF") appeared behind the quotation drawer, so pressing Save & Download PDF looked like it did nothing. Messages now show on top, at the top centre, and stay longer when they are long.
 

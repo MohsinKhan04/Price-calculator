@@ -1,4 +1,6 @@
-<<<<<<< HEAD
+## 4.0.4 — Quotation line shows the quantity totals
+- Each quotation line now shows two columns: per unit and for the full quantity (Basic price, Transport, Without GST, GST, With GST), e.g. 30 KL: 24,00,000 + 1,35,000 = 25,35,000 + GST.
+
 ## 4.0.3 — Clean quotation lines, reliable PDF download
 - Quotation drawer lines now show only: Basic price, Transport, Without GST, With GST (per unit). Internal details (refinery, credit, order text) removed from the drawer.
 - After Save & Download PDF a "Quotation saved" window appears with Download PDF, Open PDF and Send via Gmail buttons, so the PDF can always be downloaded with one tap even if the browser blocks the automatic download.
@@ -16,17 +18,6 @@
 - App renamed to **GEPL Price Intelligence** (browser title, header tagline, page heading, master-file/PDF labels, login prompt).
 - New Clean light look: light header with the Goverdhan logo, Goverdhan green + gold palette, green result card, uniform input cards, light dock and green quotation drawer.
 - Internal ids (`/health` service name, saved-setting keys) are unchanged on purpose so existing sessions and saved settings keep working.
-=======
-# Version 3.10.0: new app-wide look — forest green on a pale sage canvas
-
-- **New palette on every screen.** The page background is now a soft pale sage, cards stay white, and the brand colour is forest green in place of the old indigo: primary buttons, selected tabs and chips, links, focus rings, the side menu's active item and the top bar all follow it. The warm yellow is kept for emphasis (the *Add to quotation* button, "Bargained", the price badges).
-- **One change, every screen.** The colours come from the shared design tokens plus a colour map handed to Tailwind at load, so the calculator, master file, customers, quotations, history and admin screens all pick up the new look without their markup being touched. Nothing about how the app works, calculates, saves or signs people in was changed.
-- **Dark mode** is rebuilt on the same palette: deep green-tinted charcoal surfaces with the forest green accent.
-- **Sign-in gate** now sits on the pale canvas instead of the dark navy full-screen backdrop.
-- **Maps and charts:** the route line and its pins, and the first series of the CRM charts, use the new green instead of indigo.
-
----
->>>>>>> e3a3acfd0b1886791f94fee7f55b4865ccc94d60
 
 # Version 3.9.8: one name per person, change-your-own-password, and a phone-fit pass
 

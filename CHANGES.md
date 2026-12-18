@@ -1,3 +1,8 @@
+## 4.0.0 — Clean light UI + new name
+- App renamed to **GEPL Price Intelligence** (browser title, header tagline, page heading, master-file/PDF labels, login prompt).
+- New Clean light look: light header with the Goverdhan logo, Goverdhan green + gold palette, green result card, uniform input cards, light dock and green quotation drawer.
+- Internal ids (`/health` service name, saved-setting keys) are unchanged on purpose so existing sessions and saved settings keep working.
+
 # Version 3.9.8: one name per person, change-your-own-password, and a phone-fit pass
 
 - **Name shown once.** The account cards and the *Edit details* form no longer show a second "Username". The Gmail is the sign-in name; an older separate username keeps working and is left alone, unless it was only a copy of the old Gmail (then it follows the corrected Gmail).

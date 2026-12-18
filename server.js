@@ -63,7 +63,7 @@ app.use((req, res, next) => {
     pruneMap(gateFailures);
       gateFailures.set(ip, r);
   }
-  res.set('WWW-Authenticate', 'Basic realm="RefineCalc Quote Desk", charset="UTF-8"');
+  res.set('WWW-Authenticate', 'Basic realm="GEPL Price Intelligence", charset="UTF-8"');
   return res.status(401).send('Login required');
 });
 
@@ -836,7 +836,7 @@ crm.register(app);
 
 const PORT = process.env.PORT || 3000;
 const server = app.listen(PORT, () => {
-  console.log(`RefineCalc Quote Desk backend listening on port ${PORT}`);
+  console.log(`GEPL Price Intelligence backend listening on port ${PORT}`);
   if (!SITE_PASSWORD) console.warn('NOTE: SITE_PASSWORD is not set. Data still needs a sign-in, but the sign-in page itself is reachable by anyone who knows the address.');
 });
 

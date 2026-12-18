@@ -5,6 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>RefineCalc Pro — Goverdhan Refinery Quote Desk & Price Optimizer</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script>
+    /* Brand palette (v3.10): the reference look — forest green in place of the old indigo,
+       and a warmer sage neutral in place of the cold slate greys. Tailwind reads this
+       before it compiles the utility classes in the page, so every existing screen
+       follows the new colours without touching its markup. */
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            indigo: { 50:'#edf5ef', 100:'#d9ebde', 200:'#b6d6c0', 300:'#8bbb9c', 400:'#579674', 500:'#2e7a51', 600:'#1b5e3a', 700:'#154c30', 800:'#113d28', 900:'#0d3120', 950:'#082115' },
+            slate: { 50:'#f6f8f4', 100:'#eef2ea', 200:'#e1e8dd', 300:'#ccd7c7', 400:'#9aa89a', 500:'#77857a', 600:'#5d6b60', 700:'#47544a', 800:'#2c3a31', 900:'#1c2a22', 950:'#121c16' },
+            violet: { 50:'#edf5ef', 100:'#d9ebde', 200:'#b6d6c0', 300:'#8bbb9c', 400:'#579674', 500:'#2e7a51', 600:'#1b5e3a', 700:'#154c30', 800:'#113d28', 900:'#0d3120', 950:'#082115' }
+          }
+        }
+      }
+    };
+  </script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -13,27 +30,27 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Lexend:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg:#f8fafc; --surface:#ffffff; --sunk:#f1f5f9; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0;
-      --brand:#1e1b4b; --lime:#f59e0b; --lime-soft:#fef3c7; --lime-ink:#92400e;
-      --accent:#4f46e5; --accent-soft:#eef2ff; --on-accent:#ffffff;
+      --bg:#eef2ec; --surface:#ffffff; --sunk:#f4f7f2; --ink:#16241b; --muted:#6d7f72; --line:#e2e9e0;
+      --brand:#123f27; --lime:#f2b705; --lime-soft:#fdf3d0; --lime-ink:#7a5a06;
+      --accent:#1b5e3a; --accent-soft:#e9f2ea; --on-accent:#ffffff;
       --up:#e11d48; --up-soft:#ffe4e6; --down:#059669; --down-soft:#d1fae5; --warn:#d97706; --warn-soft:#fef3c7;
       --t1:#ecfdf5; --t1i:#047857; --t2:#eff6ff; --t2i:#1d4ed8; --t3:#fff7ed; --t3i:#c2410c; --t4:#f5f3ff; --t4i:#6d28d9;
       --hp:#1F62B5; --io:#E06A1B; --bp:#C69200; --ril:#0E8C8A; --ny:#C3306D; --dp:#475569; --imp:#7A55C4;
-      --c1:#4f46e5; --c2:#E06A1B; --c3:#059669; --c4:#C3306D; --c5:#0E8C8A; --c6:#C69200;
+      --c1:#1b5e3a; --c2:#E06A1B; --c3:#059669; --c4:#C3306D; --c5:#0E8C8A; --c6:#C69200;
       --black-oil:#1e293b; --white-oil:#65a30d; --bitumen:#92400e;
       --f-display:"Lexend","Inter",system-ui,sans-serif;
       --f-body:"Inter",system-ui,-apple-system,sans-serif;
       --r:14px;
     }
     body.dark-mode {
-      --bg:#0b1120; --surface:#1e293b; --sunk:#0f172a; --ink:#f8fafc; --muted:#94a3b8; --line:#334155;
-      --brand:#e0e7ff; --lime:#fbbf24; --lime-soft:#3b2f13; --lime-ink:#fde68a;
-      --accent:#6366f1; --accent-soft:#1e1b4b; --on-accent:#ffffff;
+      --bg:#0e1712; --surface:#18241d; --sunk:#101a14; --ink:#f2f7f3; --muted:#9db0a3; --line:#2c3b31;
+      --brand:#c9e6d2; --lime:#f5c62a; --lime-soft:#3b3110; --lime-ink:#fbe08a;
+      --accent:#2e7a51; --accent-soft:#123020; --on-accent:#ffffff;
       --up:#fb7185; --up-soft:#4c0519; --down:#34d399; --down-soft:#064e3b; --warn:#fbbf24; --warn-soft:#451a03;
       --t1:#064e3b; --t1i:#6ee7b7; --t2:#1e3a8a; --t2i:#93c5fd; --t3:#431407; --t3i:#fdba74; --t4:#2e1065; --t4i:#c4b5fd;
       --hp:#60a5fa; --io:#fb923c; --bp:#facc15; --ril:#2dd4bf; --ny:#f472b6; --dp:#94a3b8; --imp:#a78bfa;
       --black-oil:#cbd5e1; --white-oil:#a3e635; --bitumen:#d97706;
-      background-color: #0b1120 !important;
+      background-color: #0e1712 !important;
       color: #f8fafc !important;
       color-scheme: dark;
     }
@@ -45,7 +62,7 @@
     ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 4px; }
     .badge-glow { box-shadow: 0 0 16px rgba(16, 185, 129, 0.45); }
     .card-interactive { transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
-    .card-interactive:hover { transform: translateY(-2px); box-shadow: 0 10px 22px -6px rgba(79, 70, 229, 0.16); }
+    .card-interactive:hover { transform: translateY(-2px); box-shadow: 0 10px 22px -6px rgba(27, 94, 58, 0.16); }
 
     /* Dark mode overrides for Tailwind classes */
     @media (min-width: 768px) {
@@ -53,10 +70,10 @@
     }
     #app-sidebar { padding-bottom: 0 !important; }
     #sidebar-account-card { position: sticky; bottom: 0; margin-top: auto !important; margin-left: -1rem; margin-right: -1rem; flex-shrink: 0; z-index: 2; }
-    body.dark-mode #app-sidebar { background-color: #0f172a !important; border-color: #1e293b !important; color: #f1f5f9 !important; }
-    body.dark-mode .surface-card, body.dark-mode .bg-white { background-color: #1e293b !important; border-color: #334155 !important; color: #f8fafc !important; }
-    body.dark-mode .bg-slate-50, body.dark-mode .bg-slate-50\/70, body.dark-mode .bg-slate-50\/80 { background-color: #0f172a !important; border-color: #334155 !important; color: #e2e8f0 !important; }
-    body.dark-mode .bg-slate-100 { background-color: #334155 !important; color: #f1f5f9 !important; border-color: #475569 !important; }
+    body.dark-mode #app-sidebar { background-color: #101a14 !important; border-color: #2c3b31 !important; color: #f1f5f9 !important; }
+    body.dark-mode .surface-card, body.dark-mode .bg-white { background-color: #18241d !important; border-color: #2c3b31 !important; color: #f8fafc !important; }
+    body.dark-mode .bg-slate-50, body.dark-mode .bg-slate-50\/70, body.dark-mode .bg-slate-50\/80 { background-color: #101a14 !important; border-color: #2c3b31 !important; color: #e2e8f0 !important; }
+    body.dark-mode .bg-slate-100 { background-color: #2c3b31 !important; color: #f1f5f9 !important; border-color: #3a4a3f !important; }
     body.dark-mode .text-slate-900, body.dark-mode .text-slate-800, body.dark-mode .text-indigo-950, body.dark-mode .text-rose-950, body.dark-mode .text-emerald-950, body.dark-mode .text-sky-950, body.dark-mode .text-amber-950 { color: #f8fafc !important; }
     body.dark-mode .text-slate-700, body.dark-mode .text-slate-600 { color: #cbd5e1 !important; }
     body.dark-mode .text-slate-500, body.dark-mode .text-slate-400 { color: #94a3b8 !important; }
@@ -85,7 +102,7 @@
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: all 0.15s ease; }
     .chip:hover { border-color: var(--accent); }
-    .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: 0 2px 6px rgba(79,70,229,0.25); }
+    .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: 0 2px 6px rgba(27,94,58,0.25); }
     .chip .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
     /* ===== Liquid vial icons (v3.7) ===== */
     .liq { --lq: #eab308; --lq2: #fde047; --spd: 6s; --lvl: 62%; --w: 15px; --h: 20px; position: relative; display: inline-block; flex: none; width: var(--w); height: var(--h); border: 1.5px solid rgba(71,85,105,.55); border-top-width: 2px; border-radius: 3px 3px 8px 8px; overflow: hidden; background: rgba(255,255,255,.6); vertical-align: -5px; isolation: isolate; transform-origin: 50% 90%; }
@@ -111,7 +128,7 @@
     .btn:hover { border-color: var(--accent); }
     .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
     .btn.primary:hover { opacity: 0.92; }
-    .btn.lime { background: #f59e0b; border-color: #f59e0b; color: #0f172a; font-weight: 700; }
+    .btn.lime { background: var(--lime); border-color: var(--lime); color: #14231a; font-weight: 700; }
     .btn.small { padding: 4px 10px; font-size: 12px; border-radius: 8px; }
     .btn.danger { color: var(--up); }
     .btn:disabled { opacity: .45; cursor: not-allowed; }
@@ -261,19 +278,19 @@
     @keyframes navPop { 0% { transform: scale(1) rotate(0); } 45% { transform: scale(1.18) rotate(-6deg); } 100% { transform: scale(1) rotate(0); } }
     .sidebar-link { position: relative; overflow: hidden; }
     .sidebar-link::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; background: linear-gradient(100deg, transparent 20%, rgba(255,255,255,.5) 50%, transparent 80%); transform: translateX(-130%) skewX(-18deg); }
-    .sidebar-link:hover { transform: translateX(4px); box-shadow: 0 6px 14px -8px rgba(79,70,229,.55); }
+    .sidebar-link:hover { transform: translateX(4px); box-shadow: 0 6px 14px -8px rgba(27,94,58,.55); }
     .sidebar-link:hover::after { opacity: 1; animation: navSheen .65s ease; }
     .sidebar-link:hover > span:first-child > span:first-child { display: inline-block; animation: navPop .42s ease; }
     .mtabs a { position: relative; overflow: hidden; }
-    .mtabs a::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; background: linear-gradient(100deg, transparent 25%, rgba(99,102,241,.22) 50%, transparent 75%); transform: translateX(-130%) skewX(-18deg); }
-    .mtabs a:hover { transform: translateY(-3px); background: var(--accent-soft); box-shadow: 0 12px 22px -12px rgba(79,70,229,.55); }
+    .mtabs a::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; background: linear-gradient(100deg, transparent 25%, rgba(27,94,58,.22) 50%, transparent 75%); transform: translateX(-130%) skewX(-18deg); }
+    .mtabs a:hover { transform: translateY(-3px); background: var(--accent-soft); box-shadow: 0 12px 22px -12px rgba(27,94,58,.55); }
     .mtabs a:hover::after { opacity: 1; animation: navSheen .7s ease; }
     .mtabs a:hover b { color: var(--accent); }
     .mobile-nav-pill { transition: transform .18s ease, box-shadow .18s ease; }
     .mobile-nav-pill:hover { transform: translateY(-2px) scale(1.05); box-shadow: 0 6px 14px -8px rgba(15,23,42,.5); }
     #tab-btn-saved-quotes:hover, #tab-btn-audit-logs:hover { transform: translateY(-1px); }
     #gate-tab-signin, #gate-tab-signup, #gate-tab-forgot { transition: transform .18s ease, box-shadow .18s ease, background-color .18s ease, color .18s ease; }
-    #gate-tab-signin:hover, #gate-tab-signup:hover, #gate-tab-forgot:hover { transform: translateY(-2px); box-shadow: 0 6px 14px -8px rgba(79,70,229,.55); }
+    #gate-tab-signin:hover, #gate-tab-signup:hover, #gate-tab-forgot:hover { transform: translateY(-2px); box-shadow: 0 6px 14px -8px rgba(27,94,58,.55); }
     @media (prefers-reduced-motion: reduce) {
       .sidebar-link:hover, .mtabs a:hover, .mobile-nav-pill:hover, #tab-btn-saved-quotes:hover, #tab-btn-audit-logs:hover, #gate-tab-signin:hover, #gate-tab-signup:hover, #gate-tab-forgot:hover { transform: none; }
       .sidebar-link:hover::after, .mtabs a:hover::after, .sidebar-link:hover > span:first-child > span:first-child { animation: none; opacity: 0; }
@@ -619,7 +636,7 @@
   <!-- ========================================== -->
   <!-- MANDATORY FULL-SCREEN SECURITY & ACCESS GATE (BLOCKS UNAUTHENTICATED LINK VISITORS) -->
   <!-- ========================================== -->
-  <div id="auth-gate-overlay" hidden class="fixed inset-0 z-[100] bg-slate-950 flex items-center justify-center p-4 overflow-y-auto">
+  <div id="auth-gate-overlay" hidden class="fixed inset-0 z-[100] bg-[#e8efe7] flex items-center justify-center p-4 overflow-y-auto">
     <div class="bg-white text-slate-900 rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-200 space-y-5 my-auto">
       <!-- Company Header -->
       <div class="flex items-center gap-3 pb-4 border-b border-slate-200">
@@ -2371,7 +2388,7 @@ function applyUserSession(userObj, isRolePreviewSwitch = false) {
     if (!previewBar) {
       previewBar = document.createElement("div");
       previewBar.id = "preview-return-bar";
-      previewBar.style.cssText = "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:100000;display:flex;gap:10px;align-items:center;padding:8px 10px 8px 16px;border-radius:999px;background:#1e1b4b;color:#fff;box-shadow:0 8px 28px rgba(0,0,0,.35);font:600 13px system-ui,sans-serif;max-width:92vw";
+      previewBar.style.cssText = "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:100000;display:flex;gap:10px;align-items:center;padding:8px 10px 8px 16px;border-radius:999px;background:#123f27;color:#fff;box-shadow:0 8px 28px rgba(0,0,0,.35);font:600 13px system-ui,sans-serif;max-width:92vw";
       previewBar.innerHTML = '<span id="preview-return-text"></span><button type="button" id="preview-return-btn" style="border:0;border-radius:999px;padding:7px 14px;background:#facc15;color:#111827;font:800 13px system-ui,sans-serif;cursor:pointer;white-space:nowrap">Back to Admin</button>';
       document.body.appendChild(previewBar);
       previewBar.querySelector("#preview-return-btn").addEventListener("click", () => window.switchRoleMode && window.switchRoleMode("admin"));
@@ -3455,7 +3472,7 @@ function mountInlineQuoteMap(containerId, fromTown, toTown, refineryName) {
 
       const refIcon = L.divIcon({
         className: "",
-        html: `<div style="background:#4f46e5;color:#fff;font-weight:800;font-size:11px;padding:4px 8px;border-radius:999px;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.3);white-space:nowrap">🏭 ${esc(fromTown || refineryName)}</div>`,
+        html: `<div style="background:#1b5e3a;color:#fff;font-weight:800;font-size:11px;padding:4px 8px;border-radius:999px;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.3);white-space:nowrap">🏭 ${esc(fromTown || refineryName)}</div>`,
         iconAnchor: [40, 14]
       });
       const delIcon = L.divIcon({
@@ -3468,7 +3485,7 @@ function mountInlineQuoteMap(containerId, fromTown, toTown, refineryName) {
       if (toTown && (c1[0] !== c2[0] || c1[1] !== c2[1])) {
         L.marker(c2, { icon: delIcon }).addTo(map).bindPopup(`<b>📍 Delivery Location</b><br>${esc(toTown)}${distKm ? `<br>~${distKm} km highway distance` : ""}`);
         const polyPts = highwayGeom && highwayGeom.length > 1 ? highwayGeom : [c1, c2];
-        const line = L.polyline(polyPts, { color: "#4f46e5", weight: 4, ...(highwayGeom ? {} : { dashArray: "8, 6" }) }).addTo(map);
+        const line = L.polyline(polyPts, { color: "#1b5e3a", weight: 4, ...(highwayGeom ? {} : { dashArray: "8, 6" }) }).addTo(map);
         map.fitBounds(line.getBounds(), { padding: [45, 45] });
       } else {
         map.setView(c1, 8);
@@ -3616,7 +3633,7 @@ function viewMap() {
         const isSel = selSrc && s.id === selSrc.id;
         const icon = L.divIcon({
           className: "",
-          html: `<div style="background:${isSel ? "#4f46e5" : "#0f172a"};color:#fff;font-weight:800;font-size:11px;padding:4px 9px;border-radius:999px;border:2px solid ${isSel ? "#fbbf24" : "#fff"};box-shadow:0 2px 8px rgba(0,0,0,0.35);white-space:nowrap">🏭 ${esc(s.name)}</div>`,
+          html: `<div style="background:${isSel ? "#1b5e3a" : "#0f172a"};color:#fff;font-weight:800;font-size:11px;padding:4px 9px;border-radius:999px;border:2px solid ${isSel ? "#fbbf24" : "#fff"};box-shadow:0 2px 8px rgba(0,0,0,0.35);white-space:nowrap">🏭 ${esc(s.name)}</div>`,
           iconAnchor: [45, 14]
         });
         const m = L.marker(coords, { icon }).addTo(map);
@@ -3640,7 +3657,7 @@ function viewMap() {
         const pairKey = `${selCoords[0].toFixed(3)},${selCoords[1].toFixed(3)}->${delCoords[0].toFixed(3)},${delCoords[1].toFixed(3)}`;
         const highwayGeom = dynamicRouteGeomCache[pairKey];
         const polyPts = highwayGeom && highwayGeom.length > 1 ? highwayGeom : [selCoords, delCoords];
-        const poly = L.polyline(polyPts, { color: "#4f46e5", weight: 4, ...(highwayGeom ? {} : { dashArray: "8, 6" }) }).addTo(map);
+        const poly = L.polyline(polyPts, { color: "#1b5e3a", weight: 4, ...(highwayGeom ? {} : { dashArray: "8, 6" }) }).addTo(map);
         map.fitBounds(poly.getBounds(), { padding: [55, 55] });
       } else if (boundsPts.length === 1) {
         map.setView(boundsPts[0], 7);
@@ -3672,7 +3689,7 @@ function clsDotColor(cls) {
   if (s.includes("white") || s.includes("light") || s.includes("clear")) return "var(--white-oil)";
   if (s.includes("bitumen") || s.includes("asphalt")) return "var(--bitumen)";
   if (s.includes("black") || s.includes("dark") || s.includes("furnace")) return "var(--black-oil)";
-  return CLS_DOT[cls] || "#6366f1";
+  return CLS_DOT[cls] || "#2e7a51";
 }
 
 /* ===== Liquid icons (v3.7): every product shows its real liquid colour in a small vial, with a gentle animation =====
@@ -5662,7 +5679,7 @@ function viewCycles() {
   $("#xl").onchange = e => { if (e.target.files?.[0]) uploadMaster(e.target.files[0], "rates"); e.target.value = ""; };
   const dz = $("#rates-drop");
   if (dz && S.canWrite) {
-    ["dragenter", "dragover"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.style.background = "rgba(79,70,229,.08)"; }));
+    ["dragenter", "dragover"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.style.background = "rgba(27,94,58,.08)"; }));
     ["dragleave", "drop"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.style.background = ""; }));
     dz.addEventListener("drop", e => { const f = e.dataTransfer?.files?.[0]; if (f) uploadMaster(f, "rates"); });
   }
@@ -11115,7 +11132,7 @@ function viewUsersAdmin() {
   <style>
     .ua-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:2px 0 4px}
     .ua-stat{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--surface);text-align:left;cursor:pointer;font:inherit;color:inherit;transition:transform .15s,box-shadow .15s,border-color .15s}
-    .ua-stat:hover{transform:translateY(-2px);box-shadow:0 8px 20px -10px rgba(79,70,229,.45);border-color:var(--accent)}
+    .ua-stat:hover{transform:translateY(-2px);box-shadow:0 8px 20px -10px rgba(27,94,58,.45);border-color:var(--accent)}
     .ua-stat.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 2px var(--accent) inset}
     .ua-stat .ic{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-size:17px;background:var(--sunk)}
     .ua-stat b{display:block;font-family:var(--f-display);font-size:22px;line-height:1}
@@ -11156,7 +11173,7 @@ function viewUsersAdmin() {
     .ua-dlg{width:100%;max-width:460px;background:var(--surface);color:var(--ink);border-radius:20px;padding:22px;box-shadow:0 30px 70px -20px rgba(0,0,0,.55);animation:uaPop .18s}
     .ua-dlg h3{margin:0;font-size:18px;font-weight:800}
     .ue-head{display:flex;align-items:center;gap:14px;margin-bottom:6px}
-    .ue-av{flex:none;width:52px;height:52px;border-radius:16px;display:grid;place-items:center;color:#fff;font-weight:800;font-size:18px;font-family:var(--f-display);background:linear-gradient(135deg,var(--accent),#7c3aed);box-shadow:0 8px 18px -8px var(--accent)}
+    .ue-av{flex:none;width:52px;height:52px;border-radius:16px;display:grid;place-items:center;color:#fff;font-weight:800;font-size:18px;font-family:var(--f-display);background:linear-gradient(135deg,var(--accent),#0f3f27);box-shadow:0 8px 18px -8px var(--accent)}
     .ue-x{margin-left:auto;align-self:flex-start;border:0;background:var(--sunk);color:var(--muted);width:30px;height:30px;border-radius:50%;cursor:pointer;font-size:13px}
     .ue-x:hover{background:var(--line);color:var(--ink)}
     .ue-field{margin-top:14px}
@@ -12643,7 +12660,7 @@ async function crmPaintHistory(reset) {
 }
 
 /* =================== RATE HISTORY / ANALYSIS =================== */
-const CRM_COLORS = ["#4f46e5", "#e11d48", "#059669", "#d97706", "#0891b2", "#7c3aed", "#65a30d", "#db2777"];
+const CRM_COLORS = ["#1b5e3a", "#e11d48", "#059669", "#d97706", "#0891b2", "#7c3aed", "#65a30d", "#db2777"];
 function crmRateChart(series) {
   if (series.length < 1) return "";
   const W = 760, H = 250, L = 62, Rr = 16, T = 16, B = 44;

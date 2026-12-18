@@ -258,7 +258,6 @@
     #qform{padding:14px 16px!important}
     #qform>*{margin-top:11px!important}
     #qform>*:first-child{margin-top:0!important}
-    @media (min-width:1000px){ #qchips{grid-template-columns:minmax(0,3fr) minmax(0,2fr)!important} }
     @media (min-width:1100px){ #hero-tiles{grid-template-columns:repeat(var(--tiles,8),minmax(0,1fr))!important} }
     #hero-tiles>div{padding:7px 8px!important}
     #hero-tiles>div>span:last-child{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -4777,10 +4776,16 @@ function displayTypeLabel(cls) {
   if (cls === "bitumen") return "Bitumen";
   return cls;
 }
-function popularLocations(n) {
-  const c = {};
-  (S.routes?.rows || []).forEach(r => { if (num(r.rate) !== null) c[r.delivery] = (c[r.delivery] || 0) + 1; });
-  return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, n).map(x => x[0]);
+// A product typed (or picked from the suggestions) in the quote form: accept the full name, the short name
+// in brackets (e.g. LDO for "LDO (KL)"), a prefix, or any catalog alias — but only for a product we can price.
+function resolveTypedProduct(text) {
+  const k = norm(text);
+  if (!k) return null;
+  const sellable = sellableProducts();
+  const hit = sellable.find(p => norm(p.name) === k || norm(shortName(p)) === k)
+    || sellable.find(p => norm(p.name).startsWith(k))
+    || matchProduct(text);
+  return hit && sellable.some(p => p.id === hit.id) ? sellable.find(p => p.id === hit.id) : null;
 }
 function shortName(p) { const m = p?.name?.match(/\(([^)]+)\)\s*$/); return m ? m[1] : (p?.name || ""); }
 function chgPill(c) {
@@ -4817,7 +4822,6 @@ function viewQuote() {
   const unit = prodMap()[q.product]?.unit || "MT";
   const lc = latestCycle();
   const stale = lc ? revisionsSince(lc.effectiveDate) : 0;
-  const pop = popularLocations(10);
   const activeSources = (S.catalog?.sources || []).filter(s => s.active !== false);
 
   V().innerHTML = `
@@ -4841,36 +4845,13 @@ function viewQuote() {
       </div>
     </div>
 
-    <!-- Quick Product & Popular Delivery Town Chips -->
-    <div class="grid grid-cols-1 gap-3" id="qchips">
-      <div class="space-y-1.5" id="qchips-prod">
-        <span class="text-xs font-extrabold uppercase tracking-wider text-indigo-950 flex items-center gap-1.5">
-          <span class="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] inline-flex items-center justify-center">1</span>
-          Quick Select Product
-        </span>
-        <div class="chips" role="group" aria-label="Product">
-          ${prods.map(p => `<button type="button" class="chip" data-prod="${p.id}" aria-pressed="${p.id === q.product}" title="${esc(p.name)}">${liquidIcon(p)}${esc(shortName(p))} <span class="opacity-70 text-[10px]">(${p.unit})</span></button>`).join("")}
-        </div>
-      </div>
-      <div class="space-y-1.5">
-        <span class="text-xs font-extrabold uppercase tracking-wider text-rose-950 flex items-center gap-1.5">
-          <span class="w-5 h-5 rounded-full bg-rose-600 text-white text-[11px] inline-flex items-center justify-center">2</span>
-          Frequent Delivery Towns
-        </span>
-        <div class="chips" aria-label="Frequent delivery towns">
-          ${pop.map(l => `<button type="button" class="chip" data-loc="${esc(l)}" aria-pressed="${norm(l) === norm(q.loc)}">📍 ${esc(l)}</button>`).join("")}
-        </div>
-      </div>
-    </div>
-
     <!-- Six parameter cards: 1 product, 2 town, 3 refinery, 4 quantity + credit, 5 margin, 6 discount -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pt-1">
       <!-- Card 1: Product Dropdown + Customer Name -->
       <div class="input-box-card p-3.5 rounded-2xl bg-gradient-to-b from-indigo-50/70 to-white border border-indigo-200/80 border-t-4 border-t-indigo-600 shadow-xs space-y-2">
-        <label class="block text-[11px] font-extrabold text-indigo-950 uppercase tracking-wider" for="q-prod-select">1. Product &amp; Customer</label>
-        <select id="q-prod-select" class="font-bold">
-          ${prods.map(p => `<option value="${p.id}" ${p.id === q.product ? "selected" : ""}>${esc(p.name)} (${p.unit})</option>`).join("")}
-        </select>
+        <label class="block text-[11px] font-extrabold text-indigo-950 uppercase tracking-wider" for="q-prod-input">1. Product &amp; Customer</label>
+        <input type="text" id="q-prod-input" list="q-prod-list" value="${esc(prodMap()[q.product]?.name || "")}" placeholder="Search or type product…" class="font-bold" autocomplete="off">
+        <datalist id="q-prod-list">${prods.map(p => `<option value="${esc(p.name)}">${esc(shortName(p))} · ₹ per ${esc(p.unit)}</option>`).join("")}</datalist>
         <input type="text" id="q-cust" value="${esc(q.customer)}" placeholder="Customer Name (optional)" class="text-xs">
       </div>
 
@@ -4900,7 +4881,7 @@ function viewQuote() {
         <label class="block text-[11px] font-extrabold text-sky-950 uppercase tracking-wider" for="q-qty">4. Quantity &amp; Credit Days</label>
         <div class="unit-in">
           <input type="number" id="q-qty" min="0" step="any" value="${esc(q.qty)}" placeholder="Order qty">
-          <span>${unit}</span>
+          <span id="q-unit-qty">${unit}</span>
         </div>
         <div class="unit-in">
           <input type="number" id="q-days" min="0" step="1" value="${esc(q.days ?? "")}" placeholder="${esc(st.defaultCreditDays ?? 30)}" aria-label="Credit days (empty = ${esc(st.defaultCreditDays ?? 30)}, 0 = cash)">
@@ -4920,7 +4901,7 @@ function viewQuote() {
         </div>
         <div class="unit-in" title="Added on top of our price">
           <input type="number" id="q-margin" step="any" value="${esc(q.margin ?? "")}" placeholder="0" aria-label="Margin to add, rupees per ${esc(unit)}">
-          <span>+ ₹/${unit}</span>
+          <span id="q-unit-plus">+ ₹/${unit}</span>
         </div>
         <p class="text-[11px] text-amber-800/80 font-medium">Your margin, <b>added</b> to our price (basic − refinery discount). Leave empty for none.</p>
       </div>
@@ -4933,7 +4914,7 @@ function viewQuote() {
         </div>
         <div class="unit-in" title="Taken off our price">
           <input type="number" id="q-custdisc" min="0" step="any" value="${esc(q.custDisc ?? "")}" placeholder="0" aria-label="Discount to give the customer, rupees per ${esc(unit)}">
-          <span>− ₹/${unit}</span>
+          <span id="q-unit-minus">− ₹/${unit}</span>
         </div>
         <p class="text-[11px] text-violet-800/80 font-medium">Discount you give the customer, <b>taken off</b> our price. Leave empty for none.</p>
       </div>
@@ -4967,7 +4948,12 @@ function viewQuote() {
     q.days = $("#q-days")?.value || "";
     q.margin = $("#q-margin")?.value || "";
     q.custDisc = $("#q-custdisc")?.value || "";
-    if ($("#q-prod-select")) q.product = $("#q-prod-select").value;
+    const typedProd = ($("#q-prod-input")?.value || "").trim();
+    if (typedProd) {
+      const hit = resolveTypedProduct(typedProd);
+      if (hit) { q.product = hit.id; $("#q-prod-input").value = hit.name; }
+      else { toast(`No product named "${typedProd}" — pick one from the suggestions.`); $("#q-prod-input").value = prodMap()[q.product]?.name || ""; }
+    }
     if ($("#q-spec-ref")) {
       q.specificSource = $("#q-spec-ref").value;
       q.sel = q.specificSource === "ALL" ? null : q.specificSource;
@@ -4995,7 +4981,6 @@ function viewQuote() {
   const bind = (id, k) => $(id)?.addEventListener("input", e => {
     q[k] = e.target.value;
     if (k === "loc" || k === "cycleId") reset();
-    if (k === "loc") f.querySelectorAll("[data-loc]").forEach(b => b.setAttribute("aria-pressed", norm(b.dataset.loc) === norm(q.loc)));
     saveWorkspaceState(350);
     renderQuoteResults();
   });
@@ -5027,15 +5012,33 @@ function viewQuote() {
   bind("#q-cyc", "cycleId");
   crmEnhanceQuoteForm();
 
-  $("#q-prod-select")?.addEventListener("change", e => { q.product = e.target.value; reset(); saveWorkspaceState(200); viewQuote(); });
+  // A product picked from the suggestions is applied in place: the form is not rebuilt, so the click that
+  // leaves the field (often the Calculate button) still lands.
+  const pickTypedProduct = () => {
+    const typed = ($("#q-prod-input")?.value || "").trim();
+    if (!typed) return;
+    const hit = resolveTypedProduct(typed);
+    if (!hit) { $("#q-prod-input").value = prodMap()[q.product]?.name || ""; toast(`No product named "${typed}" — pick one from the suggestions.`); return; }
+    $("#q-prod-input").value = hit.name;
+    if (hit.id === q.product) return;
+    q.product = hit.id;
+    reset();
+    const nu = hit.unit || "MT";
+    ["#q-unit-qty", "#q-unit-plus", "#q-unit-minus"].forEach(id => {
+      const el = $(id);
+      if (!el) return;
+      el.textContent = id === "#q-unit-qty" ? nu : `${id === "#q-unit-plus" ? "+" : "−"} ₹/${nu}`;
+    });
+    saveWorkspaceState(200);
+    renderQuoteResults();
+  };
+  $("#q-prod-input")?.addEventListener("change", pickTypedProduct);
   $("#q-spec-ref")?.addEventListener("change", e => {
     q.specificSource = e.target.value;
     q.sel = e.target.value === "ALL" ? null : e.target.value;
     saveWorkspaceState(200);
     viewQuote();
   });
-  f.querySelectorAll("[data-loc]").forEach(b => b.onclick = () => { q.loc = b.dataset.loc; reset(); saveWorkspaceState(200); viewQuote(); });
-  f.querySelectorAll("[data-prod]").forEach(b => b.onclick = () => { q.product = b.dataset.prod; reset(); saveWorkspaceState(200); viewQuote(); });
   renderQuoteResults();
 }
 
@@ -5638,7 +5641,12 @@ function viewCycles() {
 
    ${curGroups.length ? `
    <div class="panel pad" style="margin-bottom:14px">
-     <div class="sechead"><h3>Current prices · effective ${fmtDate(lc0.effectiveDate)}</h3><span class="tiny">${curRows.length} prices · our price = basic − refinery discount (before GST)</span></div>
+     <div class="sechead"><h3>Current prices · effective ${fmtDate(lc0.effectiveDate)}</h3>
+       <div class="actions" style="gap:6px;align-items:center">
+         <span class="tiny">${curRows.length} prices · our price = basic − refinery discount (before GST)</span>
+         <button class="btn small" id="dl-rates-xlsx" type="button" title="Download these refinery prices as an Excel file">⬇ Excel</button>
+         <button class="btn small" id="dl-rates-pdf" type="button" title="Download these refinery prices as a PDF">⬇ PDF</button>
+       </div></div>
      ${carriedN ? `<div id="cur-stale" style="margin:0 0 10px;padding:9px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;color:#78350f;font-size:12.5px"><b>⚠ ${carriedN} price${carriedN === 1 ? " has" : "s have"} no new price in the ${fmtDate(lc0.effectiveDate)} revision.</b> The last price is used for ${carriedN === 1 ? "it" : "them"} (marked ⚠ below with its date). Check with the refinery before you quote.</div>` : ""}
      <div class="tw" style="max-height:440px;overflow:auto"><table>
        <thead><tr><th>Refinery</th><th class="n">Basic (₹)</th><th class="n">Refinery discount (₹)</th><th class="n">Our price (₹)</th></tr></thead>
@@ -5715,6 +5723,8 @@ function viewCycles() {
     viewCycles();
     toast("🗑️ Deleted all 15-day rate cycles!");
   };
+  $("#dl-rates-xlsx")?.addEventListener("click", () => downloadRatesExcel());
+  $("#dl-rates-pdf")?.addEventListener("click", () => downloadRatesPdf());
   $("#xl").onchange = e => { if (e.target.files?.[0]) uploadMaster(e.target.files[0], "rates"); e.target.value = ""; };
   const dz = $("#rates-drop");
   if (dz && S.canWrite) {
@@ -10872,6 +10882,109 @@ function buildQuotationPdf(doc){
   const xref=off;let x=`xref\n0 ${total+1}\n0000000000 65535 f \n`;for(let i=1;i<=total;i++)x+=String(offs[i]).padStart(10,"0")+" 00000 n \n";
   push(x+`trailer\n<< /Size ${total+1} /Root 1 0 R /Info << /Title (Quotation ${escPdf(doc.number)}) /Producer (Goverdhan Refinery Quote Desk) >> >>\nstartxref\n${xref}\n%%EOF\n`);
   const out=new Uint8Array(off);let p=0;parts.forEach(u=>{out.set(u,p);p+=u.length});return out;
+}
+
+/* ---------- Refinery price list: Excel & PDF downloads ---------- */
+function ratesExportRows() {
+  const rows = effectivePriceRows().rows.slice();
+  rows.sort((x, y) => String(x.p.name).localeCompare(String(y.p.name)) || String(x.s.name).localeCompare(String(y.s.name)));
+  return rows.map(r => ({
+    product: r.p.name, unit: r.p.unit || "MT", refinery: r.s.name,
+    basic: r.basic, disc: num(r.disc) || 0, our: r.basic - (num(r.disc) || 0),
+    note: r.st && r.st.basicOld ? `carried from ${fmtDate(r.st.basicDate)}` : ""
+  }));
+}
+
+async function downloadRatesExcel() {
+  if (!window.XLSX) { toast("Spreadsheet library didn't load. Please reload."); return; }
+  const lc = latestCycle(), rows = ratesExportRows();
+  if (!rows.length) { toast("No refinery prices to download yet."); return; }
+  const aoa = [
+    [`Refinery prices — effective ${lc ? fmtDate(lc.effectiveDate) : ""}`],
+    ["Our price = basic price − refinery discount, before GST. All amounts in Indian Rupees."],
+    [],
+    ["Product", "Unit", "Refinery", "Basic price", "Refinery discount", "Our price", "Note"],
+    ...rows.map(r => [r.product, r.unit, r.refinery, r.basic, r.disc, r.our, r.note])
+  ];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws["!cols"] = [{ wch: 22 }, { wch: 7 }, { wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 12 }, { wch: 24 }];
+  XLSX.utils.book_append_sheet(wb, ws, "Refinery prices");
+  const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  await triggerBlobDownload(`Refinery_Prices_${lc ? lc.effectiveDate : todayISO()}.xlsx`, new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  toast("Refinery prices downloaded as Excel!");
+}
+
+async function downloadRatesPdf() {
+  const lc = latestCycle(), rows = ratesExportRows();
+  if (!rows.length) { toast("No refinery prices to download yet."); return; }
+  const bytes = buildRatesPdf(rows, lc ? lc.effectiveDate : todayISO());
+  await triggerBlobDownload(`Refinery_Prices_${lc ? lc.effectiveDate : todayISO()}.pdf`, new Blob([bytes], { type: "application/pdf" }));
+  toast("Refinery prices downloaded as PDF!");
+}
+
+/* A4 price-list PDF using the same built-in Helvetica writer as the quotations. */
+function buildRatesPdf(rows, effectiveDate) {
+  const W = 595.28, H = 841.89, M = 42;
+  const pages = []; let ops = [], y = H - M;
+  const hex = h => { const m = h.replace("#", ""); return [0, 2, 4].map(i => (parseInt(m.substr(i, 2), 16) / 255).toFixed(3)).join(" "); };
+  const C = { brand: hex("#17633F"), ink: hex("#1B2414"), muted: hex("#5F6B59"), line: hex("#D5DECB"), soft: hex("#F4F7F2"), white: "1 1 1" };
+  const escPdf = s => asc(s).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  const text = (s, x, yy, size = 9, bold = false, color = C.ink, align = "left") => {
+    const w = tw(s, size, bold), xx = align === "right" ? x - w : align === "center" ? x - w / 2 : x;
+    ops.push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${color} rg ${xx.toFixed(2)} ${yy.toFixed(2)} Td (${escPdf(s)}) Tj ET`);
+  };
+  const rect = (x, yy, w, h, color) => ops.push(`${color} rg ${x.toFixed(2)} ${yy.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`);
+  const rule = (x1, y1, x2, y2, color = C.line) => ops.push(`${color} RG 0.6 w ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S`);
+  const footer = () => { rule(M, 34, W - M, 34, C.brand); text("Goverdhan Refinery Quote Desk", M, 22, 8, false, C.muted); text(`Page ${pages.length + 1}`, W - M, 22, 8, false, C.muted, "right"); };
+  const newPage = () => { if (ops.length) { footer(); pages.push(ops.join("\n")); } ops = []; y = H - M; };
+  const cols = [["Product", 130, "left"], ["Refinery", 191, "left"], ["Basic", 60, "right"], ["Discount", 60, "right"], ["Our price", 60, "right"]];
+  const drawHead = () => { rect(M, y - 18, W - 2 * M, 20, C.brand); let x = M; cols.forEach(([h, w, al]) => { text(h, al === "right" ? x + w - 5 : x + 5, y - 12, 8, true, C.white, al); x += w; }); y -= 20; };
+  newPage();
+  text("Refinery Prices", M, y, 17, true, C.brand); y -= 15;
+  text(`Effective ${fmtDate(effectiveDate)} · Rs. per unit, before GST · our price = basic − refinery discount`, M, y, 8.5, false, C.muted); y -= 20;
+  drawHead();
+  rows.forEach((r, i) => {
+    const vals = [r.product, r.refinery, rs(r.basic), r.disc ? rs(r.disc) : "—", rs(r.our)];
+    const cells = vals.map((v, ci) => wrap(v, 8.5, false, cols[ci][1] - 10));
+    const h = Math.max(...cells.map(c => c.length)) * 11 + 8;
+    if (y - h < 60) { newPage(); drawHead(); }
+    if (i % 2 === 1) rect(M, y - h, W - 2 * M, h, C.soft);
+    let x = M;
+    cells.forEach((ls, ci) => {
+      const [, w, al] = cols[ci];
+      const tx = al === "right" ? x + w - 5 : x + 5;
+      ls.forEach((t, li) => text(t, tx, y - 12 - li * 11, 8.5, ci === 4 && li === 0, C.ink, al));
+      x += w;
+    });
+    y -= h; rule(M, y, W - M, y);
+  });
+  footer(); pages.push(ops.join("\n"));
+
+  const enc = new TextEncoder(), parts = []; let off = 0; const offs = [];
+  const push = b => { const u = typeof b === "string" ? enc.encode(b) : b; parts.push(u); off += u.length; };
+  push("%PDF-1.4\n");
+  const n = pages.length, objs = [];
+  objs[1] = "<< /Type /Catalog /Pages 2 0 R >>";
+  objs[2] = `<< /Type /Pages /Kids [${pages.map((_, i) => `${5 + i * 2} 0 R`).join(" ")}] /Count ${n} >>`;
+  objs[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+  objs[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+  pages.forEach((c, i) => {
+    objs[5 + i * 2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6 + i * 2} 0 R >>`;
+    objs[6 + i * 2] = { stream: c };
+  });
+  const total = 4 + n * 2;
+  for (let i = 1; i <= total; i++) {
+    offs[i] = off;
+    const o = objs[i];
+    if (o && o.stream !== undefined) { const b = enc.encode(o.stream); push(`${i} 0 obj\n<< /Length ${b.length} >>\nstream\n`); push(b); push("\nendstream\nendobj\n"); }
+    else push(`${i} 0 obj\n${o}\nendobj\n`);
+  }
+  const xref = off;
+  let x = `xref\n0 ${total + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= total; i++) x += String(offs[i]).padStart(10, "0") + " 00000 n \n";
+  push(x + `trailer\n<< /Size ${total + 1} /Root 1 0 R /Info << /Title (Refinery Prices) /Producer (Goverdhan Refinery Quote Desk) >> >>\nstartxref\n${xref}\n%%EOF\n`);
+  const out = new Uint8Array(off); let p = 0; parts.forEach(u => { out.set(u, p); p += u.length; }); return out;
 }
 
 /* ================= VIEW 8: MASTER FILE — QUOTATION TEMPLATE ================= */

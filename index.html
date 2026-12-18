@@ -286,7 +286,7 @@
     .qdrawer{position:fixed;top:0;right:0;bottom:0;z-index:71;width:min(430px,100vw);background:var(--surface,#fff);box-shadow:-18px 0 40px -14px rgba(2,6,23,.4);display:flex;flex-direction:column;transform:translateX(105%);transition:transform .22s ease;visibility:hidden}
     .qdrawer.open{transform:none;visibility:visible}
     .qd-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 18px;color:#fff;background:linear-gradient(135deg,#0F4F31,#17613F);border-bottom:3px solid #F2B705}
-    .qd-head h3{margin:0;font-size:17px;font-weight:800}
+    .qd-head h3{margin:0;font-size:17px;font-weight:800;color:#fff!important}
     .qd-head .tiny{color:#d7ecdf}
     .qd-head .btn{background:rgba(255,255,255,.18);border-color:transparent;color:#fff}
     .qd-body{flex:1;overflow-y:auto;padding:16px 18px;display:grid;gap:12px;align-content:start}
@@ -371,7 +371,7 @@
     .fx.total { background: var(--accent); color: var(--on-accent); }
 
     /* ===== Customer Master, Quotation History & email (added) ===== */
-    #toast { z-index: 70; }
+    #toast { z-index: 400 !important; top: 16px !important; left: 50% !important; right: auto !important; transform: translateX(-50%); max-width: min(92vw, 560px); text-align: left; }
     .crm-overlay { position: fixed; inset: 0; z-index: 60; background: rgba(15,23,42,.55); display: flex; align-items: flex-start; justify-content: center; padding: 3vh 12px; overflow-y: auto; }
     .crm-modal { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; width: min(1100px, 100%); box-shadow: 0 24px 60px rgba(0,0,0,.35); display: flex; flex-direction: column; max-height: 94vh; }
     .crm-modal.narrow { width: min(560px, 100%); }
@@ -1247,7 +1247,7 @@ function toast(t) {
   el.textContent = t;
   el.hidden = false;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => el.hidden = true, 3000);
+  toast._t = setTimeout(() => el.hidden = true, Math.min(9000, Math.max(3000, String(t).length * 80)));
 }
 
 // Universal Browser Blob Downloader (works on Render, localhost, and Canvas)
@@ -10667,8 +10667,16 @@ function lineBreakup(l) {
   const rateGst = l.rateGst != null ? l.rateGst : l.rate * (1 + (l.gst || 0) / 100);
   return { basic, transport, rate: l.rate, gstPct: l.gst || 0, gst: Math.round((rateGst - l.rate) * 100) / 100, rateGst };
 }
+function pullCust(root) {
+  const d = qdoc(), g = id => (root || document).querySelector(id);
+  const n = g("#qc-name"), a = g("#qc-addr"), t = g("#qc-gst");
+  if (n) d.cust.name = n.value; if (a) d.cust.address = a.value; if (t) d.cust.gstin = t.value;
+  if (!(d.cust.name || "").trim() && UI.q.customer) d.cust.name = UI.q.customer;
+  return d;
+}
 function quotationPanel(r, R) {
   const d = qdoc(), u = R.pr.unit, open = !!UI.qOpen;
+  if (!(d.cust.name || "").trim() && UI.q.customer) d.cust.name = UI.q.customer;
   const inBasket = d.lines.findIndex(l => l.productId === R.pr.id && norm(l.location) === norm(UI.q.loc));
   const total = d.lines.reduce((a, l) => a + (l.qty ? l.rateGst * l.qty : 0), 0);
   const lines = d.lines.length ? `<div class="qlines">${d.lines.map((l, i) => `<div class="qline"><span><b>${esc(l.product)}</b><span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""} · ${l.credit ? l.credit + " days" : "advance"} · ex ${esc(l.source)}</span>${(() => { const same = norm(l.location) === norm(UI.q.loc) && l.productId === R.pr.id; if (!same) return ""; const diff = Math.abs((l.rate || 0) - r.rate) > 0.5 || (num(l.qty) || 0) !== (R.qty || 0) || (l.credit || 0) !== (R.days || 0); return diff ? `<span class="qd-stale">⚠ Calculator now shows ${inr(r.rate)} for ${R.qty ? nf(R.qty, 2) + " " + u : "no quantity"}${R.days ? ", " + R.days + " days credit" : ", advance"} — press <b>Update line</b> to refresh this line.</span>` : ""; })()}${(() => { const b = lineBreakup(l); return b ? `<span class="qd-bk">Basic price <b>${inr(b.basic)}</b> + Transport <b>${inr(b.transport)}</b> = <b>${inr(b.rate)}</b><br>+ GST ${nf(b.gstPct)}% <b>${inr(b.gst, 2)}</b> = <b>${inr(b.rateGst, 2)}</b> incl. GST per ${l.unit}${(() => { const o = orderTotals(l); return o ? `<br><b>Order: ${nf(o.qty, 2)} ${l.unit}</b> × ${inr(b.rate, 2)} = <b>${inr(o.sub, 2)}</b> + GST <b>${inr(o.gst, 2)}</b> = <b>${inr(o.total, 2)}</b>` : ""; })()}</span>` : ""; })()}</span><span class="n"><b>${inr(l.rate)}</b><span class="tiny" style="display:block">per ${l.unit} + GST</span></span><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>`).join("")}</div>`
@@ -10694,6 +10702,7 @@ function quotationPanel(r, R) {
     </div>
     <div class="qd-foot">
       <button class="btn primary" id="qsave" type="button" ${S.canQuote && d.lines.length ? "" : "disabled"}>💾 Save &amp; Download PDF</button>
+      <button class="btn lime" id="qsend" type="button" ${S.canQuote && d.lines.length ? "" : "disabled"} title="Saves the quotation, downloads the PDF and opens Gmail">✉️ Send via Gmail</button>
       <button class="btn" id="qdraft" type="button" ${d.lines.length ? "" : "disabled"}>📄 Draft PDF</button>
       <button class="btn small" id="qclear" type="button" ${d.lines.length ? "" : "disabled"}>Clear</button>
     </div>
@@ -10721,7 +10730,8 @@ function bindQuotationPanel(box, r, R) {
   box.querySelectorAll("[data-qrm]").forEach(b => b.onclick = () => { d.lines.splice(+b.dataset.qrm, 1); saveWorkspaceState(200); renderQuoteResults(); });
   const f = (id, set) => { const el = box.querySelector(id); if (el) el.addEventListener("input", e => { set(e.target.value); saveWorkspaceState(350); }); };
   f("#qc-name", v => d.cust.name = v); f("#qc-addr", v => d.cust.address = v); f("#qc-gst", v => d.cust.gstin = v);
-  const dr = box.querySelector("#qdraft"); if (dr) dr.onclick = () => downloadQuotation({ ...d, number: "DRAFT", date: todayISO() });
+  const dr = box.querySelector("#qdraft"); if (dr) dr.onclick = () => { pullCust(box); downloadQuotation({ ...d, cust: { ...d.cust }, number: "DRAFT", date: todayISO() }); };
+  const sg = box.querySelector("#qsend"); if (sg) sg.onclick = () => sendQuotationGmail(box);
   const sv = box.querySelector("#qsave"); if (sv) sv.onclick = () => saveQuotation();
   const cl = box.querySelector("#qclear"); if (cl) cl.onclick = () => { if (!cl.dataset.armed) { cl.dataset.armed = 1; cl.textContent = "Clear all lines?"; return; } UI.qdoc = null; UI.qOpen = false; saveWorkspaceState(200); renderQuoteResults(); };
 }
@@ -10729,9 +10739,10 @@ function fyLabel(iso) { const [y, m] = iso.split("-").map(Number); const s = m >
 function shortNameOf(id, name) { const p = prodMap()[id]; return p ? shortName(p) : name; }
 
 async function saveQuotation() {
-  if (!S.canQuote) { toast("Sign in as Sales User or Admin to save quotations."); return; }
-  const d = qdoc(); if (!d.lines.length) return;
-  if (!d.cust.name.trim()) { toast("Enter the customer name first"); return; }
+  if (!S.canQuote) { toast("Sign in as Sales User or Admin to save quotations."); return null; }
+  const d = pullCust(); if (!d.lines.length) return null;
+  if (!d.cust.name.trim()) { toast("Enter the customer name first"); return null; }
+  let saved = null;
   try {
     inflight++; setSync();
     const date = todayISO(), fy = fyLabel(date);
@@ -10751,10 +10762,37 @@ async function saveQuotation() {
     toast("Saved as " + number + " & downloading PDF!");
     await logQuotationEvent({ action: "Generated & Downloaded A4 PDF Quotation", actionType: "pdf", quoteNumber: number, customer: d.cust.name, location: [...new Set(d.lines.map(l => l.location))].join(", "), product: d.lines.map(l => l.product).join(", "), qty: d.lines.map(l => l.qty ? l.qty + " " + l.unit : "").filter(Boolean).join(", "), rate: d.lines[0]?.rate, rateGst: d.lines[0]?.rateGst, margin: d.lines[0]?.margin, refinery: d.lines.map(l => l.source).join(", ") });
     await downloadQuotation(doc);
+    saved = doc;
     UI.qdoc = null; UI.qOpen = false;
     renderQuoteResults();
   } catch (e) { toast("Couldn't save: " + (e?.message || e?.code)); }
   finally { inflight--; setSync(); }
+  return saved;
+}
+
+function gmailBody(doc) {
+  const L = doc.lines || [], co = tpl().companyName;
+  const parts = L.map(l => {
+    const b = lineBreakup(l), o = orderTotals(l), u = l.unit;
+    if (!b) return `- ${l.product} (${l.location})`;
+    return `${l.product} - delivered at ${l.location}\n  Basic price ${inr(b.basic)} + Transport ${inr(b.transport)} = ${inr(b.rate)} per ${u} + GST ${nf(b.gstPct)}%\n  Rate incl. GST: ${inr(b.rateGst, 2)} per ${u}${o ? `\n  Order ${nf(o.qty, 2)} ${u}: ${inr(o.sub)} + GST ${inr(o.gst)} = ${inr(o.total)} incl. GST` : ""}`;
+  });
+  const cyc = L[0]?.cycleDate || latestCycle()?.effectiveDate || todayISO();
+  return `Dear ${doc.cust?.name || "Sir/Madam"},\n\nThank you for your enquiry. Please find attached our quotation ${doc.number} dated ${fmtDate(doc.date)}.\n\n${parts.join("\n\n")}\n\nValidity: till ${fmtDate(dayBefore(nextRevision(cyc)))}\n\nKindly revert for any clarification.\n\nRegards,\n${co}`;
+}
+async function sendQuotationGmail(box) {
+  pullCust(box);
+  const d = qdoc();
+  if (!S.canQuote || !d.lines.length) return;
+  if (!(d.cust.name || "").trim()) { toast("Enter the customer name first"); box.querySelector("#qc-name")?.focus(); return; }
+  const win = window.open("about:blank", "_blank");
+  const doc = await saveQuotation();
+  if (!doc) { try { win && win.close(); } catch (e) {} return; }
+  const subj = `Quotation ${doc.number} - ${doc.productName} - ${tpl().companyName}`;
+  const url = "https://mail.google.com/mail/?view=cm&fs=1&tf=1&su=" + encodeURIComponent(subj) + "&body=" + encodeURIComponent(gmailBody(doc));
+  UI.lastGmailUrl = url;
+  if (win) { win.location.href = url; toast("Gmail opened - type the client's email and attach the PDF that just downloaded"); }
+  else { const w2 = window.open(url, "_blank"); if (!w2) toast("Allow pop-ups for this site, then press Send via Gmail again"); }
 }
 
 function fillTokens(s, doc) {

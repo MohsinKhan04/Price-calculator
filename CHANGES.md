@@ -1,3 +1,11 @@
+## 4.0.2 — Messages were hidden behind the quotation drawer
+- Pop-up messages ("Enter the customer name first", "Couldn't save: …", "Saved as … & downloading PDF") appeared behind the quotation drawer, so pressing Save & Download PDF looked like it did nothing. Messages now show on top, at the top centre, and stay longer when they are long.
+
+## 4.0.1 — Send quotation via Gmail, customer name fix
+- New **Send via Gmail** button in the quotation drawer: saves the quotation, downloads the PDF and opens a Gmail compose window with subject and message filled in. The recipient is left empty so the user types the client's email and attaches the downloaded PDF.
+- Fixed: the customer name was missing in the quotation PDF when it was typed in the calculator's customer box (it showed in the drawer but was not stored in the quotation). The name is now read from the drawer field when saving, drafting or sending, and carries over from the calculator.
+- Drawer title is white on the green header.
+
 ## 4.0.0 — Clean light UI + new name
 - App renamed to **GEPL Price Intelligence** (browser title, header tagline, page heading, master-file/PDF labels, login prompt).
 - New Clean light look: light header with the Goverdhan logo, Goverdhan green + gold palette, green result card, uniform input cards, light dock and green quotation drawer.

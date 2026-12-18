@@ -1,3 +1,13 @@
+# Version 3.10.0: new app-wide look — forest green on a pale sage canvas
+
+- **New palette on every screen.** The page background is now a soft pale sage, cards stay white, and the brand colour is forest green in place of the old indigo: primary buttons, selected tabs and chips, links, focus rings, the side menu's active item and the top bar all follow it. The warm yellow is kept for emphasis (the *Add to quotation* button, "Bargained", the price badges).
+- **One change, every screen.** The colours come from the shared design tokens plus a colour map handed to Tailwind at load, so the calculator, master file, customers, quotations, history and admin screens all pick up the new look without their markup being touched. Nothing about how the app works, calculates, saves or signs people in was changed.
+- **Dark mode** is rebuilt on the same palette: deep green-tinted charcoal surfaces with the forest green accent.
+- **Sign-in gate** now sits on the pale canvas instead of the dark navy full-screen backdrop.
+- **Maps and charts:** the route line and its pins, and the first series of the CRM charts, use the new green instead of indigo.
+
+---
+
 # Version 3.9.8: one name per person, change-your-own-password, and a phone-fit pass
 
 - **Name shown once.** The account cards and the *Edit details* form no longer show a second "Username". The Gmail is the sign-in name; an older separate username keeps working and is left alone, unless it was only a copy of the old Gmail (then it follows the corrected Gmail).

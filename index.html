@@ -634,10 +634,11 @@
 
       <!-- Settings: users, cloud sync, appearance and brand (users and sync are Admin only) -->
       <div class="pt-2 border-t border-slate-200">
-        <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings-group" class="w-full px-3 py-2.5 rounded-xl text-xs font-bold text-slate-800 hover:bg-slate-100 flex items-center justify-between transition-all">
+        <a href="#settings" data-nav="settings" class="sidebar-link w-full px-3 py-2.5 rounded-xl text-xs font-bold transition-all text-slate-800 hover:bg-slate-100 flex items-center justify-between">
           <span class="flex items-center gap-2.5"><span class="text-base">⚙️</span><span>Settings</span></span>
-          <span class="flex items-center gap-2"><span id="settings-sub" class="text-[10px] font-semibold text-slate-400">Users · Sync · Brand</span><span id="settings-chev" class="text-slate-400 transition-transform">▾</span></span>
-        </button>
+          <span class="flex items-center gap-2"><span id="settings-sub" class="text-[10px] font-semibold text-slate-400">Users · Sync · Brand</span><span class="text-slate-400">›</span></span>
+        </a>
+        <!-- The old Settings drop-down stays in the page, always hidden: the Settings page uses its buttons -->
         <div id="settings-group" class="space-y-5 pt-3" hidden>
       <!-- 3. User & Admin Management + Cloud Sync (Admin Only) -->
       <div id="sidebar-admin-section" class="space-y-1.5 pt-2 border-t border-slate-200">
@@ -3143,7 +3144,7 @@ function computeQuote(q) {
 }
 
 /* ================= ROUTER & SIDEBAR STATS ================= */
-const TABS = ["quote", "map", "master-rates", "master-transport", "master-credit", "master-transporters", "master-refineries", "master-template", "trends", "saved", "admin-users", "cloud-sync", "customers", "quote-history", "rate-history", "activity-logs"];
+const TABS = ["quote", "map", "master-rates", "master-transport", "master-credit", "master-transporters", "master-refineries", "master-template", "trends", "saved", "admin-users", "cloud-sync", "customers", "quote-history", "rate-history", "activity-logs", "settings"];
 const LEGACY = { cycles: "master-rates", routes: "master-transport", transporters: "master-transporters", setup: "master-credit", master: "master-rates" };
 
 function updateSidebarStats() {
@@ -3319,10 +3320,20 @@ function setSidebarCollapsed(c) {
   if (b) { b.setAttribute("aria-expanded", String(!c)); b.setAttribute("aria-label", c ? "Show menu" : "Hide menu"); }
   if (a) a.textContent = c ? "▶" : "◀";
   const tip = document.getElementById("sb-tip"); if (tip) tip.textContent = c ? "Show menu" : "Hide menu";
+  placeSbHandle();
   try { localStorage.setItem("gepl_sb_collapsed", c ? "1" : "0"); } catch (e) {}
   setTimeout(() => { try { window.dispatchEvent(new Event("resize")); } catch (e) {} }, 60);
 }
 document.addEventListener("click", e => { if (e.target.closest && e.target.closest("#sb-collapse")) setSidebarCollapsed(!document.body.classList.contains("sb-collapsed")); });
+// The handle follows the real edge of the menu (the page may be centred or zoomed, so a fixed number is not enough)
+function placeSbHandle() {
+  const b = document.getElementById("sb-collapse"), sb = document.getElementById("app-sidebar");
+  if (!b || !sb) return;
+  if (document.body.classList.contains("sb-collapsed")) { const host = (sb.parentElement || document.body).getBoundingClientRect(); b.style.left = Math.max(4, host.left + 6) + "px"; }
+  else { const r = sb.getBoundingClientRect(); if (r.width) b.style.left = (r.right - 14) + "px"; }
+}
+window.addEventListener("resize", placeSbHandle);
+document.addEventListener("DOMContentLoaded", () => { placeSbHandle(); try { new ResizeObserver(placeSbHandle).observe(document.getElementById("app-sidebar")); } catch (e) {} setTimeout(placeSbHandle, 800); });
 // Ctrl+B (Cmd+B on a Mac) hides / shows the menu on a wide screen
 document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "b" || e.key === "B") && window.innerWidth >= 768) { e.preventDefault(); setSidebarCollapsed(!document.body.classList.contains("sb-collapsed")); } });
 // The Home and Customers & Quotations groups open and close; each remembers its state on this device
@@ -3342,7 +3353,7 @@ function setSettingsOpen(open) {
   if (c) c.style.transform = open ? "rotate(180deg)" : "";
   try { localStorage.setItem("gepl_settings_open", open ? "1" : "0"); } catch (e) {}
 }
-document.addEventListener("click", e => { if (e.target.closest && e.target.closest("#settings-toggle")) setSettingsOpen(document.getElementById("settings-group").hidden); });
+
 function route() {
   let h = location.hash.slice(1);
   if (LEGACY[h]) h = LEGACY[h];
@@ -3354,7 +3365,6 @@ function route() {
   UI.tab = TABS.includes(h) ? h : "quote";
   if (UI.tab !== "customers") CRM.profileId = null;
   if (UI.tab.startsWith("master")) setNavGroupOpen("nav-master-group", true);
-  if (["admin-users", "cloud-sync", "activity-logs"].includes(UI.tab)) setSettingsOpen(true);
   closeMobileSidebar();
   document.querySelectorAll(".sidebar-link").forEach(a => {
     const nav = a.getAttribute("data-nav");
@@ -3412,7 +3422,8 @@ function render() {
     customers: viewCustomers,
     "quote-history": viewQuoteHistory,
     "rate-history": viewRateHistory,
-    "activity-logs": viewActivityLogs
+    "activity-logs": viewActivityLogs,
+    settings: viewSettings
   })[UI.tab]?.();
 }
 
@@ -11231,6 +11242,164 @@ function buildRatesPdf(rows, cycleDate) {
   const out = new Uint8Array(off); let p = 0; parts.forEach(u => { out.set(u, p); p += u.length; }); return out;
 }
 
+/* ================= SETTINGS PAGE ================= */
+// One page for everything that used to sit in the Settings menu. Users, cloud sync, activity logs, email & images and
+// brand are for the Admin only (the server refuses them to everybody else too); appearance and "my password" are for all.
+function viewSettings() {
+  const isAdmin = S.currentUser?.role === "admin";
+  const users = S.users || [];
+  const waiting = users.filter(u => u.status === "pending").length + users.filter(u => u.resetRequested && u.status !== "pending").length;
+  const dark = document.body.classList.contains("dark-mode");
+  const card = (ic, title, sub, attrs, badge) => `<button type="button" class="st-card" ${attrs}><span class="st-ic">${ic}</span><span class="st-tx"><b>${title}</b><span>${sub}</span></span>${badge ? `<span class="st-badge">${badge}</span>` : ""}<span class="st-go">›</span></button>`;
+  V().innerHTML = `
+  <style>
+    .st-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:12px}
+    .st-card{display:flex;align-items:center;gap:12px;padding:14px 16px;border:1px solid var(--line);border-radius:16px;background:var(--surface);text-align:left;cursor:pointer;font:inherit;color:inherit;transition:transform .15s,box-shadow .15s,border-color .15s}
+    .st-card:hover{transform:translateY(-2px);border-color:var(--accent);box-shadow:0 10px 24px -14px rgba(15,79,49,.55)}
+    .st-ic{flex:none;width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:20px;background:var(--accent-soft)}
+    .st-tx{display:flex;flex-direction:column;min-width:0;flex:1}.st-tx b{font-size:14.5px}.st-tx span{font-size:12px;color:var(--muted)}
+    .st-badge{flex:none;font-size:11px;font-weight:800;padding:3px 9px;border-radius:999px;background:#F2B705;color:#14211A}
+    .st-go{flex:none;font-size:22px;color:var(--muted)}
+    .st-sec{margin-top:22px}.st-sec h3{margin:0;font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+    .st-seg{display:inline-flex;gap:4px;padding:4px;border-radius:12px;background:var(--sunk);border:1px solid var(--line)}
+    .st-seg button{border:0;padding:8px 16px;border-radius:9px;font-weight:700;font-size:13px;cursor:pointer;background:transparent;color:var(--muted)}
+    .st-seg button.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+    .em-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px;align-items:start}
+    .em-grid .field{display:flex;flex-direction:column;gap:4px}.em-grid input{width:100%}
+    .em-st{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+    .em-chip{font-size:12px;font-weight:700;padding:5px 10px;border-radius:999px;background:var(--sunk);border:1px solid var(--line)}
+    .em-chip.ok{background:var(--down-soft);color:var(--down);border-color:transparent}
+    .em-chip.no{background:var(--up-soft);color:var(--up);border-color:transparent}
+    .em-help{font-size:12px;color:var(--muted);margin-top:4px}
+  </style>
+  <div class="sechead"><div><h2>⚙️ Settings</h2><p class="sub" style="margin:0">${isAdmin ? "Team accounts, email & images, cloud sync, activity and brand. Master data now has its own menu (Master File & Uploads)." : "Your appearance and password."}</p></div></div>
+
+  ${isAdmin ? `
+  <div class="st-sec"><h3>Admin</h3>
+    <div class="st-grid">
+      ${card("👥", "Users &amp; access", `${users.filter(u => u.status !== "pending").length} accounts · invite, roles, passwords`, 'data-st-go="admin-users"', waiting ? `${waiting} waiting` : "")}
+      ${card("📧", "Email &amp; images", "Gmail for invites &amp; passwords · Cloudinary", 'data-st-jump="st-email"', "")}
+      ${card("⚡", "Neon / Render sync", "Database connection and backups", 'data-st-go="cloud-sync"', "")}
+      ${card("🧾", "Activity logs", "Who created, edited or emailed what", 'data-st-go="activity-logs"', "")}
+      ${card("🖼️", "Logo &amp; brand", "Company logo, name and tagline", 'data-st-click="#btn-open-brand-modal"', "")}
+      ${card("☁️", "Multi-PC sync", `${esc($("#sync")?.textContent || "Status")} · pull or push all data`, 'data-st-jump="st-sync"', "")}
+    </div>
+  </div>` : ""}
+
+  <div class="st-sec"><h3>You</h3>
+    <div class="st-grid">
+      <div class="st-card" style="cursor:default"><span class="st-ic">🌗</span><span class="st-tx"><b>Appearance</b><span>Light or dark screen</span>
+        <span class="st-seg" style="margin-top:8px;width:fit-content"><button type="button" data-st-mode="white" class="${dark ? "" : "on"}">☀️ White</button><button type="button" data-st-mode="dark" class="${dark ? "on" : ""}">🌙 Dark</button></span></span></div>
+      ${card("🔑", "My account &amp; password", esc(S.currentUser?.email || "Sign in / change my password"), 'data-st-account="1"', "")}
+    </div>
+  </div>
+
+  ${isAdmin ? `
+  <div class="panel pad st-sec" id="st-sync">
+    <div class="sechead"><h3 style="text-transform:none;letter-spacing:0;color:var(--ink);font-size:16px">☁️ Multi-PC sync</h3><span class="tiny" id="st-sync-state">${esc($("#sync")?.textContent || "")}</span></div>
+    <p class="tiny" style="margin:0 0 10px">Every change is saved to the cloud database automatically. Use these only if a PC shows old data.</p>
+    <div class="actions"><button class="btn" type="button" data-st-click="#btn-sidebar-pull">🔄 Pull from cloud</button><button class="btn" type="button" data-st-click="#btn-sidebar-push">☁️ Push all from this PC</button></div>
+  </div>
+
+  <div class="panel pad st-sec" id="st-email" style="border-top:4px solid var(--accent)">
+    <div class="sechead"><div><h3 style="text-transform:none;letter-spacing:0;color:var(--ink);font-size:16px">📧 Email &amp; images (Admin only)</h3>
+      <p class="tiny" style="margin:2px 0 0">The Gmail that sends invites, temporary passwords and emailed quotations, and the Cloudinary account that hosts quotation images. Secrets are encrypted on the server and never shown again after saving.</p></div></div>
+    <div class="em-st" id="em-status"><span class="em-chip">Loading…</span></div>
+    <form id="em-form" autocomplete="off" class="stack" style="gap:6px;margin-top:6px">
+      <div class="em-grid">
+        <div class="field"><label class="lbl" for="em-gmail">Sending Gmail address</label><input type="text" inputmode="email" id="em-gmail" placeholder="e.g. quotes@goverdhan.co.in" autocomplete="off"></div>
+        <div class="field"><label class="lbl" for="em-pass">Google App Password</label><input type="password" id="em-pass" placeholder="16 letters from Google" autocomplete="new-password">
+          <div class="em-help">Google Account → Security → 2-Step Verification → <b>App passwords</b>. Your normal Gmail password will not work.</div></div>
+      </div>
+      <div class="em-grid">
+        <div class="field"><label class="lbl" for="em-cloud">Cloudinary cloud name</label><input type="text" id="em-cloud" placeholder="optional" autocomplete="off"></div>
+        <div class="field"><label class="lbl" for="em-key">Cloudinary API key</label><input type="text" id="em-key" placeholder="optional" autocomplete="off"></div>
+        <div class="field"><label class="lbl" for="em-secret">Cloudinary API secret</label><input type="password" id="em-secret" placeholder="optional" autocomplete="new-password"></div>
+      </div>
+      <div class="em-help">Leave a password or secret box empty to keep the one already saved.</div>
+      <div class="actions" style="margin-top:8px">
+        <button class="btn primary" type="submit" id="em-save">💾 Save</button>
+        <button class="btn" type="button" id="em-test">✉️ Send me a test email</button>
+        <button class="btn danger" type="button" id="em-clear">Remove saved setup</button>
+      </div>
+    </form>
+  </div>` : ""}`;
+
+  document.querySelectorAll("[data-st-go]").forEach(b => b.onclick = () => navigateToTab(b.dataset.stGo));
+  document.querySelectorAll("[data-st-click]").forEach(b => b.onclick = () => { document.querySelector(b.dataset.stClick)?.click(); setTimeout(() => { const s = $("#st-sync-state"); if (s) s.textContent = $("#sync")?.textContent || ""; }, 1500); });
+  document.querySelectorAll("[data-st-jump]").forEach(b => b.onclick = () => document.getElementById(b.dataset.stJump)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  document.querySelectorAll("[data-st-mode]").forEach(b => b.onclick = () => { document.querySelector(b.dataset.stMode === "dark" ? "#btn-mode-dark" : "#btn-mode-white")?.click(); viewSettings(); });
+  document.querySelector("[data-st-account]")?.addEventListener("click", () => { const m = $("#modal-auth"); if (m) m.hidden = false; });
+  if (isAdmin) bindEmailSettings();
+}
+
+function paintEmailSettings(data) {
+  const s = (data && data.settings) || {}, srv = (data && data.server) || {};
+  const st = $("#em-status"); if (!st) return;
+  const chips = [];
+  chips.push(s.emailReady ? `<span class="em-chip ok">✓ Email ready · sends from ${esc(s.gmailUser)}</span>` : srv.email ? `<span class="em-chip">Email uses the server's own setup (Render variables)</span>` : `<span class="em-chip no">✕ Email not set up — invites and temporary passwords cannot be emailed</span>`);
+  chips.push(s.imagesReady ? `<span class="em-chip ok">✓ Cloudinary ready · ${esc(s.cloudinaryCloudName)}</span>` : srv.images ? `<span class="em-chip">Images use the server's own Cloudinary</span>` : `<span class="em-chip">Cloudinary not set up (optional)</span>`);
+  if (s.updatedAt) chips.push(`<span class="em-chip">Saved ${new Date(s.updatedAt).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</span>`);
+  st.innerHTML = chips.join("");
+  const set = (id, v) => { const el = $(id); if (el) el.value = v || ""; };
+  set("#em-gmail", s.gmailUser); set("#em-cloud", s.cloudinaryCloudName); set("#em-key", s.cloudinaryApiKey);
+  set("#em-pass", ""); set("#em-secret", "");
+  const ph = (id, saved, empty) => { const el = $(id); if (el) el.placeholder = saved ? "Saved ✓ — type only to replace" : empty; };
+  ph("#em-pass", s.hasGmailPassword, "16 letters from Google"); ph("#em-secret", s.hasCloudinarySecret, "optional");
+}
+
+async function bindEmailSettings() {
+  const call = async (path, body) => {
+    const res = await apiRequest(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), timeoutMs: 45000 } : { timeoutMs: 30000 });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false) throw new Error(data.error || "The server did not accept that. Please retry.");
+    return data;
+  };
+  try { paintEmailSettings(await call("/api/admin/mail-settings")); }
+  catch (e) { const st = $("#em-status"); if (st) st.innerHTML = `<span class="em-chip no">${esc(e.message)}</span>`; }
+  const busy = (btn, on) => { if (btn) btn.disabled = on; };
+  $("#em-form")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    const btn = $("#em-save"); busy(btn, true);
+    try {
+      paintEmailSettings(await call("/api/admin/mail-settings", {
+        gmailUser: $("#em-gmail").value.trim(), gmailAppPassword: $("#em-pass").value,
+        cloudinaryCloudName: $("#em-cloud").value.trim(), cloudinaryApiKey: $("#em-key").value.trim(), cloudinaryApiSecret: $("#em-secret").value
+      }));
+      toast("✅ Email & image setup saved");
+    } catch (err) { toast(err.message); } finally { busy(btn, false); }
+  });
+  $("#em-test")?.addEventListener("click", async () => {
+    const btn = $("#em-test"); busy(btn, true);
+    try { const r = await call("/api/admin/mail-settings/test", {}); toast(`✅ Test email sent to ${r.sentTo}. Check that inbox.`); }
+    catch (err) { toast("⚠️ " + err.message); } finally { busy(btn, false); }
+  });
+  $("#em-clear")?.addEventListener("click", async () => {
+    const btn = $("#em-clear");
+    if (!btn.dataset.armed) { btn.dataset.armed = "1"; btn.textContent = "Remove it? Click again"; return; }
+    busy(btn, true);
+    try { paintEmailSettings(await call("/api/admin/mail-settings", { clear: true })); toast("Saved email & image setup removed"); }
+    catch (err) { toast(err.message); } finally { busy(btn, false); btn.textContent = "Remove saved setup"; delete btn.dataset.armed; }
+  });
+}
+
+// Shown to the Admin once, when a temporary password could not be emailed (or was typed by the Admin).
+function showTempPasswordDialog(u, pw, note) {
+  const wrap = document.createElement("div");
+  wrap.className = "ua-modal";
+  const login = `GEPL Price Intelligence login\nLink: ${location.origin}\nGmail: ${u.email || u.username || ""}\nTemporary password: ${pw}\nPlease change it after signing in (Account → Change my password).`;
+  wrap.innerHTML = `<div class="ua-dlg" role="dialog" aria-label="Temporary password">
+    <div class="ue-head"><div class="ue-av">🔑</div><div><h3>Temporary password</h3><div class="tiny">${esc(u.name || "")} · ${esc(u.email || u.username || "")}</div></div><button type="button" class="ue-x" data-x aria-label="Close">✕</button></div>
+    <div style="margin-top:14px;padding:14px;border-radius:12px;background:var(--sunk);font:700 20px 'JetBrains Mono',monospace;letter-spacing:.06em;text-align:center;user-select:all">${esc(pw)}</div>
+    <div class="ue-note">${note ? esc(note) + " " : ""}Give it to the person privately. It is shown only now; it is not stored in plain text.</div>
+    <div class="ue-foot"><button class="btn" type="button" data-cp="pw">📋 Copy password</button><button class="btn primary" type="button" data-cp="all">📋 Copy login details</button></div></div>`;
+  document.body.appendChild(wrap);
+  const close = () => wrap.remove();
+  wrap.addEventListener("mousedown", e => { if (e.target === wrap) close(); });
+  wrap.querySelector("[data-x]").onclick = close;
+  wrap.querySelectorAll("[data-cp]").forEach(b => b.onclick = () => navigator.clipboard?.writeText(b.dataset.cp === "pw" ? pw : login).then(() => toast("📋 Copied"), () => toast(pw)));
+}
+
 /* ================= VIEW 8: MASTER FILE — QUOTATION TEMPLATE ================= */
 function viewTemplate() {
   const T = tpl(); S.template = S.template || {};
@@ -11516,12 +11685,12 @@ function viewUsersAdmin() {
   V().innerHTML = `
   <div class="sechead">
     <div>
-      <h2>User &amp; Admin Security, Invites &amp; Approvals</h2>
-      <p class="sub" style="margin:0">Only invited or approved users can sign in. Approve new sign-up requests, invite team members by Gmail, and control who can edit master files.</p>
+      <h2>👥 Users &amp; access</h2>
+      <p class="sub" style="margin:0">Who can sign in and what they can do. Pick a tab below.</p>
     </div>
     <div class="actions">
-      <button class="btn primary" id="btn-refresh-signup-requests" type="button">🔄 Check for New Sign-Up Requests</button>
-      <button class="btn" id="btn-open-login-from-tab" type="button">🔐 Account / Sign Out</button>
+      <button class="btn" id="btn-refresh-signup-requests" type="button" title="Check for new sign-up and password requests">🔄 Refresh</button>
+      <button class="btn" type="button" onclick="navigateToTab('settings')">⚙️ Settings</button>
     </div>
   </div>
 
@@ -11587,9 +11756,31 @@ function viewUsersAdmin() {
     .ua-err{color:var(--up);font-size:12.5px;font-weight:700;margin-top:10px;min-height:18px}
     @keyframes uaFade{from{opacity:0}to{opacity:1}} @keyframes uaPop{from{transform:translateY(10px) scale(.97);opacity:0}to{transform:none;opacity:1}}
     @media(max-width:900px){.ua-card{grid-template-columns:1fr}.ua-act{justify-content:flex-start}}
+    .ua-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px;padding:5px;border-radius:14px;background:var(--sunk);border:1px solid var(--line);width:fit-content;max-width:100%}
+    .ua-tab{border:0;background:transparent;padding:9px 16px;border-radius:10px;font:inherit;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer;display:inline-flex;gap:7px;align-items:center;transition:background .15s,color .15s}
+    .ua-tab:hover{color:var(--ink)}
+    .ua-tab.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.12)}
+    .ua-tab .n{min-width:20px;height:20px;padding:0 6px;border-radius:99px;display:inline-grid;place-items:center;font-size:11px;font-weight:800;background:var(--line);color:var(--ink)}
+    .ua-tab .n.hot{background:#F2B705;color:#14211A}
+    .ua-card{grid-template-columns:minmax(0,1fr) auto}
+    .ua-card > .ua-perms,.ua-card > .ua-actwrap{display:none;grid-column:1/-1}
+    .ua-card.open > .ua-perms{display:flex;padding-top:10px;border-top:1px dashed var(--line)}
+    .ua-card.open > .ua-actwrap{display:block}
+    .ua-card.open > .ua-actwrap .ua-act{justify-content:flex-start}
+    .ua-sum{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end}
+    .ua-chip{font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--sunk);color:var(--muted);border:1px solid var(--line)}
+    .ua-manage .ch{display:inline-block;transition:transform .2s}
+    .ua-card.open .ua-manage .ch{transform:rotate(180deg)}
+    .ua-card.open{border-color:var(--accent);box-shadow:0 10px 26px -14px rgba(15,79,49,.45)}
   </style>
 
-  <div class="ua-stats">
+  <div class="ua-tabs" role="tablist">
+    <button type="button" class="ua-tab" data-ua-pane-btn="team">👥 Team <span class="n">${approvedUsers.length}</span></button>
+    <button type="button" class="ua-tab" data-ua-pane-btn="requests">📥 Requests <span class="n ${pendingUsers.length + resetReqUsers.length ? "hot" : ""}">${pendingUsers.length + resetReqUsers.length}</span></button>
+    <button type="button" class="ua-tab" data-ua-pane-btn="invite">➕ Add a person</button>
+  </div>
+
+  <div class="ua-stats" data-ua-pane="team">
     <button type="button" class="ua-stat on" data-ua-f="all"><div class="ic">👥</div><div><b>${approvedUsers.length}</b><span class="l">Accounts</span></div></button>
     <button type="button" class="ua-stat" data-ua-f="admin"><div class="ic">👑</div><div><b>${approvedUsers.filter(x => x.u.role === "admin").length}</b><span class="l">Admins</span></div></button>
     <button type="button" class="ua-stat" data-ua-f="edit"><div class="ic">✏️</div><div><b>${approvedUsers.filter(x => x.u.role !== "admin" && x.u.canEditMaster).length}</b><span class="l">Can edit master</span></div></button>
@@ -11598,7 +11789,7 @@ function viewUsersAdmin() {
   </div>
 
   <!-- 1. PENDING SIGN-UP APPROVAL QUEUE -->
-  <div class="ua-panel ${pendingUsers.length ? "warn" : ""} space-y-3">
+  <div class="ua-panel ${pendingUsers.length ? "warn" : ""} space-y-3" data-ua-pane="requests">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2">
         <span class="px-2.5 py-1 rounded-full text-xs font-extrabold ${pendingUsers.length ? "bg-amber-400 text-slate-950 animate-pulse" : "bg-slate-100 text-slate-600"}">
@@ -11649,7 +11840,7 @@ function viewUsersAdmin() {
 
   <!-- 1B. PENDING PASSWORD RESET REQUESTS -->
   ${resetReqUsers.length ? `
-  <div class="panel pad border-2 border-indigo-400 bg-indigo-50/50 space-y-3">
+  <div class="panel pad border-2 border-indigo-400 bg-indigo-50/50 space-y-3" data-ua-pane="requests" style="margin-top:12px">
     <div class="flex items-center justify-between">
       <div class="flex items-center gap-2">
         <span class="px-2.5 py-1 rounded-full text-xs font-extrabold bg-indigo-600 text-white animate-pulse">🔑 ${resetReqUsers.length} Password Reset Request(s)</span>
@@ -11662,7 +11853,7 @@ function viewUsersAdmin() {
           <tr>
             <th>User</th>
             <th>Gmail / Username</th>
-            <th>Requested New Password</th>
+            <th>New password (optional)</th>
             <th>Requested At</th>
             <th class="n">Action</th>
           </tr>
@@ -11672,10 +11863,11 @@ function viewUsersAdmin() {
             <tr>
               <td><b>${esc(u.name)}</b></td>
               <td class="font-mono text-xs">${esc(u.email || u.username)}</td>
-              <td><input type="text" data-reset-pw="${i}" placeholder="New password" autocomplete="new-password" class="font-mono text-xs" style="min-width:150px"></td>
+              <td><input type="text" data-reset-pw="${i}" placeholder="or type one here" autocomplete="new-password" class="font-mono text-xs" style="min-width:150px"></td>
               <td class="tiny">${u.resetRequestedAt ? new Date(u.resetRequestedAt).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "Just now"}</td>
               <td class="n">
-                <button type="button" class="btn small primary" data-approve-pwreset="${i}">✅ Approve New Password</button>
+                <button type="button" class="btn small primary" data-reset-email="${i}" title="Make a temporary password and email it to this person">✉️ Email a temporary password</button>
+                <button type="button" class="btn small" data-approve-pwreset="${i}" title="Use the password typed in this row">✅ Set typed password</button>
                 <button type="button" class="btn small danger" data-reject-pwreset="${i}">✕ Dismiss</button>
               </td>
             </tr>
@@ -11687,11 +11879,11 @@ function viewUsersAdmin() {
 
   <!-- 2. INVITE / PRE-APPROVE A NEW USER BY GMAIL -->
   ${isAdmin ? `
-  <div class="ua-panel" style="border-top:4px solid var(--accent)">
+  <div class="ua-panel" style="border-top:4px solid var(--accent)" data-ua-pane="invite">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h3 class="text-sm font-extrabold flex items-center gap-2"><span>✉️</span><span>Invite &amp; Pre-Approve User by Gmail</span></h3>
-        <p class="tiny" style="margin:2px 0 0">Add a team member directly. A password is generated once, saved to the cloud database and emailed to their Gmail — it stays valid until they change it.</p>
+        <p class="tiny" style="margin:2px 0 0">Add a team member. They get a temporary password by email (from the Gmail in Settings → Email &amp; images). Type one yourself, press 🎲, or leave it empty and one is made for you. If the email cannot be sent, the password is shown to you once so you can share it.</p>
       </div>
     </div>
     <form id="form-admin-invite" class="ua-invite">
@@ -11711,12 +11903,16 @@ function viewUsersAdmin() {
           <option value="admin">👑 Admin (Full Access)</option>
         </select>
       </div>
-      <button type="submit" class="btn primary justify-center py-2.5">✉️ Invite &amp; Email Password</button>
+      <div class="field">
+        <label class="lbl" for="inv-temp">Temporary password (optional)</label>
+        <div style="display:flex;gap:6px"><input type="text" id="inv-temp" placeholder="empty = made for you" autocomplete="new-password" class="font-mono" minlength="6"><button type="button" class="btn small" id="inv-gen" title="Make a random password">🎲</button></div>
+      </div>
+      <button type="submit" class="btn primary justify-center py-2.5">✉️ Add &amp; email password</button>
     </form>
   </div>` : ""}
 
   <!-- 3. APPROVED & MANAGEABLE TEAM ACCOUNTS -->
-  <div style="margin-top:18px">
+  <div style="margin-top:14px" data-ua-pane="team">
     <div class="ua-tools">
       <h3 style="margin:0;font-size:17px;font-weight:800">Team accounts <span id="ua-count" class="tiny" style="font-weight:700">(${approvedUsers.length})</span></h3>
       <input type="search" id="ua-search" class="ua-search" placeholder="Search name, Gmail or username…" autocomplete="off">
@@ -11742,6 +11938,10 @@ function viewUsersAdmin() {
             <div class="ua-mail" title="${esc(mail)}">${esc(mail)}</div>
           </div>
         </div>
+        <div class="ua-sum">
+          ${u.role !== "admin" && u.canEditMaster ? `<span class="ua-chip">✏️ Edits master</span>` : ""}${u.role === "viewer" && !u.canQuote ? `<span class="ua-chip">👁 View only</span>` : ""}${u.active === false ? `<span class="ua-chip" style="color:var(--up)">🚫 Can't sign in</span>` : ""}
+          <button class="btn small ua-manage" type="button" data-ua-manage="${esc(u.id)}" aria-expanded="false">⚙️ Manage <span class="ch">▾</span></button>
+        </div>
         <div class="ua-perms">
           <select class="ua-role" data-u="${i}" data-uf="role" ${dis} title="Role">
             <option value="admin" ${u.role === "admin" ? "selected" : ""}>👑 Admin</option>
@@ -11752,7 +11952,7 @@ function viewUsersAdmin() {
           ${sw("canQuote", "Quoting", u.role !== "viewer" || u.canQuote, u.role === "admin" || !isAdmin)}
           ${sw("active", "Can log in", u.active !== false, isOwner || !isAdmin)}
         </div>
-        <div>
+        <div class="ua-actwrap">
           <div class="ua-act" data-pw-open="${i}">
             <button class="btn small primary" type="button" data-edit-user="${i}" title="Correct this person's name, Gmail or username">✏️ Edit details</button>
             <button class="btn small" type="button" data-set-pw="${i}" title="Set or reset this account's password" ${dis}>🔑 Password</button>
@@ -11790,6 +11990,33 @@ function viewUsersAdmin() {
   document.getElementById("ua-search")?.addEventListener("input", applyUaFilter);
   document.querySelectorAll("[data-ua-f]").forEach(b => b.onclick = () => { UI.uaFilter = UI.uaFilter === b.dataset.uaF ? "all" : b.dataset.uaF; applyUaFilter(); });
   applyUaFilter();
+
+  // Tabs: Team / Requests / Add a person. Opens on Requests while something is waiting.
+  UI.uaOpen = UI.uaOpen || new Set();
+  if (!UI.uaPane) UI.uaPane = (pendingUsers.length + resetReqUsers.length) ? "requests" : "team";
+  const showPane = pane => {
+    UI.uaPane = pane;
+    document.querySelectorAll("[data-ua-pane]").forEach(el => { el.hidden = el.dataset.uaPane !== pane; });
+    document.querySelectorAll("[data-ua-pane-btn]").forEach(b => { const on = b.dataset.uaPaneBtn === pane; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+  };
+  document.querySelectorAll("[data-ua-pane-btn]").forEach(b => b.onclick = () => showPane(b.dataset.uaPaneBtn));
+  showPane(UI.uaPane);
+  // Each person's switches and buttons are folded away behind "Manage"
+  document.querySelectorAll("[data-ua-manage]").forEach(b => {
+    const card = b.closest(".ua-card"), id = b.dataset.uaManage;
+    const set = on => { card.classList.toggle("open", on); b.setAttribute("aria-expanded", String(on)); if (on) UI.uaOpen.add(id); else UI.uaOpen.delete(id); };
+    set(UI.uaOpen.has(id));
+    b.onclick = () => set(!card.classList.contains("open"));
+  });
+  $("#inv-gen")?.addEventListener("click", () => { const el = $("#inv-temp"); if (el) { el.value = Array.from(crypto.getRandomValues(new Uint8Array(10)), x => "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"[x % 56]).join(""); el.select(); } });
+  document.querySelectorAll("[data-reset-email]").forEach(btn => btn.onclick = async () => {
+    if (!isAdmin) return;
+    const u = S.users[+btn.getAttribute("data-reset-email")];
+    if (!u) return;
+    btn.disabled = true;
+    try { await setAccountPassword(u, ""); }
+    catch (err) { toast("Cannot reach the server. Please retry."); btn.disabled = false; }
+  });
 
   // Correct a person's name / Gmail / username. Saved only when "Save changes" is pressed (not letter by letter) and checked first.
   document.querySelectorAll("[data-edit-user]").forEach(btn => btn.onclick = () => {
@@ -11961,7 +12188,7 @@ function viewUsersAdmin() {
       const res = await apiRequest("/api/auth/users/invite", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, role, canEditMaster, canQuote: true }),
+        body: JSON.stringify({ name, email, role, canEditMaster, canQuote: true, tempPassword: ($("#inv-temp")?.value || "").trim() }),
         timeoutMs: 70000
       });
       const data = await res.json().catch(() => ({}));
@@ -11970,8 +12197,9 @@ function viewUsersAdmin() {
       await pullFromNeon(false, true);
       if (UI.tab === "admin-users") viewUsersAdmin();
       updateSidebarStats();
-      if (data.passwordEmailed) toast(`✅ ${email} added — password emailed to them.`);
-      else if (data.passwordCreated) toast(`⚠️ ${email} added, but the email failed: ${data.emailError || "email not set up"}. Use Forgot Password to give them access.`);
+      if (data.passwordEmailed) toast(`✅ ${email} added — temporary password emailed to them.`);
+      else if (data.tempPassword) showTempPasswordDialog({ name, email }, data.tempPassword, `${email} was added, but the email could not be sent (${data.emailError || "email not set up"}).`);
+      else if (data.passwordCreated) toast(`⚠️ ${email} added, but the email failed: ${data.emailError || "email not set up"}.`);
       else toast(`✅ ${email} already had a password — it was kept unchanged.`);
     } catch (err) {
       toast("Cannot reach the server. Please retry.");
@@ -12003,6 +12231,7 @@ function viewUsersAdmin() {
     if (UI.tab === "admin-users") viewUsersAdmin();
     if (newPw) toast(`✅ Password changed for ${u.name}. Give them the new password.`);
     else if (data.passwordEmailed) toast(`✅ New password generated and emailed to ${u.email || u.name}.`);
+    else if (data.tempPassword) showTempPasswordDialog(u, data.tempPassword, `The email could not be sent (${data.emailError || "email not set up"}).`);
     else toast(`⚠️ New password generated, but the email failed: ${data.emailError || "email not set up"}. Use "Set Password" and type one instead.`);
   };
   const showPwEditor = (idx, show) => {

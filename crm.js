@@ -1149,4 +1149,22 @@ function createCrm({ pool, siteProtected, authenticate, getUsers, getIntegration
   return { init, register, isReady: () => ready };
 }
 
-module.exports = { createCrm, renderEmail, sendAccountEmail, sendLoginNotice, nameKey, CUSTOMER_TYPES };
+// A short test message, sent from Settings -> Email & Images so the Admin can check the Gmail App Password works.
+async function sendTestEmail({ toEmail, toName, companyName, credentials }) {
+  const cfg = emailConfig(credentials);
+  if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Save a Gmail address and its Google App Password first.' };
+  const company = oneLine(companyName, 120) || 'GEPL Price Intelligence';
+  const subject = `${company} — test email`;
+  const { html, text } = accountMailShell({
+    company, subject, toName,
+    intro: 'This is a test from Settings → Email & Images. If you can read it, invites and password emails will be delivered from this Gmail.',
+    rows: [{ label: 'Sent from', html: esc(cfg.fromAddress), text: cfg.fromAddress }],
+    note: 'Nothing else needs to be done.'
+  });
+  let res;
+  try { res = await deliver(cfg, { toEmail, toName: oneLine(toName, 120), subject, html, text, idempotencyKey: 'TEST-' + crypto.randomUUID() }); }
+  catch (e) { return { ok: false, error: 'Unexpected error while sending: ' + String(e.message).slice(0, 200) }; }
+  return res.outcome === 'sent' ? { ok: true, from: cfg.fromAddress } : { ok: false, error: res.error || 'The email service did not confirm delivery.' };
+}
+
+module.exports = { createCrm, renderEmail, sendAccountEmail, sendLoginNotice, sendTestEmail, nameKey, CUSTOMER_TYPES };

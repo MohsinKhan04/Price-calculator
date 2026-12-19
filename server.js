@@ -173,8 +173,16 @@ const auth = authLib.makeAuth({ secret: SESSION_SECRET });
 // who is calling? null when the ticket is missing, forged, expired, or the account was removed / switched off
 const meOf = req => authLib.identify(auth, req.headers['x-session-token'], memoryStore.users);
 
+// Settings -> Email & Images (Admin only): the company's sending Gmail (address + Google App Password) and Cloudinary
+// account. Stored in the database under 'mailConfig', with the App Password and the Cloudinary secret encrypted
+// (AES-256-GCM, key derived from SESSION_SECRET). It is never part of /api/storage, and no browser ever receives a secret:
+// the screen only learns which fields are saved. Used for invite / password emails, emailed quotations and quotation images.
+// Without it the server's GMAIL_* / EMAIL_* / CLOUDINARY_* environment variables are used, as before.
+const integrationsLib = require('./integrations');
+const mailCreds = () => integrationsLib.creds(memoryStore.mailConfig, SESSION_SECRET);
+
 const crmLib = require('./crm');
-const crm = crmLib.createCrm({ pool, siteProtected: !!SITE_PASSWORD, authenticate: meOf, getUsers: () => memoryStore.users });
+const crm = crmLib.createCrm({ pool, siteProtected: !!SITE_PASSWORD, authenticate: meOf, getUsers: () => memoryStore.users, getIntegrations: () => mailCreds() });
 let crmInitTimer = null;
 function startCrm() {
   if (!pool) return;
@@ -589,6 +597,59 @@ app.post('/api/auth/login', requireDb, async (req, res) => {
 });
 
 // Is my sign-in ticket still good? (the page asks once after it opens)
+const serverEmailReady = () => !!(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) || ['brevo', 'resend'].includes((process.env.EMAIL_PROVIDER || '').toLowerCase());
+const serverImagesReady = () => !!(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET);
+const requireAdmin = (req, res, next) => {
+  const me = meOf(req);
+  if (!me) return res.status(401).json({ success: false, code: 'auth_required', error: 'Please sign in to continue.' });
+  if (!me.isAdmin) return res.status(403).json({ success: false, error: 'Only an Admin can see or change the email and image setup.' });
+  req.me = me; next();
+};
+const maskTail = v => { const t = String(v || ''); return t ? '•'.repeat(Math.max(4, t.length - 4)) + t.slice(-4) : ''; };
+const mailSettingsView = () => ({
+  success: true,
+  settings: (v => ({ ...v, cloudinaryApiKey: maskTail(v.cloudinaryApiKey) }))(integrationsLib.publicView(memoryStore.mailConfig)),
+  server: { email: serverEmailReady(), images: serverImagesReady() }
+});
+app.get('/api/admin/mail-settings', requireDb, requireAdmin, (req, res) => res.json(mailSettingsView()));
+app.post('/api/admin/mail-settings', requireDb, requireAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const typedGmail = String(body.gmailUser || '').trim().toLowerCase();
+    if (body.clear !== true && typedGmail && !integrationsLib.isEmail(typedGmail)) {
+      return res.status(400).json({ success: false, error: 'That Gmail address does not look right. Check it and try again.' });
+    }
+    await serialize(async () => {
+      let rec = null;
+      if (body.clear !== true) {
+        // The API key is shown masked: an empty or masked value keeps the saved key
+        const key = String(body.cloudinaryApiKey || '').trim();
+        const input = { ...body, cloudinaryApiKey: (!key || key.includes('•')) ? ((memoryStore.mailConfig || {}).cloudinaryApiKey || '') : key };
+        rec = integrationsLib.fromInput(input, memoryStore.mailConfig, SESSION_SECRET);
+        rec.updatedBy = req.me.name;
+        if (integrationsLib.isEmpty(rec)) rec = null;
+      }
+      const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'mailConfig' };
+      if (pool) {
+        if (rec) await persistToDb([['mailConfig', rec]], metaObj);
+        else await pool.query("DELETE FROM app_kv_store WHERE key = 'mailConfig'");
+      }
+      if (rec) memoryStore.mailConfig = rec; else delete memoryStore.mailConfig;
+    });
+    res.json(mailSettingsView());
+  } catch (err) {
+    console.error('Error in POST /api/admin/mail-settings:', err.message);
+    res.status(500).json({ success: false, error: 'Could not save the email setup. Please retry.' });
+  }
+});
+app.post('/api/admin/mail-settings/test', requireDb, requireAdmin, async (req, res) => {
+  const rec = (Array.isArray(memoryStore.users) ? memoryStore.users : []).find(u => u && String(u.id) === req.me.id) || {};
+  const to = String(rec.email || '').trim();
+  if (!integrationsLib.isEmail(to)) return res.status(400).json({ success: false, error: 'Your account has no valid Gmail address to send the test to.' });
+  const r = await crmLib.sendTestEmail({ toEmail: to, toName: req.me.name, companyName: (memoryStore.settings || {}).companyName, credentials: mailCreds() });
+  res.status(r.ok ? 200 : 502).json({ success: !!r.ok, sentTo: to, from: r.from || '', error: r.error || '' });
+});
+
 app.get('/api/auth/me', requireDb, (req, res) => {
   const me = meOf(req);
   if (!me) return res.status(401).json({ success: false, code: 'auth_required', error: 'Please sign in again.' });
@@ -614,6 +675,9 @@ app.post('/api/auth/users/invite', requireDb, async (req, res) => {
     const role = body.role === 'admin' ? 'admin' : (body.role === 'viewer' ? 'viewer' : 'user');
     if (!name) return res.status(400).json({ success: false, error: 'Please enter the full name.' });
     if (!looksLikeEmail(email)) return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+    // Optional temporary password typed (or generated on screen) by the Admin. Empty = the server makes one.
+    const typedTemp = String(body.tempPassword || '').trim().slice(0, 200);
+    if (typedTemp && typedTemp.length < 6) return res.status(400).json({ success: false, error: 'The temporary password must be at least 6 characters.' });
 
     let generated = ''; // the plain password exists only while this request sends it by email
     let saved = null;
@@ -632,7 +696,7 @@ app.post('/api/auth/users/invite', requireDb, async (req, res) => {
         delete u.resetRequested; delete u.requestedNewPassword; delete u.resetRequestedAt;
       }
       // A password is generated only when the account has none yet. An existing one is never replaced here.
-      if (!u.password) { generated = generatedPassword(); u.password = authLib.hashPassword(generated); }
+      if (!u.password) { generated = typedTemp || generatedPassword(); u.password = authLib.hashPassword(generated); }
       const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
       if (pool) await persistToDb([['users', list]], metaObj);
       memoryStore.users = list; memoryStore._meta = metaObj;
@@ -646,12 +710,15 @@ app.post('/api/auth/users/invite', requireDb, async (req, res) => {
       const settings = memoryStore.settings || {};
       const r = await crmLib.sendAccountEmail({
         toEmail: email, toName: name, companyName: settings.companyName,
-        loginUrl: `${req.protocol}://${req.get('host')}/`, username: saved.username, password: generated
+        loginUrl: `${req.protocol}://${req.get('host')}/`, username: saved.username, password: generated,
+        credentials: mailCreds() // Settings -> Email & Images, when the Admin has saved it
       });
       emailed = !!r.ok; emailError = r.error || '';
     }
     const { password: _p, requestedNewPassword: _r, ...safe } = saved;
-    res.json({ success: true, passwordCreated: !!generated, passwordEmailed: emailed, emailError, user: safe });
+    // When the email could not go out, the Admin gets the temporary password once, to hand over another way.
+    // It is never stored in plain text and is not sent again.
+    res.json({ success: true, passwordCreated: !!generated, passwordEmailed: emailed, emailError, user: safe, ...(generated && !emailed ? { tempPassword: generated } : {}) });
   } catch (err) {
     console.error('Error in POST /api/auth/users/invite:', err.message);
     res.status(500).json({ success: false, error: 'Server error, please retry.' });
@@ -741,12 +808,13 @@ app.post('/api/auth/users/password', requireDb, async (req, res) => {
       const settings = memoryStore.settings || {};
       const r = await crmLib.sendAccountEmail({
         toEmail: saved.email, toName: saved.name, companyName: settings.companyName,
-        loginUrl: `${req.protocol}://${req.get('host')}/`, username: saved.username || saved.email, password: generated
+        loginUrl: `${req.protocol}://${req.get('host')}/`, username: saved.username || saved.email, password: generated,
+        credentials: mailCreds() // Settings -> Email & Images, when the Admin has saved it
       });
       emailed = !!r.ok; emailError = r.error || '';
     }
     const { password: _p, requestedNewPassword: _r, ...safe } = saved;
-    res.json({ success: true, generated: !!generated, passwordEmailed: emailed, emailError, user: safe });
+    res.json({ success: true, generated: !!generated, passwordEmailed: emailed, emailError, user: safe, ...(generated && !emailed ? { tempPassword: generated } : {}) });
   } catch (err) {
     console.error('Error in POST /api/auth/users/password:', err.message);
     res.status(500).json({ success: false, error: 'Server error, please retry.' });

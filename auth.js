@@ -134,6 +134,8 @@ function scopeStore(store, me) {
   }
   // Sign-in settings (recovery key, removed accounts) are Admin-only too
   if (!(me && me.isAdmin)) delete out.authSettings;
+  // The company Gmail / Cloudinary setup never leaves the server, not even to the Admin (see /api/admin/mail-settings)
+  delete out.mailConfig;
   if (!(me && me.isAdmin)) {
     if (Array.isArray(store.quotes)) out.quotes = me ? store.quotes.filter(q => ownsQuote(q, me)) : [];
     if (Array.isArray(store.quoteLogs)) out.quoteLogs = me ? store.quoteLogs.filter(l => ownsLog(l, me)) : [];

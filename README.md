@@ -49,6 +49,8 @@ New menu group **Customers & Quotations**: Customer Master, Create & Email Quota
 
 ### Each person's own sending Gmail (inside the app — recommended)
 
+> **Version 4.3:** this is now one company setup for the Admin: **Settings → Email & images** (Gmail + App Password, Cloudinary). The table below describes the older per-person version.
+
 Every signed-in person opens **⚙️ Email & Images** (the ⚙️ button in the header, or the panel at the top of the User & Admin page) and saves their own setup:
 
 | Field | What it is |

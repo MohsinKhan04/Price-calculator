@@ -1,3 +1,8 @@
+## 4.1.1 — Collapsible left panel, cleaner price-list Excel
+- Arrow button in the header hides / shows the left panel (remembered on this device).
+- Master .xlsx download: the Refinery rates sheet lists only the lines that have a price in the current revision (no lines carried from older dates, no blank-price lines); a missing discount shows "-".
+- The old-dates "Rate history" sheet is no longer in the download (history stays available in the app under Rate History / Analysis).
+
 ## 4.1.0 — Shorter calculator form, Settings group
 - Removed the Quick Select Product chips and the Frequent Delivery Towns chips (the towns list was built from past saved quotes, not real deliveries).
 - Product is now a search box: type part of a name or code (MTO, ldo, hex, furnace) and press Enter or pick from the list.

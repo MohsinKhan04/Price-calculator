@@ -10812,7 +10812,7 @@ function showSavedDialog(doc, file) {
   const el = document.createElement("div");
   el.id = "qsaved";
   el.innerHTML = `<div class="qs-card" role="dialog" aria-label="Quotation saved"><div class="qs-ok">✓</div><h3>Quotation saved</h3><p class="qs-no">${esc(doc.number)}</p><p class="tiny">${esc(doc.cust?.name || "")}</p>
-    <div class="qs-btns">${url ? `<a class="btn primary" id="qs-dl" href="${url}" download="${esc(file.fname)}">⬇ Download PDF</a><a class="btn" href="${url}" target="_blank" rel="noopener">Open PDF</a>` : ""}<a class="btn lime" id="qs-gm" href="${gmailUrl(doc)}" target="_blank" rel="noopener">✉️ Send via Gmail</a></div>
+    <div class="qs-btns">${url ? `<a class="btn primary" id="qs-dl" href="${url}" download="${esc(file.fname)}">⬇ Download PDF</a><a class="btn" href="${url}" target="_blank" rel="noopener">Open PDF</a>` : ""}<a class="btn lime" id="qs-gm" href="${gmailUrl(doc)}" target="gepl_gmail">✉️ Send via Gmail</a></div>
     <p class="tiny">If the PDF did not download on its own, press Download PDF.</p><button class="btn small" id="qs-x" type="button">Close</button></div>`;
   document.body.appendChild(el);
   const close = () => { el.remove(); if (url) setTimeout(() => URL.revokeObjectURL(url), 60000); };
@@ -10833,13 +10833,13 @@ async function sendQuotationGmail(box) {
   const d = qdoc();
   if (!S.canQuote || !d.lines.length) return;
   if (!(d.cust.name || "").trim()) { toast("Enter the customer name first"); box.querySelector("#qc-name")?.focus(); return; }
-  const win = window.open("about:blank", "_blank");
+  const win = window.open("about:blank", "gepl_gmail");
   const doc = await saveQuotation({ silent: true });
   if (!doc) { try { win && win.close(); } catch (e) {} return; }
   const url = gmailUrl(doc);
   UI.lastGmailUrl = url;
   if (win) { win.location.href = url; toast("Gmail opened - type the client's email and attach the PDF that just downloaded"); }
-  else { const w2 = window.open(url, "_blank"); if (!w2) toast("Allow pop-ups for this site, then press Send via Gmail again"); }
+  else { const w2 = window.open(url, "gepl_gmail"); if (!w2) toast("Allow pop-ups for this site, then press Send via Gmail again"); }
 }
 
 function fillTokens(s, doc) {

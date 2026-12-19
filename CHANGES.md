@@ -1,3 +1,6 @@
+## 4.0.5 — Gmail draft reuses one tab
+- Send via Gmail opens the draft in one named Gmail tab; later quotations reuse that tab instead of opening a new one each time.
+
 ## 4.0.4 — Quotation line shows the quantity totals
 - Each quotation line now shows two columns: per unit and for the full quantity (Basic price, Transport, Without GST, GST, With GST), e.g. 30 KL: 24,00,000 + 1,35,000 = 25,35,000 + GST.
 

@@ -140,6 +140,7 @@ function scopeStore(store, me) {
   if (!(me && me.isAdmin)) delete out.authSettings;
   // The company Gmail / Cloudinary setup never leaves the server, not even to the Admin (see /api/admin/mail-settings)
   delete out.mailConfig;
+  delete out.signatures; // each person's signature is read through /api/me/signature (their own only)
   if (!(me && me.isAdmin)) {
     if (Array.isArray(store.quotes)) out.quotes = me ? store.quotes.filter(q => ownsQuote(q, me)) : [];
     if (Array.isArray(store.quoteLogs)) out.quoteLogs = me ? store.quoteLogs.filter(l => ownsLog(l, me)) : [];

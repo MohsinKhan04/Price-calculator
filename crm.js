@@ -2,6 +2,7 @@
 // Added as a separate module so server.js and the existing key/value sync stay exactly as they were.
 // Everything lives in its own PostgreSQL tables (prefix crm_) inside the same Neon database.
 'use strict';
+const sigLib = require('./signature');
 const crypto = require('crypto');
 const http = require('http');
 const https = require('https');
@@ -223,8 +224,11 @@ function emailConfig(user) {
 
 // Customer-facing content only: product, refinery/supplier, delivery town, rate, GST, credit. Internal cost data
 // (basic price, freight, margin, landed cost) lives in the snapshot and is never put into an email.
-function renderEmail({ quotationNo, quotationDate, customerName, contactPerson, message, items, sender, terms, validTill, preparedBy, imageUrl }) {
+function renderEmail({ quotationNo, quotationDate, customerName, contactPerson, message, items, sender, terms, validTill, preparedBy, imageUrl, signature }) {
   const S = sender || {};
+  // signature = { html, text, sig } from Settings -> My email signature. When the typed message already carries it,
+  // nothing is added, so the customer never sees two signatures.
+  const sigUsed = signature && signature.html ? (sigLib.alreadyIn(message, signature.sig) ? 'none' : 'sig') : 'old';
   const company = oneLine(S.companyName, 120) || 'Our Company';
   const noLabel = quotationNo || 'QT-(number assigned when sent)';
   const lines = String(message || '').replace(/\r/g, '').split(/\n{2,}/).map(s => s.trim()).filter(Boolean);
@@ -272,14 +276,15 @@ function renderEmail({ quotationNo, quotationDate, customerName, contactPerson, 
     <div style="font-size:12px;color:#5f6b59;padding:8px 8px 0 8px">All amounts in Indian Rupees.${validTill ? ` Rates valid till <b style="color:#1b2414">${esc(fmtDmy(validTill))}</b>.` : ''}</div>
   </td></tr>
   ${termList.length ? `<tr><td style="padding:18px 28px 0 28px;font-size:13px;line-height:1.5"><div style="font-weight:700;color:#17633F;margin-bottom:4px">Terms and conditions</div><ol style="margin:0;padding-left:20px;color:#2b3523">${termList.map(t => `<li style="margin-bottom:3px">${esc(t)}</li>`).join('')}</ol></td></tr>` : ''}
-  <tr><td style="padding:22px 28px 26px 28px;font-size:14px;line-height:1.5">
+  ${sigUsed === 'sig' ? `<tr><td style="padding:22px 28px 26px 28px">${signature.html}</td></tr>` : ''}
+  ${sigUsed !== 'old' ? '' : `<tr><td style="padding:22px 28px 26px 28px;font-size:14px;line-height:1.5">
     <div>Warm regards,</div>
     <div style="margin-top:10px;font-weight:700">${esc(oneLine(preparedBy || S.signName, 80))}</div>
     ${S.signTitle ? `<div style="color:#5f6b59;font-size:13px">${esc(oneLine(S.signTitle, 100))}</div>` : ''}
     <div style="font-weight:700;color:#17633F;margin-top:2px">${esc(company)}</div>
     ${contact.length ? `<div style="color:#5f6b59;font-size:12px;margin-top:2px">${contact.map(esc).join(' &nbsp;|&nbsp; ')}</div>` : ''}
     ${S.gstin ? `<div style="color:#5f6b59;font-size:12px">GSTIN: ${esc(oneLine(S.gstin, 30))}</div>` : ''}
-  </td></tr>
+  </td></tr>`}
   <tr><td style="background:#f3f5f0;padding:12px 28px;font-size:11px;color:#7b8675;border-top:1px solid #e3e9db">This quotation was prepared for ${esc(customerName)}. Please reply to this email to confirm your order or to ask for any clarification.</td></tr>
 </table></td></tr></table></body></html>`;
   const text = [
@@ -289,7 +294,7 @@ function renderEmail({ quotationNo, quotationDate, customerName, contactPerson, 
     ...items.map((i, n) => `Option ${n + 1}: ${i.supplierName} | ${i.productName}${i.location ? ' | delivered at ' + i.location : ''}${i.quantity ? ' | qty ' + money(i.quantity, 2) + ' ' + i.unit : ''} | Rs. ${money(i.rate)} per ${i.unit || 'unit'} + GST ${money(i.gstPct, i.gstPct % 1 ? 2 : 0)}% = Rs. ${money(i.rateInclGst)} per ${i.unit || 'unit'} | ${i.creditDays ? i.creditDays + ' days credit' : 'advance'}`),
     '', validTill ? `Rates valid till ${fmtDmy(validTill)}.` : '',
     ...(termList.length ? ['', 'Terms and conditions:', ...termList.map((t, n) => `${n + 1}. ${t}`)] : []),
-    '', 'Warm regards,', oneLine(preparedBy || S.signName, 80), S.signTitle ? oneLine(S.signTitle, 100) : '', company, contact.join(' | '), S.gstin ? 'GSTIN: ' + oneLine(S.gstin, 30) : ''
+    ...(sigUsed === 'sig' ? ['', signature.text] : sigUsed === 'none' ? [] : ['', 'Warm regards,', oneLine(preparedBy || S.signName, 80), S.signTitle ? oneLine(S.signTitle, 100) : '', company, contact.join(' | '), S.gstin ? 'GSTIN: ' + oneLine(S.gstin, 30) : ''])
   ].filter((l, n, a) => !(l === '' && a[n - 1] === '')).join('\n');
   return { html, text };
 }
@@ -426,7 +431,7 @@ async function deliver(cfg, { toEmail, toName, subject, html, text, attachment, 
 /* ------------------------------------------------------------------ account emails */
 // One shell for every account notice (invite, first sign-in, change-password reminder), so the wording can differ
 // without the markup drifting apart. `intro` and `note` are our own sentences; every row value is escaped by the caller.
-function accountMailShell({ company, subject, toName, intro, rows, note }) {
+function accountMailShell({ company, subject, toName, intro, rows, note, signature }) {
   const html = `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
 <body style="margin:0;padding:0;background:#f3f5f0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:#1b2414">
@@ -440,25 +445,26 @@ function accountMailShell({ company, subject, toName, intro, rows, note }) {
       ${rows.map(r => `<tr><td style="padding:6px 14px 6px 0;color:#5f6b59">${esc(r.label)}</td><td style="padding:6px 0">${r.html}</td></tr>`).join('\n      ')}
     </table>
     <p style="margin:16px 0 0 0;color:#5f6b59;font-size:12px">${note}</p>
+    ${signature && signature.html ? `<div style="margin-top:20px">${signature.html}</div>` : ''}
   </td></tr>
 </table></td></tr></table></body></html>`;
   const text = [
     company, '', `Hello ${oneLine(toName, 120) || 'there'},`, '', intro, '',
-    ...rows.map(r => `${r.label}: ${r.text}`), '', note
+    ...rows.map(r => `${r.label}: ${r.text}`), '', note, ...(signature && signature.text ? ['', signature.text] : [])
   ].join('\n');
   return { html, text };
 }
 
 // Sent once, when an account is created (or first given a password). The generated password is written in this email and
 // nowhere else: only its salted hash is stored, so the mail is the person's one copy until they change it.
-async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, username, password, credentials }) {
+async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, username, password, credentials, signature }) {
   // The person doing the inviting sends the mail from their own Gmail when they have set one up (⚙️ Email & Images).
   const cfg = emailConfig(credentials);
   if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Add your Gmail address and Google App Password in ⚙️ Email & Images (or set EMAIL_PROVIDER, EMAIL_API_KEY and EMAIL_FROM_ADDRESS on the server).' };
   const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
   const subject = `${company} — your login password`;
   const { html, text } = accountMailShell({
-    company, subject, toName,
+    company, subject, toName, signature,
     intro: 'A team account has been created for you. Sign in with the details below — this password stays valid until you change it yourself.',
     rows: [
       { label: 'Gmail / username', html: `<span style="font-family:monospace;font-weight:700">${esc(oneLine(username || toEmail, 160))}</span>`, text: oneLine(username || toEmail, 160) },
@@ -477,7 +483,7 @@ async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, userna
 //  kind 'first'  — their very first sign-in: the login details they just used, mailed from the Admin's Gmail;
 //  kind 'change' — a later sign-in, once they have saved their own Gmail: a "please change your password" note from
 //                  their own mailbox. It carries no password.
-async function sendLoginNotice({ kind, toEmail, toName, companyName, loginUrl, username, password, credentials }) {
+async function sendLoginNotice({ kind, toEmail, toName, companyName, loginUrl, username, password, credentials, signature }) {
   const cfg = emailConfig(credentials);
   if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Add a Gmail address and Google App Password in ⚙️ Email & Images (or set GMAIL_USER and GMAIL_APP_PASSWORD on the server).' };
   const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
@@ -489,7 +495,7 @@ async function sendLoginNotice({ kind, toEmail, toName, companyName, loginUrl, u
     { label: 'Sign in at', html: `<a href="${esc(loginUrl)}" style="color:#17633F">${esc(loginUrl)}</a>`, text: loginUrl }
   ];
   const { html, text } = accountMailShell({
-    company, subject, toName,
+    company, subject, toName, signature,
     intro: first
       ? 'This is your first sign-in to the team account. Here are the login details you used, so you have them in writing.'
       : 'You are still using the password your Admin set for you. Please choose a password of your own, so that only you know it.',
@@ -505,7 +511,8 @@ async function sendLoginNotice({ kind, toEmail, toName, companyName, loginUrl, u
 }
 
 /* ------------------------------------------------------------------ the module */
-function createCrm({ pool, siteProtected, authenticate, getUsers, getIntegrations }) {
+function createCrm({ pool, siteProtected, authenticate, getUsers, getIntegrations, getSignature }) {
+  const signatureOf = userId => { try { return typeof getSignature === 'function' ? getSignature(String(userId || '')) : null; } catch (_) { return null; } };
   let ready = false;
   const log = (...a) => console.log('[crm]', ...a);
   // Each person sends from their own Gmail (and can use their own Cloudinary account). When they have set up nothing,
@@ -901,7 +908,8 @@ function createCrm({ pool, siteProtected, authenticate, getUsers, getIntegration
     const terms = Array.isArray(body.terms) ? body.terms.slice(0, 15) : [];
     const r = renderEmail({
       quotationNo: q.id, quotationDate: q.quotationDate, customerName: q.customerName, contactPerson: cust.contact_person, message, items, sender: body.sender, terms, imageUrl,
-      validTill: isYmd(body.validTill) ? body.validTill : items.find(i => i.validTill)?.validTill || '', preparedBy: actor.name !== 'Unknown user' ? actor.name : ''
+      validTill: isYmd(body.validTill) ? body.validTill : items.find(i => i.validTill)?.validTill || '', preparedBy: actor.name !== 'Unknown user' ? actor.name : '',
+      signature: signatureOf(actor.id)
     });
     return { subject, message, ...r };
   }
@@ -1170,7 +1178,7 @@ function createCrm({ pool, siteProtected, authenticate, getUsers, getIntegration
       const q = { id: oneLine(b.quotationId, 40) || null, quotationDate: isYmd(b.quotationDate) ? b.quotationDate : todayYmd(), customerName: cust.name, subject: '', message: '' };
       const built = (() => {
         const subjectRaw = oneLine(b.subject, 300) || 'Quotation';
-        const r = renderEmail({ quotationNo: q.id, quotationDate: q.quotationDate, customerName: cust.name, contactPerson: cust.contact_person, message: str(b.message, 5000), items, sender: b.sender, terms: Array.isArray(b.terms) ? b.terms.slice(0, 15) : [], validTill: isYmd(b.validTill) ? b.validTill : '', preparedBy: actor.name !== 'Unknown user' ? actor.name : '' });
+        const r = renderEmail({ quotationNo: q.id, quotationDate: q.quotationDate, customerName: cust.name, contactPerson: cust.contact_person, message: str(b.message, 5000), items, sender: b.sender, terms: Array.isArray(b.terms) ? b.terms.slice(0, 15) : [], validTill: isYmd(b.validTill) ? b.validTill : '', preparedBy: actor.name !== 'Unknown user' ? actor.name : '', signature: signatureOf(actor.id) });
         return { subject: subjectRaw.replace(/\{QTNO\}/g, q.id || 'QT-(number assigned when sent)'), ...r };
       })();
       res.json({ ok: true, subject: built.subject, html: built.html, text: built.text, to: { email: cust.email, name: cust.contact_person || cust.name }, emailValid: isEmail(cust.email) });
@@ -1206,13 +1214,13 @@ function createCrm({ pool, siteProtected, authenticate, getUsers, getIntegration
 }
 
 // A short test message, sent from Settings -> Email & Images so the Admin can check the Gmail App Password works.
-async function sendTestEmail({ toEmail, toName, companyName, credentials }) {
+async function sendTestEmail({ toEmail, toName, companyName, credentials, signature }) {
   const cfg = emailConfig(credentials);
   if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Save a Gmail address and its Google App Password first.' };
   const company = oneLine(companyName, 120) || 'GEPL Price Intelligence';
   const subject = `${company} — test email`;
   const { html, text } = accountMailShell({
-    company, subject, toName,
+    company, subject, toName, signature,
     intro: 'This is a test from Settings → Email & Images. If you can read it, invites and password emails will be delivered from this Gmail.',
     rows: [{ label: 'Sent from', html: esc(cfg.fromAddress), text: cfg.fromAddress }],
     note: 'Nothing else needs to be done.'

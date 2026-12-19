@@ -1,3 +1,11 @@
+## 4.5.0 — Email signatures
+- **Settings → My email signature** (everyone): closing line, name, designation, company, phones, email, website, address and an optional company logo (from Logo & brand), with a live preview rendered by the server exactly as the email shows it. Choose "Use my own signature" or "Use the company signature".
+- **Company default (Admin):** used for everyone without their own; each person's own name and Gmail are filled in automatically.
+- Added to every email the app sends: quotation emails (replaces the old "Warm regards" block), invites, temporary-password mails and the test email. WhatsApp drafts end with the text version.
+- **Never twice:** emails sent by the app (Google Script, Brevo, SMTP) do not get Gmail's own signature; if the typed message already holds the signature (name plus phone or email), the app adds none. "Send via Gmail" opens Gmail's compose window, which adds the Gmail signature, so the app adds nothing there.
+- **Safe and private:** every field is cleaned to one line and HTML-escaped (website must be a plain web address). Signatures are stored under the server key `signatures`, never sent through `/api/storage`; `/api/me/signature` returns only the caller's own, and only the Admin can change the company default.
+- The logo is served at `/brand-logo` (public, no password, so email programs can show it). Set `PUBLIC_URL` on Render if the app is reached through more than one address.
+
 ## 4.4.0 — Security review: passwords and client details stay with their owner
 - **Built-in admin removed:** the page no longer adds a "dmegepl / admin123" Admin to the account list. An Admin's browser used to send that record back to the server on every save, which could create the account or, when the stored record had no timestamp, reset its password to admin123. **Change the real Admin password after deploying.**
 - **Passwords only change through the sign-in endpoints.** A storage save (`/api/storage`) can no longer replace a stored password or reset request, and a brand-new account arriving in a storage save gets no password (use Add a person). Approving a password reset now calls `/api/auth/users/password`.

@@ -42,7 +42,9 @@ app.use((req, res, next) => {
 });
 
 app.use((req, res, next) => {
-  if (!SITE_PASSWORD || req.path === '/health' || req.path === '/api/health') return next();
+  if (!publicBase && req.get('host')) publicBase = `${req.protocol}://${req.get('host')}`;
+  // the company logo is shown inside signatures, so email programs must be able to load it without a password
+  if (!SITE_PASSWORD || req.path === '/health' || req.path === '/api/health' || req.path === '/brand-logo') return next();
   const ip = req.ip || 'unknown';
   const rec = gateFailures.get(ip);
   if (rec && rec.until > Date.now()) return res.status(429).send('Too many wrong passwords. Try again in a few minutes.');
@@ -182,7 +184,25 @@ const integrationsLib = require('./integrations');
 const mailCreds = () => integrationsLib.creds(memoryStore.mailConfig, SESSION_SECRET);
 
 const crmLib = require('./crm');
-const crm = crmLib.createCrm({ pool, siteProtected: !!SITE_PASSWORD, authenticate: meOf, getUsers: () => memoryStore.users, getIntegrations: () => mailCreds() });
+// Email signatures (Settings -> My email signature). Stored under the key 'signatures' ({ default, byUser: { <id>: sig } }),
+// never part of /api/storage: each person reads and saves only their own through /api/me/signature.
+const sigLib = require('./signature');
+let publicBase = (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, ''); // learnt from the first request when not set
+const brandLogo = () => {
+  const m = /^data:(image\/(?:png|jpeg|jpg|gif|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(String(((memoryStore.brand_settings || {}).logoDataUrl) || ''));
+  return m ? { type: m[1], buf: Buffer.from(m[2].replace(/\s+/g, ''), 'base64') } : null;
+};
+const logoUrl = () => {
+  const l = brandLogo(); if (!l || !publicBase) return '';
+  return `${publicBase}/brand-logo?v=${crypto.createHash('sha256').update(l.buf).digest('hex').slice(0, 10)}`;
+};
+const userById = id => (Array.isArray(memoryStore.users) ? memoryStore.users : []).find(u => u && String(u.id) === String(id));
+function getSignature(userId) {
+  const sig = sigLib.effectiveSig(memoryStore.signatures, userById(userId) || { id: userId });
+  if (!sig) return null;
+  return { sig, html: sigLib.sigHtml(sig, { logoUrl: logoUrl() }), text: sigLib.sigText(sig) };
+}
+const crm = crmLib.createCrm({ pool, siteProtected: !!SITE_PASSWORD, authenticate: meOf, getUsers: () => memoryStore.users, getIntegrations: () => mailCreds(), getSignature });
 let crmInitTimer = null;
 function startCrm() {
   if (!pool) return;
@@ -660,7 +680,7 @@ app.post('/api/admin/mail-settings/test', requireDb, requireAdmin, async (req, r
   const rec = (Array.isArray(memoryStore.users) ? memoryStore.users : []).find(u => u && String(u.id) === req.me.id) || {};
   const to = String(rec.email || '').trim();
   if (!integrationsLib.isEmail(to)) return res.status(400).json({ success: false, error: 'Your account has no valid Gmail address to send the test to.' });
-  const r = await crmLib.sendTestEmail({ toEmail: to, toName: req.me.name, companyName: (memoryStore.settings || {}).companyName, credentials: mailCreds() });
+  const r = await crmLib.sendTestEmail({ toEmail: to, toName: req.me.name, companyName: (memoryStore.settings || {}).companyName, credentials: mailCreds(), signature: getSignature(req.me.id) });
   res.status(r.ok ? 200 : 502).json({ success: !!r.ok, sentTo: to, from: r.from || '', error: r.error || '' });
 });
 
@@ -725,7 +745,8 @@ app.post('/api/auth/users/invite', requireDb, async (req, res) => {
       const r = await crmLib.sendAccountEmail({
         toEmail: email, toName: name, companyName: settings.companyName,
         loginUrl: `${req.protocol}://${req.get('host')}/`, username: saved.username, password: generated,
-        credentials: mailCreds() // Settings -> Email & Images, when the Admin has saved it
+        credentials: mailCreds(), // Settings -> Email & Images, when the Admin has saved it
+        signature: getSignature(me.id)
       });
       emailed = !!r.ok; emailError = r.error || '';
     }
@@ -824,7 +845,8 @@ app.post('/api/auth/users/password', requireDb, async (req, res) => {
       const r = await crmLib.sendAccountEmail({
         toEmail: saved.email, toName: saved.name, companyName: settings.companyName,
         loginUrl: `${req.protocol}://${req.get('host')}/`, username: saved.username || saved.email, password: generated,
-        credentials: mailCreds() // Settings -> Email & Images, when the Admin has saved it
+        credentials: mailCreds(), // Settings -> Email & Images, when the Admin has saved it
+        signature: getSignature(me.id)
       });
       emailed = !!r.ok; emailError = r.error || '';
     }
@@ -922,6 +944,70 @@ app.post('/api/auth/reset-request', requireDb, async (req, res) => {
     console.error('Error in POST /api/auth/reset-request:', err.message);
     res.status(500).json({ success: false, error: 'Server error, please retry.' });
   }
+});
+
+// Company logo for email signatures (public: an email program loads it like any picture in an email)
+app.get('/brand-logo', (req, res) => {
+  const l = brandLogo();
+  if (!l) return res.status(404).end();
+  res.set('Content-Type', l.type); res.set('Cache-Control', 'public, max-age=86400');
+  res.send(l.buf);
+});
+
+// My email signature. Each person reads and saves only their own; the Admin also sets the company default.
+async function saveSignatures(next) {
+  await serialize(async () => {
+    const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'signatures' };
+    if (pool) await persistToDb([['signatures', next]], metaObj);
+    memoryStore.signatures = next;
+  });
+}
+const sigView = me => {
+  const st = memoryStore.signatures || {};
+  const u = userById(me.id) || {};
+  const eff = sigLib.effectiveSig(st, u);
+  return {
+    success: true,
+    mine: (st.byUser || {})[me.id] || null,
+    companyDefault: st.default || null,
+    effective: eff, source: eff ? eff.source : '',
+    previewHtml: eff ? sigLib.sigHtml(eff, { logoUrl: logoUrl() }) : '', previewText: eff ? sigLib.sigText(eff) : '',
+    hasLogo: !!brandLogo(), isAdmin: !!me.isAdmin, you: { name: u.name || me.name, email: u.email || me.email }
+  };
+};
+app.get('/api/me/signature', requireDb, requireUser, (req, res) => res.json(sigView(req.me)));
+app.post('/api/me/signature', requireDb, requireUser, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const st = memoryStore.signatures && typeof memoryStore.signatures === 'object' ? memoryStore.signatures : {};
+    const byUser = { ...(st.byUser || {}) };
+    if (body.clear === true) delete byUser[req.me.id]; else byUser[req.me.id] = sigLib.cleanSig(body.signature);
+    await saveSignatures({ ...st, byUser });
+    res.json(sigView(req.me));
+  } catch (err) {
+    console.error('Error in POST /api/me/signature:', err.message);
+    res.status(500).json({ success: false, error: 'Could not save the signature. Please retry.' });
+  }
+});
+app.post('/api/admin/signature-default', requireDb, requireAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const st = memoryStore.signatures && typeof memoryStore.signatures === 'object' ? memoryStore.signatures : {};
+    const next = { ...st };
+    if (body.clear === true) delete next.default; else next.default = sigLib.cleanSig(body.signature);
+    await saveSignatures(next);
+    res.json(sigView(req.me));
+  } catch (err) {
+    console.error('Error in POST /api/admin/signature-default:', err.message);
+    res.status(500).json({ success: false, error: 'Could not save the company signature. Please retry.' });
+  }
+});
+// A preview of unsaved fields, rendered exactly as an email will show it
+app.post('/api/me/signature/preview', requireDb, requireUser, (req, res) => {
+  const sig = sigLib.cleanSig((req.body || {}).signature);
+  const u = userById(req.me.id) || {};
+  const eff = (req.body || {}).asDefault ? sigLib.effectiveSig({ default: sig }, u) : (sigLib.hasContent(sig) ? sigLib.effectiveSig({ byUser: { [req.me.id]: sig } }, { ...u, id: req.me.id }) : null);
+  res.json({ success: true, html: eff ? sigLib.sigHtml(eff, { logoUrl: logoUrl() }) : '', text: eff ? sigLib.sigText(eff) : '' });
 });
 
 // 5. Customer Master / Quotation history / Email / Activity log API (see crm.js)

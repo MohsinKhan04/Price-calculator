@@ -1,3 +1,9 @@
+## 4.2.1 — Master File out of Settings, account and sync screens are Admin only
+- **Master File & Uploads** (Refinery Rates … Quotation Template, Master .xlsx, Upload file) is now its own menu group with an open / close arrow, no longer inside Settings.
+- **Settings** now holds User & Admin Options, Neon / Render Sync, Activity Logs, Multi-PC Sync, Appearance and Logo & Brand. Everyone except the Admin sees Appearance only, and opening those pages by their address sends a non-admin back to the calculator.
+- **Server (`auth.js`):** a signed-in user who is not the Admin now receives only their own account from `/api/storage`, without password-reset flags or notes, and no sign-in settings (the saved recovery key, removed accounts). Before, every signed-in user's browser received the full account list and the sign-in settings, including any recovery key saved in the app. The Admin still receives everything except password hashes. Account, password and invite endpoints already refused non-admins (403); that was re-checked.
+- New test in `test/auth.test.js` (16 pass).
+
 ## 4.2.0 — Menu handle, collapsible menu groups, WhatsApp, cycle dates, rate downloads
 - **Menu handle:** the hide / show arrow moved out of the header to a round handle on the edge of the left menu, half way down. It turns green with a "Hide menu" / "Show menu" label on hover, stays at the screen edge when the menu is hidden, and Ctrl+B (Cmd+B) also hides / shows the menu.
 - **Home & Quote Desk** and **Customers & Quotations** open and close with their own arrow, like Settings; each remembers its state on this device.

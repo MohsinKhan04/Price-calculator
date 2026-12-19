@@ -126,7 +126,14 @@ function scopeStore(store, me) {
   const out = { ...store };
   const d = draftOf(store.workspaceState, me);
   if (d === undefined) delete out.workspaceState; else out.workspaceState = d; // everybody gets only their own draft (the Admin too)
-  if (Array.isArray(store.users)) out.users = me && me.isAdmin ? store.users.map(stripPassword) : store.users.map(stripSecrets);
+  // Only the Admin receives the account list (names, Gmails, roles, pending sign-ups and password-reset requests).
+  // Everybody else receives their own account only, without any password or reset data.
+  if (Array.isArray(store.users)) {
+    if (me && me.isAdmin) out.users = store.users.map(stripPassword);
+    else out.users = me ? store.users.filter(u => u && String(u.id) === me.id).map(u => { const { resetRequested, resetRequestedAt, requestNote, ...rest } = stripSecrets(u); return rest; }) : [];
+  }
+  // Sign-in settings (recovery key, removed accounts) are Admin-only too
+  if (!(me && me.isAdmin)) delete out.authSettings;
   if (!(me && me.isAdmin)) {
     if (Array.isArray(store.quotes)) out.quotes = me ? store.quotes.filter(q => ownsQuote(q, me)) : [];
     if (Array.isArray(store.quoteLogs)) out.quoteLogs = me ? store.quoteLogs.filter(l => ownsLog(l, me)) : [];

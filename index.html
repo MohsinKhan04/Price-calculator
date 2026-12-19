@@ -589,19 +589,10 @@
         </div>
       </div>
 
-      <!-- Settings: master data, uploads, users, sync, appearance and brand all live here -->
-      <div class="pt-2 border-t border-slate-200">
-        <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings-group" class="w-full px-3 py-2.5 rounded-xl text-xs font-bold text-slate-800 hover:bg-slate-100 flex items-center justify-between transition-all">
-          <span class="flex items-center gap-2.5"><span class="text-base">⚙️</span><span>Settings</span></span>
-          <span class="flex items-center gap-2"><span class="text-[10px] font-semibold text-slate-400">Master data · Users · Brand</span><span id="settings-chev" class="text-slate-400 transition-transform">▾</span></span>
-        </button>
-        <div id="settings-group" class="space-y-5 pt-3" hidden>
-      <!-- 2. Master File & Sidebar Uploads (Admin Controlled) -->
+      <!-- Master File & Uploads: its own menu group, no longer inside Settings -->
       <div class="space-y-1.5 pt-2 border-t border-slate-200">
-        <div class="px-2.5 flex items-center justify-between">
-          <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Master File &amp; Uploads</span>
-          <span id="sidebar-master-access-pill" class="text-[9px] bg-emerald-100 text-emerald-800 font-extrabold px-1.5 py-0.5 rounded">ADMIN</span>
-        </div>
+        <button type="button" class="nav-group-toggle" data-navgroup="nav-master-group" aria-expanded="true" aria-controls="nav-master-group"><span class="flex items-center gap-2"><span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Master File &amp; Uploads</span><span id="sidebar-master-access-pill" class="text-[9px] bg-emerald-100 text-emerald-800 font-extrabold px-1.5 py-0.5 rounded">ADMIN</span></span><span class="ng-chev" aria-hidden="true">▾</span></button>
+        <div id="nav-master-group" class="space-y-1.5">
 
         <!-- Quick Excel Upload / Download Buttons in Sidebar (Admin Only) -->
         <div id="sidebar-upload-grid" class="grid grid-cols-2 gap-1.5 pb-1">
@@ -639,7 +630,15 @@
           <span class="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-mono">PDF</span>
         </a>
       </div>
+      </div>
 
+      <!-- Settings: users, cloud sync, appearance and brand (users and sync are Admin only) -->
+      <div class="pt-2 border-t border-slate-200">
+        <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings-group" class="w-full px-3 py-2.5 rounded-xl text-xs font-bold text-slate-800 hover:bg-slate-100 flex items-center justify-between transition-all">
+          <span class="flex items-center gap-2.5"><span class="text-base">⚙️</span><span>Settings</span></span>
+          <span class="flex items-center gap-2"><span id="settings-sub" class="text-[10px] font-semibold text-slate-400">Users · Sync · Brand</span><span id="settings-chev" class="text-slate-400 transition-transform">▾</span></span>
+        </button>
+        <div id="settings-group" class="space-y-5 pt-3" hidden>
       <!-- 3. User & Admin Management + Cloud Sync (Admin Only) -->
       <div id="sidebar-admin-section" class="space-y-1.5 pt-2 border-t border-slate-200">
         <div class="px-2.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Access &amp; Cloud DB</div>
@@ -2533,6 +2532,7 @@ function applyUserSession(userObj, isRolePreviewSwitch = false) {
   const adminSec = $("#sidebar-admin-section"); if (adminSec) adminSec.hidden = !isAdmin;
   const syncCard = $("#sidebar-multisync-card"); if (syncCard) syncCard.hidden = !isAdmin;
   const brandSec = $("#sidebar-brand-section"); if (brandSec) brandSec.hidden = !isAdmin;
+  const setSub = $("#settings-sub"); if (setSub) setSub.textContent = isAdmin ? "Users · Sync · Brand" : "Appearance";
   const mobUsers = $("#mobile-pill-users"); if (mobUsers) mobUsers.hidden = !isAdmin;
   const mngUsersBtn = $("#btn-manage-users-link"); if (mngUsersBtn) mngUsersBtn.hidden = !isAdmin;
   const upGrid = $("#sidebar-upload-grid"); if (upGrid) upGrid.hidden = !S.canWrite;
@@ -3333,7 +3333,7 @@ function setNavGroupOpen(id, open) {
   try { localStorage.setItem("gepl_" + id, open ? "1" : "0"); } catch (e) {}
 }
 document.addEventListener("click", e => { const t = e.target.closest && e.target.closest("[data-navgroup]"); if (t) setNavGroupOpen(t.dataset.navgroup, document.getElementById(t.dataset.navgroup).hidden); });
-document.addEventListener("DOMContentLoaded", () => { ["nav-home-group", "nav-crm-group"].forEach(id => { try { if (localStorage.getItem("gepl_" + id) === "0") setNavGroupOpen(id, false); } catch (e) {} }); });
+document.addEventListener("DOMContentLoaded", () => { ["nav-home-group", "nav-crm-group", "nav-master-group"].forEach(id => { try { if (localStorage.getItem("gepl_" + id) === "0") setNavGroupOpen(id, false); } catch (e) {} }); });
 try { if (localStorage.getItem("gepl_sb_collapsed") === "1") document.addEventListener("DOMContentLoaded", () => setSidebarCollapsed(true)); } catch (e) {}
 function setSettingsOpen(open) {
   const g = document.getElementById("settings-group"), t = document.getElementById("settings-toggle"), c = document.getElementById("settings-chev");
@@ -3353,7 +3353,8 @@ function route() {
   }
   UI.tab = TABS.includes(h) ? h : "quote";
   if (UI.tab !== "customers") CRM.profileId = null;
-  if (UI.tab.startsWith("master") || ["admin-users", "cloud-sync", "activity-logs"].includes(UI.tab)) setSettingsOpen(true);
+  if (UI.tab.startsWith("master")) setNavGroupOpen("nav-master-group", true);
+  if (["admin-users", "cloud-sync", "activity-logs"].includes(UI.tab)) setSettingsOpen(true);
   closeMobileSidebar();
   document.querySelectorAll(".sidebar-link").forEach(a => {
     const nav = a.getAttribute("data-nav");

@@ -90,7 +90,26 @@ test('a signed-out caller gets no quotes, no draft and no credentials', () => {
   assert.deepStrictEqual(out.quotes, []);
   assert.deepStrictEqual(out.quoteLogs, []);
   assert.strictEqual(out.workspaceState, undefined);
-  assert.strictEqual(out.users[0].password, undefined);
+  assert.deepStrictEqual(out.users, [], 'no account list before signing in');
+});
+
+test('only the Admin receives the account list and the sign-in settings', () => {
+  const store = {
+    users: [
+      { id: 'a1', email: 'boss@x.com', role: 'admin', password: 'h0' },
+      { id: 'u1', email: 'one@x.com', role: 'user', password: 'h1', resetRequested: true, requestedNewPassword: 'h2' },
+      { id: 'u2', email: 'two@x.com', role: 'user', password: 'h3', status: 'pending', requestNote: 'please' }
+    ],
+    authSettings: { recoveryPin: 'SECRET', deletedUserKeys: ['old@x.com'] }
+  };
+  const user = authLib.scopeStore(store, { id: 'u1', email: 'one@x.com', isAdmin: false, role: 'user' });
+  assert.deepStrictEqual(user.users.map(u => u.id), ['u1'], 'a user sees only their own account');
+  assert.strictEqual(user.users[0].resetRequested, undefined);
+  assert.strictEqual(user.authSettings, undefined, 'the recovery key never reaches a user');
+  const admin = authLib.scopeStore(store, { id: 'a1', email: 'boss@x.com', isAdmin: true, role: 'admin' });
+  assert.strictEqual(admin.users.length, 3);
+  assert.ok(admin.users.every(u => u.password === undefined));
+  assert.strictEqual(admin.authSettings.recoveryPin, 'SECRET');
 });
 
 test('the first account of a brand-new installation becomes the Admin, without a client-chosen role', () => {

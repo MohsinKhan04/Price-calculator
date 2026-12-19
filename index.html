@@ -1545,7 +1545,6 @@ function getWorkspaceStateSnapshot() {
   return {
     q: UI.q,
     qdoc: UI.qdoc,
-    qkey: UI.qAutoKey || "",
     color_mode: loadLocal("color_mode", "white")
   };
 }
@@ -1817,7 +1816,6 @@ async function pullFromNeon(notify = false, force = false) {
       if (curWs !== newWs) {
         if (ws.q && typeof ws.q === "object") UI.q = { ...UI.q, ...ws.q };
         if (ws.qdoc !== undefined) UI.qdoc = ws.qdoc;
-        if (ws.qkey !== undefined) UI.qAutoKey = ws.qkey;
         if (ws.color_mode && ws.color_mode !== loadLocal("color_mode", "white")) {
           applyColorMode(ws.color_mode, false, true);
         }
@@ -5617,7 +5615,7 @@ function breakdown(r, R) {
        <button class="btn small" id="savequickquote" type="button" ${S.canQuote ? "" : "disabled"}>🔖 Log Quick Quote</button>
      </div>
    </div>
-   </section>${(autoFillQuotation(r, R), quotationPanel(r, R))}`;
+   </section>${quotationPanel(r, R)}`;
 }
 
 async function saveQuote(r, R) {
@@ -10851,23 +10849,6 @@ function quotationPanel(r, R) {
     </div>
   </aside>`;
 }
-// A new price calculation goes into the quotation by itself: into an empty quotation, or replacing the line for the same
-// product and delivery town. Lines for other products are only added with "+ Add to quotation". The calculation that was
-// last put in is remembered (also across reloads), so a quotation that was just saved and cleared is not filled again
-// with the same numbers; only a changed calculation refills it.
-function autoFillQuotation(r, R) {
-  if (!S.canQuote || !r || !R || !R.pr) return false;
-  const l = lineFrom(r, R);
-  const key = JSON.stringify([l.productId, norm(l.location), l.qty, l.rate, l.rateGst, l.sourceId, l.freight, l.credit, l.margin, l.custDiscount, l.cycleDate]);
-  if (key === UI.qAutoKey) return false;
-  UI.qAutoKey = key;
-  const d = qdoc();
-  const i = d.lines.findIndex(x => x.productId === l.productId && norm(x.location) === norm(l.location));
-  if (i >= 0) d.lines[i] = l; else if (!d.lines.length) d.lines.push(l); else { saveWorkspaceState(300); return false; }
-  if (!d.cust.name && UI.q.customer) d.cust.name = UI.q.customer;
-  saveWorkspaceState(300);
-  return true;
-}
 function bindQuotationPanel(box, r, R) {
   const d = qdoc();
   const a = box.querySelector("#qadd");
@@ -10909,7 +10890,7 @@ function recentSameQuotation(d) {
 async function saveQuotation(opts) {
   if (!S.canQuote) { toast("Sign in as Sales User or Admin to save quotations."); return null; }
   if (UI.qBusy) { toast("Already saving this quotation… please wait"); return null; }
-  const d = pullCust(); if (!d.lines.length) { toast("The quotation is empty: it was already saved or sent. Calculate a price to start a new one."); return null; }
+  const d = pullCust(); if (!d.lines.length) { toast("The quotation is empty: it was already saved or sent. Calculate a price and press + Add to quotation to start a new one."); return null; }
   if (!d.cust.name.trim()) { toast("Enter the customer name first"); return null; }
   const dup = recentSameQuotation(d);
   if (dup && !(UI.dupOk && UI.dupOk.no === dup.number && Date.now() - UI.dupOk.at < 20000)) {
@@ -10960,7 +10941,7 @@ function showSavedDialog(doc, file) {
   const el = document.createElement("div");
   el.id = "qsaved";
   el.innerHTML = `<div class="qs-card" role="dialog" aria-label="Quotation saved"><div class="qs-ok">✓</div><h3>Quotation saved</h3><p class="qs-no">${esc(doc.number)}</p><p class="tiny">${esc(doc.cust?.name || "")}</p>
-    <div class="qs-btns">${url ? `<a class="btn primary" id="qs-dl" href="${url}" download="${esc(file.fname)}">⬇ Download PDF</a><a class="btn" href="${url}" target="_blank" rel="noopener">Open PDF</a>` : ""}<a class="btn lime" id="qs-gm" href="${gmailUrl(doc)}" target="gepl_gmail">✉️ Gmail draft</a>${waPhone(doc.cust?.phone) ? `<button class="btn wa" id="qs-wa" type="button">🟢 Send via WhatsApp</button>` : ""}</div>
+    <div class="qs-btns">${url ? `<a class="btn primary" id="qs-dl" href="${url}" download="${esc(file.fname)}">⬇ Download PDF</a><a class="btn" href="${url}" target="_blank" rel="noopener">Open PDF</a>` : ""}<a class="btn lime" id="qs-gm" href="${gmailUrl(doc)}" target="gepl_gmail">✉️ Send via Gmail</a>${waPhone(doc.cust?.phone) ? `<button class="btn wa" id="qs-wa" type="button">🟢 Send via WhatsApp</button>` : ""}</div>
     <p class="tiny">If the PDF did not download on its own, press Download PDF.</p><button class="btn small" id="qs-x" type="button">Close</button></div>`;
   document.body.appendChild(el);
   const close = () => { el.remove(); if (url) setTimeout(() => URL.revokeObjectURL(url), 60000); };
@@ -10971,7 +10952,7 @@ function showSavedDialog(doc, file) {
     delete b.dataset.armed; b.dataset.sent = "1"; b.textContent = label + " ✓"; if (fn) fn();
   }); };
   once(el.querySelector("#qs-wa"), "🟢 Send via WhatsApp", () => openWhatsApp(doc.cust.phone, whatsappText(doc)));
-  once(el.querySelector("#qs-gm"), "✉️ Gmail draft");
+  once(el.querySelector("#qs-gm"), "✉️ Send via Gmail");
 }
 // The name printed above "Authorised Signatory": the person's own signature name when they have one, otherwise the
 // template's signatory name, unless that only repeats "For <company>" (the line printed just above it).
@@ -13081,7 +13062,6 @@ async function boot() {
     const ws = loadLocal("workspaceState", null);
     if (ws?.q) UI.q = { ...UI.q, ...ws.q };
     if (ws?.qdoc !== undefined) UI.qdoc = ws.qdoc;
-    if (ws?.qkey !== undefined) UI.qAutoKey = ws.qkey;
     syncUserNamesMap();
     dataChanged();
   });

@@ -1,3 +1,10 @@
+## 4.7.1 (v10) — quotation rollback
+
+- Rolled back the v9 automatic filling of the quotation from each new calculation. The quotation drawer works exactly as in v8 again: calculate a price, then press "+ Add to quotation".
+- Kept from v9: the quotation clears after it is saved or sent (and stays cleared after a reload), a warning before sending the same quotation again within 15 minutes (press again within 20 s to confirm), and the send buttons are disabled while a save is running.
+- Nothing outside the quotation part changed.
+- Note: the "Enter Basic Price for <product> to Calculate" list is not new. It appears when a product (e.g. Hexane) has no 15-day rate saved in any cycle, so there is no price to quote. Enter the rate in 15-Day Refinery Rates (or in that list) and the quotation section appears.
+
 ## 4.7.0 — Quotation fills itself and clears after sending
 - **A new calculation goes into the quotation automatically:** into an empty quotation, or replacing the line for the same product and delivery town (quantity, margin, credit or source changed). Other products are still added with "+ Add to quotation", so a multi-product quotation keeps working.
 - **The quotation clears after it is saved, emailed, sent by WhatsApp or drafted in Gmail.** It already cleared on screen, but the cleared state was not saved, so the old lines came back after a reload or sync and could be sent again. Now it is saved at once, and the same calculation does not refill it; only a changed calculation does.

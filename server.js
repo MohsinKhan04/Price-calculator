@@ -190,7 +190,9 @@ const sigLib = require('./signature');
 let publicBase = (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, ''); // learnt from the first request when not set
 const brandLogo = () => {
   const m = /^data:(image\/(?:png|jpeg|jpg|gif|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(String(((memoryStore.brand_settings || {}).logoDataUrl) || ''));
-  return m ? { type: m[1], buf: Buffer.from(m[2].replace(/\s+/g, ''), 'base64') } : null;
+  if (m) return { type: m[1], buf: Buffer.from(m[2].replace(/\s+/g, ''), 'base64') };
+  // No logo saved in Logo & brand yet: the page's built-in Goverdhan logo (shipped as brand-logo-default.png)
+  try { return { type: 'image/png', buf: fs.readFileSync(path.join(__dirname, 'brand-logo-default.png')) }; } catch (_) { return null; }
 };
 const logoUrl = () => {
   const l = brandLogo(); if (!l || !publicBase) return '';

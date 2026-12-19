@@ -50,7 +50,7 @@ function sigHtml(sig, { logoUrl } = {}) {
     line(contact.join(' &nbsp;|&nbsp; '), 'color:#5f6b59;font-size:12px;margin-top:2px'),
     line(esc(sig.address), 'color:#5f6b59;font-size:12px')
   ].join('');
-  const logo = sig.showLogo && logoUrl ? `<td width="86" style="width:86px;padding:0 14px 0 0;vertical-align:top;border-right:2px solid #F2AE12"><img src="${esc(logoUrl)}" alt="${esc(sig.company || 'Logo')}" width="72" style="display:block;width:72px;max-width:72px;height:auto;border:0"></td><td style="width:auto;padding:0 0 0 14px;vertical-align:top">` : '<td style="width:auto;vertical-align:top">';
+  const logo = sig.showLogo && logoUrl ? `<td width="154" style="width:154px;padding:0 14px 0 0;vertical-align:middle;border-right:2px solid #F2AE12"><img src="${esc(logoUrl)}" alt="${esc(sig.company || 'Logo')}" width="140" style="display:block;width:140px;max-width:140px;height:auto;border:0"></td><td style="width:auto;padding:0 0 0 14px;vertical-align:top">` : '<td style="width:auto;vertical-align:top">';
   return `<table role="presentation" cellspacing="0" cellpadding="0" class="gepl-signature" style="width:auto;border-collapse:collapse;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:13px;line-height:1.45;color:#1b2414"><tr>${logo}${text}</td></tr></table>`;
 }
 

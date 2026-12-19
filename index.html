@@ -2324,7 +2324,7 @@ async function adminSetPassword(u, newPw) {
 const PRIVATE_LOCAL_KEYS = ["quotes", "quoteLogs", "workspaceState", "workspace_owner_id", "authSettings", "users"];
 function forgetPrivateLocalData() {
   PRIVATE_LOCAL_KEYS.forEach(k => { try { localStorage.removeItem(LS_PREFIX + k); } catch (e) {} });
-  S.quotes = []; S.quoteLogs = []; S.users = []; S.authSettings = { allowQuickSwitch: false }; S.mySigText = undefined;
+  S.quotes = []; S.quoteLogs = []; S.users = []; S.authSettings = { allowQuickSwitch: false }; S.mySigText = undefined; S.mySig = null;
   try { UI.q = { ...UI.q, customer: "", customerId: "" }; UI.qdoc = null; UI.crmRevisionOf = null; } catch (e) {}
 }
 function signOutCurrentUser(reason) {
@@ -10927,6 +10927,17 @@ function showSavedDialog(doc, file) {
   el.querySelector("#qs-x").onclick = close; el.addEventListener("click", e => { if (e.target === el) close(); });
   const qw = el.querySelector("#qs-wa"); if (qw) qw.onclick = () => openWhatsApp(doc.cust.phone, whatsappText(doc));
 }
+// The name printed above "Authorised Signatory": the person's own signature name when they have one, otherwise the
+// template's signatory name, unless that only repeats "For <company>" (the line printed just above it).
+function sameCompanyLine(a, company) {
+  const n = x => String(x || "").toLowerCase().replace(/^\s*for\s+/, "").replace(/[^a-z0-9&]+/g, " ").trim();
+  return !!n(a) && n(a) === n(company);
+}
+function pdfSignerName(T) {
+  const own = S.mySig && S.mySig.name;
+  if (own) return own;
+  return T.signName && !sameCompanyLine(T.signName, T.companyName) ? T.signName : "";
+}
 function gmailBody(doc) {
   const L = doc.lines || [], co = tpl().companyName;
   const parts = L.map(l => {
@@ -10935,7 +10946,7 @@ function gmailBody(doc) {
     return `${l.product} - delivered at ${l.location}\n  Basic price ${inr(b.basic)} + Transport ${inr(b.transport)} = ${inr(b.rate)} per ${u} + GST ${nf(b.gstPct)}%\n  Rate incl. GST: ${inr(b.rateGst, 2)} per ${u}${o ? `\n  Order ${nf(o.qty, 2)} ${u}: ${inr(o.sub)} + GST ${inr(o.gst)} = ${inr(o.total)} incl. GST` : ""}`;
   });
   const cyc = L[0]?.cycleDate || latestCycle()?.effectiveDate || todayISO();
-  return `Dear ${doc.cust?.name || "Sir/Madam"},\n\nThank you for your enquiry. Please find attached our quotation ${doc.number} dated ${fmtDate(doc.date)}.\n\n${parts.join("\n\n")}\n\nValidity: till ${fmtDate(dayBefore(nextRevision(cycleNow(cyc, doc.date))))}\n\nKindly revert for any clarification.\n\nRegards,\n${co}`;
+  return `Dear ${doc.cust?.name || "Sir/Madam"},\n\nThank you for your enquiry. Please find attached our quotation ${doc.number} dated ${fmtDate(doc.date)}.\n\n${parts.join("\n\n")}\n\nValidity: till ${fmtDate(dayBefore(nextRevision(cycleNow(cyc, doc.date))))}\n\nKindly revert for any clarification.\n\n${S.mySigText || `Regards,\n${co}`}`;
 }
 async function sendQuotationGmail(box) {
   pullCust(box);
@@ -10943,6 +10954,7 @@ async function sendQuotationGmail(box) {
   if (!S.canQuote || !d.lines.length) return;
   if (!(d.cust.name || "").trim()) { toast("Enter the customer name first"); box.querySelector("#qc-name")?.focus(); return; }
   const win = window.open("about:blank", "gepl_gmail");
+  if (S.mySigText === undefined) await loadMySignature();
   const doc = await saveQuotation({ silent: true });
   if (!doc) { try { win && win.close(); } catch (e) {} return; }
   const url = gmailUrl(doc);
@@ -11119,7 +11131,7 @@ function buildQuotationPdf(doc){
   y-=10;
   if(T.closing){for(const l of wrap(fillTokens(T.closing,doc),10,false,W-2*M)){need(14);text(l,M,y,10);y-=13}}
   need(70);y-=14;text("For "+T.companyName,M,y,10,true);y-=44;
-  if(T.signName){text(T.signName,M,y,10,true);y-=12}text(T.signTitle,M,y,9,false,C.muted);
+  {const signer=pdfSignerName(T);if(signer){text(signer,M,y,10,true);y-=12}}text(T.signTitle,M,y,9,false,C.muted);
   footer();pages.push(ops.join("\n"));
   const jpg=Uint8Array.from(atob(PDF_LOGO),c=>c.charCodeAt(0));
   const enc=new TextEncoder();const parts=[];let off=0;const offs=[];
@@ -11302,7 +11314,8 @@ function viewSettings() {
     .em-code summary{cursor:pointer;font-size:12.5px;font-weight:700;color:var(--muted);margin-top:6px}
     .sig-note{font-size:12.5px;line-height:1.5;padding:10px 12px;border-radius:10px;background:var(--sunk);border:1px solid var(--line);margin:4px 0 12px}
     .sig-use{display:flex;flex-wrap:wrap;gap:16px;margin-bottom:8px;font-weight:700;font-size:13.5px}.sig-use label{display:flex;gap:6px;align-items:center;cursor:pointer}
-    .sig-logo{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;font-weight:600}
+    .sig-tools{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-top:10px}
+    .sig-logo{display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;cursor:pointer}
     .sig-preview{margin-top:6px;padding:16px 18px;border-radius:12px;background:#fff;color:#1b2414;border:1px dashed var(--line);min-height:60px}
     .sig-sub{margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}.sig-sub h4{margin:0 0 4px;font-size:15px}
     .em-warn{font-size:13px;padding:9px 12px;border-radius:10px;background:var(--up-soft);color:var(--up);font-weight:600}
@@ -11333,7 +11346,7 @@ function viewSettings() {
   <div class="panel pad st-sec" id="st-sig" style="border-top:4px solid var(--brand,#17633F)">
     <div class="sechead"><div><h3 style="text-transform:none;letter-spacing:0;color:var(--ink);font-size:16px">✍️ My email signature</h3>
       <p class="tiny" style="margin:2px 0 0">Added at the end of every email the app sends for you: quotations, invites and temporary passwords. Only you${isAdmin ? "" : " (and the Admin's company default)"} decide what it says.</p></div></div>
-    <div class="sig-note">💡 <b>Will there be two signatures?</b> No. Emails the app sends (Google Script, Brevo) never get your Gmail signature, so this one is the only one. <b>Send via Gmail</b> opens Gmail's own window, which adds your Gmail signature, so the app adds nothing there. If you type your signature into a message yourself, the app sees it and does not add it again.</div>
+    <div class="sig-note">💡 <b>Will there be two signatures?</b> No. Emails the app sends (Google Script, Brevo) never get your Gmail signature, so this one is the only one. <b>Send via Gmail</b> and <b>WhatsApp</b> drafts also end with this signature. If you have also set a signature inside Gmail (Gmail → Settings → Signature), choose "No signature" there, or Gmail adds its own below this one. If you type your signature into a message yourself, the app sees it and does not add it again.</div>
     <div id="sig-mine"><div class="tiny">Loading…</div></div>
     ${isAdmin ? `<div class="sig-sub"><h4>🏢 Company default signature (Admin)</h4><p class="tiny" style="margin:0 0 8px">Used for everyone who has not made their own. Leave Name and Email empty: each person's own name and Gmail are filled in.</p><div id="sig-def"><div class="tiny">Loading…</div></div></div>` : ""}
   </div>
@@ -11427,7 +11440,7 @@ async function sigCall(path, body) {
   return data;
 }
 async function loadMySignature() {
-  try { const d = await sigCall("/api/me/signature"); S.mySigText = d.previewText || ""; return d; } catch (e) { return null; }
+  try { const d = await sigCall("/api/me/signature"); S.mySigText = d.previewText || ""; S.mySig = d.effective || null; return d; } catch (e) { return null; }
 }
 function sigFormHtml(p, sig, { isDefault, hasLogo, you }) {
   const v = sig || {};
@@ -11435,7 +11448,8 @@ function sigFormHtml(p, sig, { isDefault, hasLogo, you }) {
   return `<form class="sig-form" data-sig-form="${p}" autocomplete="off">
     ${isDefault ? "" : `<div class="sig-use"><label><input type="radio" name="${p}-use" value="own" ${v.enabled !== false && sig ? "checked" : ""}> Use my own signature</label><label><input type="radio" name="${p}-use" value="company" ${!sig || v.enabled === false ? "checked" : ""}> Use the company signature</label></div>`}
     <div class="sig-wrap"><div class="em-grid sig-grid">${SIG_FIELDS.map(([f, l, d]) => `<div class="field"><label class="lbl" for="${p}-${f}">${l}</label><input type="text" id="${p}-${f}" data-sig="${f}" value="${esc(v[f] || "")}" placeholder="${esc(ph(f, d))}" maxlength="${f === "address" ? 200 : 120}"></div>`).join("")}</div>
-      <label class="sig-logo"><input type="checkbox" data-sig="showLogo" ${v.showLogo ? "checked" : ""} ${hasLogo ? "" : "disabled"}> Show the company logo ${hasLogo ? "" : '<span class="tiny">(add one in Logo &amp; brand first)</span>'}</label></div>
+      <div class="sig-tools"><button class="btn small" type="button" data-sig-fillco>🏢 Fill in company details</button>
+      <label class="sig-logo"><input type="checkbox" data-sig="showLogo" ${v.showLogo ? "checked" : ""}> 🖼️ Show the company logo</label></div></div>
     <div class="lbl" style="margin-top:10px">Preview</div>
     <div class="sig-preview" data-sig-preview="${p}"><span class="tiny">Fill in the boxes to see your signature.</span></div>
     <div class="actions" style="margin-top:8px"><button class="btn primary" type="submit">💾 Save</button><button class="btn" type="button" data-sig-clear="${p}">${isDefault ? "Remove company signature" : "Delete my signature"}</button><span class="tiny" data-sig-msg="${p}"></span></div>
@@ -11468,17 +11482,23 @@ async function bindSignatureSettings(isAdmin) {
     }, 250); };
     form.addEventListener("input", e => { if (!isDef && e.target.dataset.sig) { const own = form.querySelector('input[value="own"]'); if (own) own.checked = true; } refresh(); });
     form.addEventListener("change", refresh); refresh();
+    form.querySelector("[data-sig-fillco]").onclick = () => {
+      const T = tpl() || {}, set = (f, v) => { const i = form.querySelector(`[data-sig="${f}"]`); if (i && v && !i.value.trim()) i.value = v; };
+      set("company", T.companyName); set("phone", T.phone); set("website", T.website); set("address", String(T.address || "").replace(/\s*\n\s*/g, ", "));
+      if (!isDef) { const own = form.querySelector('input[value="own"]'); if (own) own.checked = true; }
+      refresh(); toast("Company details filled in from the Quotation Template. Check them and press Save.");
+    };
     form.addEventListener("submit", async e => {
       e.preventDefault(); const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
       try {
         const data = await sigCall(isDef ? "/api/admin/signature-default" : "/api/me/signature", { signature: readSigForm(form) });
-        S.mySigText = data.previewText || ""; Object.assign(d, data); paint(data); toast("✅ Signature saved");
+        S.mySigText = data.previewText || ""; S.mySig = data.effective || null; Object.assign(d, data); paint(data); toast("✅ Signature saved");
       } catch (err) { if (msg) msg.textContent = err.message; } finally { btn.disabled = false; }
     });
     form.querySelector(`[data-sig-clear="${p}"]`).onclick = async ev => {
       const b = ev.currentTarget;
       if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Sure? Click again"; return; }
-      try { const data = await sigCall(isDef ? "/api/admin/signature-default" : "/api/me/signature", { clear: true }); S.mySigText = data.previewText || ""; Object.assign(d, data); paint(data); toast("Signature removed"); }
+      try { const data = await sigCall(isDef ? "/api/admin/signature-default" : "/api/me/signature", { clear: true }); S.mySigText = data.previewText || ""; S.mySig = data.effective || null; Object.assign(d, data); paint(data); toast("Signature removed"); }
       catch (err) { if (msg) msg.textContent = err.message; }
     };
   };

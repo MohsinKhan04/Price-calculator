@@ -224,6 +224,12 @@ function emailConfig(user) {
 
 // Customer-facing content only: product, refinery/supplier, delivery town, rate, GST, credit. Internal cost data
 // (basic price, freight, margin, landed cost) lives in the snapshot and is never put into an email.
+// The signatory line, unless it only repeats the company name printed under it ("For <company>")
+function signerName(preparedBy, signName, company) {
+  if (preparedBy) return preparedBy;
+  const n = x => String(x || '').toLowerCase().replace(/^\s*for\s+/, '').replace(/[^a-z0-9&]+/g, ' ').trim();
+  return signName && n(signName) !== n(company) ? signName : '';
+}
 function renderEmail({ quotationNo, quotationDate, customerName, contactPerson, message, items, sender, terms, validTill, preparedBy, imageUrl, signature }) {
   const S = sender || {};
   // signature = { html, text, sig } from Settings -> My email signature. When the typed message already carries it,
@@ -279,7 +285,7 @@ function renderEmail({ quotationNo, quotationDate, customerName, contactPerson, 
   ${sigUsed === 'sig' ? `<tr><td style="padding:22px 28px 26px 28px">${signature.html}</td></tr>` : ''}
   ${sigUsed !== 'old' ? '' : `<tr><td style="padding:22px 28px 26px 28px;font-size:14px;line-height:1.5">
     <div>Warm regards,</div>
-    <div style="margin-top:10px;font-weight:700">${esc(oneLine(preparedBy || S.signName, 80))}</div>
+    <div style="margin-top:10px;font-weight:700">${esc(oneLine(signerName(preparedBy, S.signName, company), 80))}</div>
     ${S.signTitle ? `<div style="color:#5f6b59;font-size:13px">${esc(oneLine(S.signTitle, 100))}</div>` : ''}
     <div style="font-weight:700;color:#17633F;margin-top:2px">${esc(company)}</div>
     ${contact.length ? `<div style="color:#5f6b59;font-size:12px;margin-top:2px">${contact.map(esc).join(' &nbsp;|&nbsp; ')}</div>` : ''}
@@ -294,7 +300,7 @@ function renderEmail({ quotationNo, quotationDate, customerName, contactPerson, 
     ...items.map((i, n) => `Option ${n + 1}: ${i.supplierName} | ${i.productName}${i.location ? ' | delivered at ' + i.location : ''}${i.quantity ? ' | qty ' + money(i.quantity, 2) + ' ' + i.unit : ''} | Rs. ${money(i.rate)} per ${i.unit || 'unit'} + GST ${money(i.gstPct, i.gstPct % 1 ? 2 : 0)}% = Rs. ${money(i.rateInclGst)} per ${i.unit || 'unit'} | ${i.creditDays ? i.creditDays + ' days credit' : 'advance'}`),
     '', validTill ? `Rates valid till ${fmtDmy(validTill)}.` : '',
     ...(termList.length ? ['', 'Terms and conditions:', ...termList.map((t, n) => `${n + 1}. ${t}`)] : []),
-    ...(sigUsed === 'sig' ? ['', signature.text] : sigUsed === 'none' ? [] : ['', 'Warm regards,', oneLine(preparedBy || S.signName, 80), S.signTitle ? oneLine(S.signTitle, 100) : '', company, contact.join(' | '), S.gstin ? 'GSTIN: ' + oneLine(S.gstin, 30) : ''])
+    ...(sigUsed === 'sig' ? ['', signature.text] : sigUsed === 'none' ? [] : ['', 'Warm regards,', oneLine(signerName(preparedBy, S.signName, company), 80), S.signTitle ? oneLine(S.signTitle, 100) : '', company, contact.join(' | '), S.gstin ? 'GSTIN: ' + oneLine(S.gstin, 30) : ''])
   ].filter((l, n, a) => !(l === '' && a[n - 1] === '')).join('\n');
   return { html, text };
 }

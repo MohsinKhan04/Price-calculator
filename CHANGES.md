@@ -1,3 +1,8 @@
+## 4.5.1 — Signature fixes
+- **PDF and email: company name no longer printed twice** above "Authorised Signatory". The PDF prints "For <company>" once, then the signer's own name from their signature (or the template's signatory name only when it is a person, not "For <company>" again), then the designation. The email's closing block skips the same repeat.
+- **Signature editor:** "Show the company logo" works without saving a logo in Logo & brand first (the built-in Goverdhan logo is used, shipped as `brand-logo-default.png`); new **🏢 Fill in company details** button copies company, phone, website and address from the Quotation Template. Logo shown at 140 px so the wide logo is readable.
+- **Drafts use the signature:** Send via Gmail and WhatsApp drafts end with the person's signature (loaded before the draft is built); Google Script / Brevo emails already did. The help text explains turning off Gmail's own signature to avoid two.
+
 ## 4.5.0 — Email signatures
 - **Settings → My email signature** (everyone): closing line, name, designation, company, phones, email, website, address and an optional company logo (from Logo & brand), with a live preview rendered by the server exactly as the email shows it. Choose "Use my own signature" or "Use the company signature".
 - **Company default (Admin):** used for everyone without their own; each person's own name and Gmail are filled in automatically.

@@ -31,7 +31,7 @@ function makeAuth({ secret, ttlMs = 30 * DAY }) {
       if (!same(sig, mac(p))) return null;
       let j; try { j = JSON.parse(Buffer.from(p, 'base64url').toString('utf8')); } catch (_) { return null; }
       if (!j || j.v !== 1 || !j.uid || !(Number(j.exp) > now)) return null;
-      return { uid: String(j.uid) };
+      return { uid: String(j.uid), iat: Number(j.iat) || 0 };
     }
   };
 }
@@ -91,7 +91,9 @@ const isLoginAllowed = u => !!u && u.active !== false && u.status !== 'pending' 
 
 // the saved user record -> the small identity the rest of the server works with (role always comes from the saved record)
 function identityOf(u) {
-  return { id: String(u.id), name: clean(u.name || u.username || u.email, 120) || 'User', email: lc(u.email), username: lc(u.username), role: u.role === 'admin' ? 'admin' : 'user', isAdmin: u.role === 'admin', canEditMaster: u.role === 'admin' || u.canEditMaster === true };
+  return { id: String(u.id), name: clean(u.name || u.username || u.email, 120) || 'User', email: lc(u.email), username: lc(u.username), role: u.role === 'admin' ? 'admin' : 'user', isAdmin: u.role === 'admin', canEditMaster: u.role === 'admin' || u.canEditMaster === true,
+    // the same rule the page uses: Admins and sales users quote; a Viewer only when the Admin switched quoting on
+    canQuote: u.role === 'admin' || u.role === 'user' || u.canQuote === true };
 }
 
 // token string + current saved users -> identity, or null when the ticket is missing, forged, expired, or the account is gone / switched off
@@ -99,6 +101,8 @@ function identify(auth, token, users) {
   const v = auth.verify(token);
   if (!v) return null;
   const u = (Array.isArray(users) ? users : []).find(x => x && String(x.id) === v.uid);
+  // A password change or reset ends every ticket issued before it, so an old (possibly leaked) sign-in stops working.
+  if (u && Number(u.sessionsValidAfter) > 0 && v.iat < Number(u.sessionsValidAfter)) return null;
   return isLoginAllowed(u) ? identityOf(u) : null;
 }
 
@@ -205,10 +209,13 @@ function restrictedUsersMerge(existing, incoming, makeId = () => 'u_' + crypto.r
     const cur = out[i];
     if (cur.role === 'admin') {
       // admin accounts can only receive a password-reset request (which the admin must approve)
-    } else if (inc.status === 'pending' && (cur.status === 'pending' || cur.status === 'rejected' || cur.active === false)) {
-      // somebody applies again (or corrects a request that is still waiting)
+    } else if (inc.status === 'pending' && (cur.status === 'pending' || cur.status === 'rejected')) {
+      // somebody applies again (or corrects a request that is still waiting). An account the Admin switched off is NOT
+      // reopened this way: otherwise anybody who knows a former colleague's Gmail could ask for it back with a password
+      // of their own and inherit that person's customers. A waiting request keeps the password it was first sent with.
       const wasPending = cur.status === 'pending';
-      cur.name = clean(inc.name, 120) || cur.name; cur.password = clean(inc.password, 200) || cur.password;
+      cur.name = clean(inc.name, 120) || cur.name;
+      if (!wasPending || !cur.password) cur.password = clean(inc.password, 200) || cur.password;
       cur.requestNote = clean(inc.requestNote, 500); cur.status = 'pending'; cur.active = false; cur.updatedAtMs = now;
       if (!wasPending) cur.createdAt = new Date(now).toISOString();
     }

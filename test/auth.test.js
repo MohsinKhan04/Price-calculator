@@ -46,7 +46,7 @@ test('the recovery key has no built-in default', () => {
 test('sign-in tickets reject forged, expired and tampered values', () => {
   const auth = authLib.makeAuth({ secret: 'test-secret-value' });
   const good = auth.sign('u1');
-  assert.deepStrictEqual(auth.verify(good), { uid: 'u1' });
+  assert.strictEqual(auth.verify(good).uid, 'u1');
   assert.strictEqual(auth.verify(good.slice(0, -1) + 'x'), null);
   assert.strictEqual(auth.verify('u1.' + 'a'.repeat(43)), null);
   assert.strictEqual(auth.verify(''), null);
@@ -182,4 +182,32 @@ test('a quote log belongs to its own Gmail, not to a look-alike username', () =>
   const me = { id: 'u9', email: 'sales@x.com', username: 'admin' };
   assert.ok(authLib.ownsLog({ userEmail: 'sales@x.com' }, me));
   assert.ok(!authLib.ownsLog({ userEmail: 'admin@goverdhanenergy.com' }, me), 'a user named "admin" must not own the Admin\'s rows');
+});
+
+test('a password change ends sign-in tickets issued before it', () => {
+  const auth = authLib.makeAuth({ secret: 'test-secret-value' });
+  const old = auth.sign('u1', Date.now() - 60000);
+  const users = [{ id: 'u1', email: 'a@x.com', role: 'user', active: true, status: 'approved', sessionsValidAfter: Date.now() - 1000 }];
+  assert.strictEqual(authLib.identify(auth, old, users), null, 'the older ticket is refused');
+  assert.strictEqual(authLib.identify(auth, auth.sign('u1'), users).id, 'u1', 'a new ticket works');
+});
+
+test('a visitor cannot reopen a switched-off account or replace a waiting request\'s password', () => {
+  const base = [
+    { id: 'u1', email: 'old@x.com', role: 'user', active: false, status: 'approved', password: 'h1' },
+    { id: 'u2', email: 'new@x.com', role: 'user', active: false, status: 'pending', password: 'h2' }
+  ];
+  const out = authLib.restrictedUsersMerge(base, [
+    { email: 'old@x.com', status: 'pending', password: 'attacker' },
+    { email: 'new@x.com', status: 'pending', password: 'attacker' }
+  ]);
+  assert.strictEqual(out[0].status, 'approved'); assert.strictEqual(out[0].password, 'h1');
+  assert.strictEqual(out[1].password, 'h2');
+});
+
+test('a view-only account cannot quote; sales users and admins can', () => {
+  assert.strictEqual(authLib.identityOf({ id: 'a', role: 'viewer' }).canQuote, false);
+  assert.strictEqual(authLib.identityOf({ id: 'b', role: 'viewer', canQuote: true }).canQuote, true);
+  assert.strictEqual(authLib.identityOf({ id: 'c', role: 'user' }).canQuote, true);
+  assert.strictEqual(authLib.identityOf({ id: 'd', role: 'admin' }).canQuote, true);
 });

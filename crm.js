@@ -1123,6 +1123,8 @@ function createCrm({ pool, siteProtected, authenticate, getUsers, getIntegration
         if (!open) {
           const me = typeof authenticate === 'function' ? authenticate(req) : null;
           if (!me) throw new HttpError(401, 'Please sign in again to use customers and quotations.', { code: 'auth_required' });
+          // A view-only account may look at its customers and quotations but not create, change or email them
+          if (req.method !== 'GET' && !me.canQuote && !/\/email-preview$/.test(req.path)) throw new HttpError(403, 'Your account is view-only. Ask the Admin to switch on quoting.');
           req.me = me;
         }
         await fn(req, res);
@@ -1141,7 +1143,7 @@ function createCrm({ pool, siteProtected, authenticate, getUsers, getIntegration
       const me = typeof authenticate === 'function' ? authenticate(req) : null;
       const own = me ? integrationsOf(me.id) : null;
       const cfg = emailConfig(own);
-      res.json({ ok: true, customerTypes: CUSTOMER_TYPES, emailEnabled: cfg.enabled && !emailBlocked(cfg), emailBlockedReason: emailBlocked(cfg), provider: cfg.enabled ? cfg.provider : '', fromAddress: cfg.enabled ? cfg.fromAddress : '', ownGmail: !!(own && own.gmailUser), bccConfigured: !!cfg.bcc, cloudinaryEnabled: cloudinaryLib.cloudinaryConfig(own && own.cloudinary).enabled, siteProtected: !!siteProtected, today: todayYmd() });
+      res.json({ ok: true, customerTypes: CUSTOMER_TYPES, emailEnabled: cfg.enabled && !emailBlocked(cfg), emailBlockedReason: emailBlocked(cfg), provider: cfg.enabled ? cfg.provider : '', fromAddress: cfg.enabled && me ? cfg.fromAddress : '', ownGmail: !!(own && own.gmailUser), bccConfigured: !!cfg.bcc, cloudinaryEnabled: cloudinaryLib.cloudinaryConfig(own && own.cloudinary).enabled, siteProtected: !!siteProtected, today: todayYmd() });
     }, { open: true }));
     // Admin only: who owns how many customers (feeds the "Owner" filter)
     app.get(R('/owners'), guard(async (req, res) => {

@@ -257,8 +257,15 @@ function mergeServerUsers(existingUsers, incomingUsers, authSettings) {
   const find = u => { for (const t of tokens(u)) if (at.has(t)) return at.get(t); return -1; };
   const put = (u, i) => tokens(u).forEach(t => at.set(t, i));
 
-  for (const u of incomingUsers) {
+  const known = new Set(); existingUsers.forEach(o => tokens(o).forEach(t => known.add(t)));
+  for (let u of incomingUsers) {
     if (!u || !tokens(u).length) continue;
+    // A brand-new account arriving in a storage save gets no password: accounts are created with "Add a person"
+    // (/api/auth/users/invite), which emails or shows a temporary password. This stops an old cached page (which added a
+    // built-in "dmegepl / admin123" admin) or a tampered browser from planting a working login.
+    if (!tokens(u).some(t => known.has(t)) && u.status !== 'pending' && (u.password || u.requestedNewPassword)) {
+      const { password, requestedNewPassword, ...rest } = u; u = rest;
+    }
     const i = find(u);
     if (i >= 0) { out[i] = u; put(u, i); } else { out.push(u); put(u, out.length - 1); }
   }
@@ -272,14 +279,17 @@ function mergeServerUsers(existingUsers, incomingUsers, authSettings) {
       continue;
     }
     const inc = out[i];
-    if ((inc.password === undefined || inc.password === null || inc.password === '') && oldU.password) inc.password = oldU.password; // never wipe a saved password
+    // Passwords only change through the sign-in endpoints (/api/auth/...), never through a storage save. A stale or
+    // tampered browser copy (the old page even added a built-in admin with a known password) can no longer replace one.
+    for (const f of ['password', 'requestedNewPassword', 'sessionsValidAfter']) {
+      if (oldU[f] !== undefined) inc[f] = oldU[f]; else delete inc[f];
+    }
     const oldTs = Number(oldU.updatedAtMs) || 0;
     const incTs = Number(inc.updatedAtMs) || 0;
     if (oldTs > incTs) {
       out[i] = oldU; put(oldU, i);
     } else if (oldU.resetRequested && !inc.resetRequested && oldTs >= incTs) {
       inc.resetRequested = true;
-      inc.requestedNewPassword = oldU.requestedNewPassword;
       inc.resetRequestedAt = oldU.resetRequestedAt;
     }
   }
@@ -405,12 +415,12 @@ function resolveWrite(key, value, me, authSettingsForMerge) {
   if (me && me.canEditMaster && MASTER_DATA_KEYS.has(key)) return value ?? null;
   if (key === 'authSettings') return (!Array.isArray(memoryStore.users) || !memoryStore.users.length) ? (value ?? null) : SKIP; // only while the database is brand new
   if (key === 'quotes' || key === 'quoteLogs') {
-    if (!me) return SKIP;
+    if (!me || !me.canQuote) return SKIP; // a view-only account cannot save quotations
     const own = key === 'quotes' ? authLib.ownsQuote : authLib.ownsLog;
     return authLib.mergeOwnEntries(memoryStore[key], value, me, own, key === 'quotes' ? 'createdAt' : 'ts', key === 'quotes' ? 5000 : 3000);
   }
   // A sales user may create quotations, so the quote counter is theirs too (a whole number only, never a jump backwards)
-  if (key === 'quoteSeq' && me) {
+  if (key === 'quoteSeq' && me && me.canQuote) {
     // The app stores one counter per financial year, e.g. { "26-27": 12 }; each counter only moves forward
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       const cur = (memoryStore.quoteSeq && typeof memoryStore.quoteSeq === 'object') ? memoryStore.quoteSeq : {};
@@ -749,7 +759,7 @@ app.post('/api/auth/password/change', requireDb, async (req, res) => {
       if (!u) return;
       if (!authLib.verifyPassword(u.password, cur)) { result = 'wrong'; return; }
       u.password = authLib.hashPassword(next);
-      u.updatedAtMs = Date.now();
+      u.updatedAtMs = Date.now(); u.sessionsValidAfter = u.updatedAtMs;
       delete u.resetRequested; delete u.requestedNewPassword; delete u.resetRequestedAt;
       const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
       if (pool) await persistToDb([['users', list]], metaObj);
@@ -767,7 +777,8 @@ app.post('/api/auth/password/change', requireDb, async (req, res) => {
     if (result !== 'ok') return res.status(404).json({ success: false, error: 'Your account was not found. Please sign in again.' });
     pwChangeFailures.delete(me.id);
     broadcastSyncEvent({ key: 'users' });
-    res.json({ success: true });
+    // every other device signed in as this person is signed out; this one carries on with a fresh ticket
+    res.json({ success: true, token: auth.sign(me.id) });
   } catch (err) {
     console.error('Error in POST /api/auth/password/change:', err.message);
     res.status(500).json({ success: false, error: 'Server error, please retry.' });
@@ -796,7 +807,7 @@ app.post('/api/auth/users/password', requireDb, async (req, res) => {
       if (!u) return;
       generated = typed ? '' : generatedPassword();
       u.password = authLib.hashPassword(typed || generated);
-      u.active = true; u.status = 'approved'; u.updatedAtMs = Date.now();
+      u.active = true; u.status = 'approved'; u.updatedAtMs = Date.now(); u.sessionsValidAfter = u.updatedAtMs;
       delete u.resetRequested; delete u.requestedNewPassword; delete u.resetRequestedAt;
       const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
       if (pool) await persistToDb([['users', list]], metaObj);
@@ -818,7 +829,7 @@ app.post('/api/auth/users/password', requireDb, async (req, res) => {
       emailed = !!r.ok; emailError = r.error || '';
     }
     const { password: _p, requestedNewPassword: _r, ...safe } = saved;
-    res.json({ success: true, generated: !!generated, passwordEmailed: emailed, emailError, user: safe, ...(generated && !emailed ? { tempPassword: generated } : {}) });
+    res.json({ success: true, generated: !!generated, passwordEmailed: emailed, emailError, user: safe, ...(generated && !emailed ? { tempPassword: generated } : {}), ...(String(saved.id) === me.id ? { token: auth.sign(me.id) } : {}) });
   } catch (err) {
     console.error('Error in POST /api/auth/users/password:', err.message);
     res.status(500).json({ success: false, error: 'Server error, please retry.' });
@@ -855,7 +866,7 @@ app.post('/api/auth/recover', requireDb, async (req, res) => {
       // a way to bring a new Admin account into being.
       const u = list.find(x => String(x.email || '').toLowerCase() === ident || String(x.username || '').toLowerCase() === ident);
       if (!u) { result = { status: 404, body: { success: false, error: "No account found with that Gmail/username. Use the 'Sign Up' tab to request a new account." } }; return; }
-      u.password = authLib.hashPassword(newPassword); u.active = true; u.status = 'approved'; u.updatedAtMs = Date.now();
+      u.password = authLib.hashPassword(newPassword); u.active = true; u.status = 'approved'; u.updatedAtMs = Date.now(); u.sessionsValidAfter = u.updatedAtMs;
       delete u.resetRequested; delete u.requestedNewPassword; delete u.resetRequestedAt;
       const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
       if (pool) await persistToDb([['users', list]], metaObj);

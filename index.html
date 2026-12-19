@@ -1683,9 +1683,7 @@ function mergeUsersLists(localList, remoteList) {
   }
 
   const out = Array.from(byKey.values());
-  if (!out.some(u => (u.email || "").toLowerCase() === "dmegepl@gmail.com" || (u.username || "").toLowerCase() === "dmegepl")) {
-    out.unshift({ id: "u-mohsin", username: "dmegepl", email: "dmegepl@gmail.com", password: "admin123", name: "Mohsin Khan", role: "admin", canEditMaster: true, canQuote: true, active: true, status: "approved" });
-  }
+  // (The built-in "dmegepl / admin123" admin that used to be added here is gone: accounts live on the server only.)
   return out;
 }
 
@@ -2309,6 +2307,26 @@ async function handleForgotPasswordSubmission(identifier, newPassword, recoveryP
   }
 }
 
+// Admin: give an account a new password through the server. Returns true when it was saved.
+async function adminSetPassword(u, newPw) {
+  try {
+    const res = await apiRequest("/api/auth/users/password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: u.id, password: newPw }), timeoutMs: 70000 });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) { toast(data.error || "Could not change the password. Please retry."); return false; }
+    if (data.token) setAuthToken(data.token);
+    delete u.resetRequested; delete u.requestedNewPassword; delete u.password;
+    await pullFromNeon(false, true);
+    return true;
+  } catch (e) { toast("Cannot reach the server. Please retry."); return false; }
+}
+// Data that belongs to the person who was signed in. Removed from this browser when they sign out, so the next person
+// using the same PC cannot read their customers, quotations or drafts.
+const PRIVATE_LOCAL_KEYS = ["quotes", "quoteLogs", "workspaceState", "workspace_owner_id", "authSettings", "users"];
+function forgetPrivateLocalData() {
+  PRIVATE_LOCAL_KEYS.forEach(k => { try { localStorage.removeItem(LS_PREFIX + k); } catch (e) {} });
+  S.quotes = []; S.quoteLogs = []; S.users = []; S.authSettings = { allowQuickSwitch: false };
+  try { UI.q = { ...UI.q, customer: "", customerId: "" }; UI.qdoc = null; UI.crmRevisionOf = null; } catch (e) {}
+}
 function signOutCurrentUser(reason) {
   S.currentUser = null;
   S.isAuthenticatedAdmin = false;
@@ -2321,6 +2339,7 @@ function signOutCurrentUser(reason) {
   } catch (e) {}
   clearAuthToken();
   resetPrivateCaches();
+  forgetPrivateLocalData();
   const am = $("#modal-auth"); if (am) am.hidden = true;
   const gate = $("#auth-gate-overlay");
   if (gate) gate.hidden = false;
@@ -2362,7 +2381,8 @@ function purgeLocalForUser(u) {
       const mineLog = l => { const e = String((l && l.userEmail) || "").toLowerCase(); return !!e && (e === em || (!!un && e === un + "@goverdhanenergy.com")); };
       if (Array.isArray(S.quotes)) { S.quotes = S.quotes.filter(mine); saveLocal("quotes", S.quotes); }
       if (Array.isArray(S.quoteLogs)) { S.quoteLogs = S.quoteLogs.filter(mineLog); saveLocal("quoteLogs", S.quoteLogs); }
-      if (Array.isArray(S.users)) { S.users = S.users.map(x => { const { password, requestedNewPassword, ...rest } = x; return rest; }); saveLocal("users", S.users); }
+      if (Array.isArray(S.users)) { S.users = S.users.filter(x => x && String(x.id) === String(u.id)).map(x => { const { password, requestedNewPassword, resetRequested, requestNote, ...rest } = x; return rest; }); saveLocal("users", S.users); }
+      try { localStorage.removeItem(LS_PREFIX + "authSettings"); } catch (e) {}
     }
     if (loadLocal("workspace_owner_id", null) !== u.id) { // a different person is using this browser: start with an empty calculator draft
       UI.q = { ...UI.q, customer: "", customerId: "" }; UI.qdoc = null; UI.crmRevisionOf = null;
@@ -3260,12 +3280,8 @@ function renderGlobalAdminPendingBanner(pendUsers, resetUsers) {
     const pwEl = document.querySelector(`[data-reset-pw="${idx}"]`);
     const newPw = (pwEl?.value || "").trim();
     if (newPw.length < 4) { toast("Type the new password to give this person (at least 4 characters)."); pwEl?.focus(); return; }
-    u.password = newPw;
-    delete u.resetRequested;
-    delete u.requestedNewPassword;
-    u.updatedAtMs = Date.now();
-    saveLocal("users", S.users);
-    await pushKeyToNeon("users", S.users);
+    // The new password is set on the server (only its hash is stored); a storage save can no longer change a password
+    if (!(await adminSetPassword(u, newPw))) return;
     updateSidebarStats();
     if (UI.tab === "admin-users") viewUsersAdmin();
     toast(`✅ Approved new password for ${u.name}!`);
@@ -12206,12 +12222,8 @@ function viewUsersAdmin() {
     const pwEl = document.querySelector(`[data-reset-pw="${idx}"]`);
     const newPw = (pwEl?.value || "").trim();
     if (newPw.length < 4) { toast("Type the new password to give this person (at least 4 characters)."); pwEl?.focus(); return; }
-    u.password = newPw;
-    delete u.resetRequested;
-    delete u.requestedNewPassword;
-    u.updatedAtMs = Date.now();
-    saveLocal("users", S.users);
-    await pushKeyToNeon("users", S.users);
+    // The new password is set on the server (only its hash is stored); a storage save can no longer change a password
+    if (!(await adminSetPassword(u, newPw))) return;
     updateSidebarStats();
     viewUsersAdmin();
     toast(`✅ Password reset approved for ${u.name} (${u.email || u.username})!`);
@@ -12327,6 +12339,7 @@ function viewUsersAdmin() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) { toast(data.error || "Could not change the password. Please retry."); return; }
+    if (data.token) setAuthToken(data.token); // the Admin changed their own password: keep this device signed in
     await pullFromNeon(false, true);
     if (UI.tab === "admin-users") viewUsersAdmin();
     if (newPw) toast(`✅ Password changed for ${u.name}. Give them the new password.`);
@@ -12662,7 +12675,7 @@ async function boot() {
         const res = await apiRequest("/api/auth/password/change", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ currentPassword: cur, newPassword: n1.trim() }), timeoutMs: 40000 });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.success) say(data.error || "Could not change the password. Please retry.");
-        else { say("✅ Password changed. Use the new one next time you sign in.", true); ev.target.reset(); toast("✅ Your password was changed."); }
+        else { if (data.token) setAuthToken(data.token); say("✅ Password changed. Your other devices are signed out; use the new one next time you sign in.", true); ev.target.reset(); toast("✅ Your password was changed."); }
       } catch (e) { say("Cannot reach the server. Please retry."); }
       btn.disabled = false; btn.textContent = "Save new password";
     });

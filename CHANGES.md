@@ -1,3 +1,14 @@
+## 4.4.0 — Security review: passwords and client details stay with their owner
+- **Built-in admin removed:** the page no longer adds a "dmegepl / admin123" Admin to the account list. An Admin's browser used to send that record back to the server on every save, which could create the account or, when the stored record had no timestamp, reset its password to admin123. **Change the real Admin password after deploying.**
+- **Passwords only change through the sign-in endpoints.** A storage save (`/api/storage`) can no longer replace a stored password or reset request, and a brand-new account arriving in a storage save gets no password (use Add a person). Approving a password reset now calls `/api/auth/users/password`.
+- **Password changes sign out old sessions:** changing your password, an Admin reset or a recovery-key reset ends every sign-in ticket issued before it (`sessionsValidAfter`); the device that made the change gets a fresh ticket.
+- **View-only accounts are enforced on the server:** a Viewer with quoting switched off can no longer save quotes, quote logs, the quote counter, or create/edit/email customers and quotations (403), even by calling the API directly.
+- **Switched-off accounts cannot be reopened by a visitor** sending a new sign-up for the same Gmail with their own password (that would have inherited the person's customers). A waiting sign-up keeps the password it was first sent with.
+- **Shared PCs:** signing out removes this browser's copy of quotations, quote logs, the calculator draft, the account list and sign-in settings. A non-admin's browser keeps only their own account.
+- `/api/crm/config` no longer shows the company sending address to visitors who are not signed in.
+- Re-checked and unchanged (already correct): customers, quotations, email logs, rate history, stats and activity are filtered by owner on the server; other users get 404; `/api/storage` sends non-admins only their own account (no hashes), own quotes and own logs, and no sign-in or mail settings.
+- Tests: 19 unit tests (`test/auth.test.js`) plus a 60-check API run with Admin, Edit, Quote-only and Viewer accounts on PostgreSQL.
+
 ## 4.3.1 — Email works on Render's free plan
 - **Why emails failed with "ETIMEDOUT":** Render's free web services block outgoing SMTP (ports 25, 465 and 587), and a Gmail App Password sends over SMTP (smtp.gmail.com:465). The connection never opens, so nothing can be sent, whatever the password. See https://render.com/changelog/free-web-services-will-no-longer-allow-outbound-traffic-to-smtp-ports
 - **Settings → Email & images now asks "How should emails be sent?"** with three choices:

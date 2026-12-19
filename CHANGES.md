@@ -1,3 +1,9 @@
+## 4.7.2 (v11) — older rates found again
+
+- When two price lists were saved in the same fortnight, a dash in the later one replaced the real price from the earlier one, so that price was lost. Now a dash keeps the earlier price.
+- A rate saved under a product or refinery id that was later merged, renamed or re-created (the old id kept as an alias) is found again and used, with the usual "old price" note.
+- Admins see "🔍 Why no price?" on the "Enter Basic Price" screen: every saved rate that looks like the product, by revision, and why it was not used.
+
 ## 4.7.1 (v10) — quotation rollback
 
 - Rolled back the v9 automatic filling of the quotation from each new calculation. The quotation drawer works exactly as in v8 again: calculate a price, then press "+ Add to quotation".

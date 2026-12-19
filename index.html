@@ -1346,7 +1346,11 @@ function normalizeCycleDates() {
     const last = list[list.length - 1];
     if (list.length === 1 && last.effectiveDate === d && last.id === d) return last;
     const byLine = new Map();
-    list.forEach(c => (c.prices || []).forEach(p => byLine.set(p.sourceId + "|" + p.productId + "|" + (p.variant || ""), p)));
+    // a later blank (dash) price must not wipe a real price saved earlier in the same fortnight
+    list.forEach(c => (c.prices || []).forEach(p => {
+      const k = p.sourceId + "|" + p.productId + "|" + (p.variant || ""), had = byLine.get(k);
+      byLine.set(k, had && num(had.basic) > 0 && !(num(p.basic) > 0) ? { ...p, basic: had.basic } : p);
+    }));
     return Object.assign({}, last, { id: d, effectiveDate: d, prices: [...byLine.values()] });
   });
   return true;
@@ -2768,10 +2772,19 @@ function areLocationsEquivalent(locA, locB, allowCorridor = true) {
   return false;
 }
 
+/* A price saved under a product or refinery id that is no longer in the catalog (it was merged, renamed or re-created) is
+   found again through the old id kept as an alias. Exact matches only. */
+function aliasOwner(list, id) {
+  const k = key(id);
+  if (!k) return null;
+  return (list || []).find(x => key(x.id) === k || key(x.name) === k || (x.aliases || []).some(a => key(a) === k)) || null;
+}
 function doesProductMatch(prodIdA, prodIdB) {
   if (!prodIdA || !prodIdB) return false;
   if (prodIdA === prodIdB || norm(prodIdA) === norm(prodIdB)) return true;
   const P = prodMap();
+  if (!P[prodIdA] && P[prodIdB]) { const o = aliasOwner(S.catalog?.products, prodIdA); if (o && o.id === prodIdB) return true; }
+  if (!P[prodIdB] && P[prodIdA]) { const o = aliasOwner(S.catalog?.products, prodIdB); if (o && o.id === prodIdA) return true; }
   const pA = P[prodIdA], pB = P[prodIdB];
   const nameA = norm(pA?.name || prodIdA), nameB = norm(pB?.name || prodIdB);
   if (nameA && nameB && (nameA === nameB || nameA.includes(nameB) || nameB.includes(nameA))) return true;
@@ -3013,7 +3026,7 @@ function findLatestPriceEntryForSource(s, prodId, preferredCycle) {
   // Tier 1: Exact sourceId or Brand + Location match across all saved cycles
   const matchesSourceAndLoc = entrySid => {
     if (entrySid === s.id || norm(entrySid) === norm(s.id)) return true;
-    const entrySrc = SM[entrySid];
+    const entrySrc = SM[entrySid] || aliasOwner(S.catalog?.sources, entrySid);
     if (entrySrc) {
       if (norm(entrySrc.name) === norm(s.name)) return true;
       const eBrand = getSourceBrandName(entrySrc);
@@ -5173,6 +5186,36 @@ function viewQuote() {
   renderQuoteResults();
 }
 
+/* Admin only: every saved rate that looks like this product, revision by revision, and why the calculator did not use it. */
+function priceDiagnosisHtml(prodId) {
+  const P = prodMap(), SM = srcMap(), pr = P[prodId], t = todayISO();
+  const words = String(pr?.name || prodId).replace(/\(.*?\)/g, " ").split(/\s+/).map(key).filter(w => w.length >= 3 && !/^(INDUSTRIAL|GRADE|FOOD|BULK|PACKED|SOLVENT|OIL)$/.test(w));
+  const word = words.sort((a, b) => b.length - a.length)[0] || key(prodId);
+  const looksLike = pid => doesProductMatch(pid, prodId) || (word.length >= 3 && (key(pid).includes(word) || key(P[pid]?.name).includes(word)));
+  const live = new Set(cyclesInUse().map(c => c.id));
+  const rows = [];
+  [...(S.cycles || [])].sort((a, b) => String(b.effectiveDate).localeCompare(String(a.effectiveDate))).forEach(c => {
+    (c.prices || []).forEach(e => {
+      if (!looksLike(e.productId)) return;
+      const src = SM[e.sourceId] || aliasOwner(S.catalog?.sources, e.sourceId);
+      const pname = P[e.productId]?.name || (aliasOwner(S.catalog?.products, e.productId)?.name ? aliasOwner(S.catalog.products, e.productId).name + " (old id)" : "not in product list");
+      let why;
+      if (!(num(e.basic) > 0)) why = "price is blank (–)";
+      else if (!live.has(c.id)) why = "revision starts " + fmtDate(c.effectiveDate) + " (future)";
+      else if (!src) why = "refinery id “" + e.sourceId + "” is not in the refinery list";
+      else if (src.active === false) why = "refinery is switched off";
+      else if (!doesProductMatch(e.productId, prodId)) why = "saved under a different product: " + (P[e.productId]?.name || e.productId);
+      else why = "usable ✓";
+      rows.push(`<tr><td>${esc(fmtDate(c.effectiveDate))}</td><td>${esc(src ? src.name : e.sourceId)}</td><td>${esc(pname)} <span class="tiny">[${esc(e.productId)}]</span></td><td class="n">${num(e.basic) > 0 ? inr(num(e.basic)) : "–"}</td><td>${esc(why)}</td></tr>`);
+    });
+  });
+  const body = rows.length
+    ? `<div class="tw"><table><thead><tr><th>Revision</th><th>Refinery</th><th>Product as saved</th><th class="n">Basic</th><th>Used?</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`
+    : `<p class="tiny">No saved rate in any of the ${(S.cycles || []).length} revisions looks like ${esc(pr?.name || prodId)} [${esc(prodId)}].</p>`;
+  return `<details class="tiny" style="margin-top:6px"><summary style="cursor:pointer"><b>🔍 Why no price? (admin only)</b></summary>
+    <p class="tiny" style="margin:6px 0">Product id: <b>${esc(prodId)}</b> · revisions saved: ${(S.cycles || []).length} · in use today: ${live.size}</p>${body}</details>`;
+}
+
 function renderQuoteResults() {
   const box = $("#qres");
   if (!box) return;
@@ -5189,6 +5232,7 @@ function renderQuoteResults() {
           </div>
           <a class="btn small" href="#master-rates">Open 15-Day Refinery Rates</a>
         </div>
+        ${S.currentUser?.role === "admin" ? priceDiagnosisHtml(q.product) : ""}
         <div class="tw tbl-edit" data-live>
           <table>
             <thead>

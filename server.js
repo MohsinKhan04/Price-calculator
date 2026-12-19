@@ -619,6 +619,10 @@ app.post('/api/admin/mail-settings', requireDb, requireAdmin, async (req, res) =
     if (body.clear !== true && typedGmail && !integrationsLib.isEmail(typedGmail)) {
       return res.status(400).json({ success: false, error: 'That Gmail address does not look right. Check it and try again.' });
     }
+    const typedUrl = String(body.scriptUrl || '').trim();
+    if (body.clear !== true && typedUrl && !integrationsLib.isScriptUrl(typedUrl)) {
+      return res.status(400).json({ success: false, error: 'That Google Script address does not look right. Copy the "Web app" URL from Deploy → Manage deployments; it starts with https://script.google.com/ and ends with /exec.' });
+    }
     await serialize(async () => {
       let rec = null;
       if (body.clear !== true) {

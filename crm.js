@@ -190,25 +190,33 @@ function emailConfig(user) {
   const own = user && typeof user === 'object' ? user : {};
   const ownUser = oneLine(own.gmailUser, 200);
   const ownPass = String(own.gmailPass || '').trim();
-  const useOwn = !!ownUser && !!ownPass;
+  const ownWay = own.provider === 'script' || own.provider === 'brevo' ? own.provider : 'smtp';
+  // Saved in Settings -> Email & images. 'script' and 'brevo' send over HTTPS, so they work on Render's free plan,
+  // which blocks the SMTP ports Gmail App Passwords need.
+  const ownHttps = !!ownUser && ((ownWay === 'script' && !!own.scriptUrl && !!own.scriptKey) || (ownWay === 'brevo' && !!own.brevoKey));
+  const useOwn = ownHttps || (ownWay === 'smtp' && !!ownUser && !!ownPass);
   const gmailUser = useOwn ? ownUser : (process.env.GMAIL_USER || '').trim();
   const gmailPass = useOwn ? ownPass : (process.env.GMAIL_APP_PASSWORD || '').trim();
-  const provider = useOwn ? 'gmail' : (process.env.EMAIL_PROVIDER || (gmailUser && gmailPass ? 'gmail' : '')).trim().toLowerCase();
+  const provider = useOwn ? (ownWay === 'smtp' ? 'gmail' : ownWay) : (process.env.EMAIL_PROVIDER || (gmailUser && gmailPass ? 'gmail' : '')).trim().toLowerCase();
   const cfg = {
     provider,
     gmailUser,
     gmailPass,
-    apiKey: (process.env.EMAIL_API_KEY || '').trim(),
+    apiKey: (useOwn && provider === 'brevo' ? String(own.brevoKey || '') : (process.env.EMAIL_API_KEY || '')).trim(),
+    scriptUrl: useOwn && provider === 'script' ? String(own.scriptUrl || '').trim() : '',
+    scriptKey: useOwn && provider === 'script' ? String(own.scriptKey || '').trim() : '',
     fromAddress: (useOwn ? ownUser : (process.env.EMAIL_FROM_ADDRESS || (provider === 'gmail' ? gmailUser : ''))).trim(),
-    fromName: (process.env.EMAIL_FROM_NAME || '').trim(),
+    fromName: ((useOwn && oneLine(own.fromName, 80)) || process.env.EMAIL_FROM_NAME || '').trim(),
     replyTo: (process.env.EMAIL_REPLY_TO || '').trim(),
     bcc: (process.env.EMAIL_BCC || '').trim(),
     apiUrl: (process.env.EMAIL_API_URL || '').trim() || (provider === 'resend' ? 'https://api.resend.com/emails' : 'https://api.brevo.com/v3/smtp/email'),
     maxPerHour: Number(process.env.EMAIL_MAX_PER_HOUR) > 0 ? Number(process.env.EMAIL_MAX_PER_HOUR) : 60,
     timeoutMs: Number(process.env.EMAIL_TIMEOUT_MS) > 0 ? Number(process.env.EMAIL_TIMEOUT_MS) : 20000
   };
+  if (useOwn && provider === 'brevo') cfg.apiUrl = 'https://api.brevo.com/v3/smtp/email';
   cfg.enabled = provider === 'gmail'
     ? (!!cfg.gmailPass && isEmail(cfg.gmailUser) && isEmail(cfg.fromAddress))
+    : provider === 'script' ? (!!cfg.scriptUrl && !!cfg.scriptKey && isEmail(cfg.fromAddress))
     : ['brevo', 'resend'].includes(provider) && !!cfg.apiKey && isEmail(cfg.fromAddress);
   return cfg;
 }
@@ -294,7 +302,7 @@ function postJson(urlStr, headers, bodyObj, timeoutMs) {
     let done = false; const fin = (fn, v) => { if (!done) { done = true; fn(v); } };
     const req = lib.request({ method: 'POST', hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, headers: { 'Content-Type': 'application/json', 'Content-Length': data.length, Accept: 'application/json', ...headers } }, res => {
       const ch = []; res.on('data', d => ch.push(d));
-      res.on('end', () => fin(resolve, { status: res.statusCode, text: Buffer.concat(ch).toString('utf8') }));
+      res.on('end', () => fin(resolve, { status: res.statusCode, text: Buffer.concat(ch).toString('utf8'), location: res.headers.location || '' }));
       res.on('error', e => fin(reject, Object.assign(e, { afterSend: true })));
     });
     req.setTimeout(timeoutMs, () => { req.destroy(); fin(reject, Object.assign(new Error('The email service did not answer in time'), { afterSend: true, timeout: true })); });
@@ -329,15 +337,61 @@ async function deliverGmail(cfg, { toEmail, toName, subject, html, text, attachm
     return { outcome: 'unconfirmed', error: 'Gmail accepted the message but gave no message id, so delivery could not be confirmed. Check the Sent folder before sending again.' };
   } catch (e) {
     const code = e.code || '';
+    // Could not even open the connection: nothing was sent. On Render's free plan this is always the cause, because
+    // Render blocks outgoing SMTP (ports 25, 465 and 587) there.
+    const neverConnected = ['CONNECT_TIMEOUT', 'GREETING_TIMEOUT', 'UPGRADE_TIMEOUT'].includes(e.timeoutType)
+      || /^(Connection timeout|Greeting never received)/i.test(String(e.message || ''))
+      || ['ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH'].includes(e.originalCode || code);
+    if (neverConnected) {
+      return { outcome: 'failed', error: `Could not connect to Gmail's mail server (${code || 'timeout'}). Nothing was sent. Render's free plan blocks this kind of connection (SMTP). In Settings → Email & images, choose "Gmail via Google Script" or "Brevo" — both work on the free plan — or move the Render service to a paid instance.` };
+    }
     if (code === 'EAUTH') return { outcome: 'failed', error: `Gmail refused the sign-in (${e.responseCode || 'auth'}). Check GMAIL_USER and GMAIL_APP_PASSWORD — it must be a Google App Password, not the normal account password. Nothing was sent.` };
     if (['EENVELOPE', 'EMESSAGE', 'ENOTFOUND', 'ECONNECTION', 'EDNS', 'ETIMEDOUT_BEFORE'].includes(code)) return { outcome: 'failed', error: `Gmail refused the email (${code}): ${String(e.response || e.message || '').slice(0, 300)}. Nothing was sent.` };
     return { outcome: 'unconfirmed', error: `The connection to Gmail broke (${code || e.message}). It is not known whether the email was delivered. Check the Sent folder before sending again.` };
   } finally { try { transport.close(); } catch (_) {} }
 }
 
+// Follows Google's redirect after a script web-app POST: the script has already run, the answer waits at the new address.
+function getText(urlStr, timeoutMs, hops = 0) {
+  return new Promise((resolve, reject) => {
+    let u; try { u = new URL(urlStr); } catch (e) { return reject(e); }
+    const req = (u.protocol === 'http:' ? http : https).request({ method: 'GET', hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search, headers: { Accept: 'application/json' } }, res => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && hops < 4) { res.resume(); return resolve(getText(new URL(res.headers.location, u).toString(), timeoutMs, hops + 1)); }
+      const ch = []; res.on('data', d => ch.push(d)); res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(ch).toString('utf8') })); res.on('error', reject);
+    });
+    req.setTimeout(timeoutMs, () => { req.destroy(); reject(Object.assign(new Error('timeout'), { timeout: true })); });
+    req.on('error', reject); req.end();
+  });
+}
+
+// "Gmail via Google Script": a tiny Apps Script web app in the Admin's own Google account sends the mail with MailApp,
+// so it leaves from their Gmail over HTTPS (Render's free plan allows that). The shared key stops anyone else using it.
+async function deliverScript(cfg, { toEmail, toName, subject, html, text, attachment }) {
+  const body = { key: cfg.scriptKey, to: toEmail, toName: toName || '', subject, html, text, fromName: cfg.fromName || '', replyTo: cfg.replyTo || '', bcc: cfg.bcc || '' };
+  if (attachment) body.attachment = { filename: attachment.filename, content: attachment.contentBase64, mime: attachment.mime || 'application/pdf' };
+  let r;
+  try {
+    r = await postJson(cfg.scriptUrl, {}, body, cfg.timeoutMs);
+    if ([301, 302, 303, 307, 308].includes(r.status)) {
+      const loc = r.location || (r.text.match(/HREF="([^"]+)"/i) || [])[1];
+      if (!loc) return { outcome: 'unconfirmed', error: 'Google ran the script but gave no answer, so delivery could not be confirmed. Check the Sent folder of the Gmail before sending again.' };
+      r = await getText(new URL(loc.replace(/&amp;/g, '&'), cfg.scriptUrl).toString(), cfg.timeoutMs);
+    }
+  } catch (e) {
+    if (e.notSent) return { outcome: 'failed', error: 'Could not reach Google Script (' + (e.code || e.message) + '). Nothing was sent.' };
+    return { outcome: 'unconfirmed', error: 'Google Script did not answer in time. It is not known whether the email was delivered. Check the Sent folder of the Gmail before sending again.' };
+  }
+  let j = null; try { j = JSON.parse(r.text); } catch (_) {}
+  if (j && j.ok) return { outcome: 'sent', messageId: String(j.id || 'script-' + Date.now()).slice(0, 200) };
+  if (j && j.error) return { outcome: 'failed', error: 'Google Script refused it: ' + String(j.error).slice(0, 300) + (/key/i.test(j.error) ? ' — the Script key in Settings must match SECRET in the script.' : '') };
+  if (/<html|<!doctype/i.test(r.text || '')) return { outcome: 'failed', error: `Google Script answered with a web page (HTTP ${r.status}), not the script's reply. Check the deployment: "Execute as: Me" and "Who has access: Anyone", and that you copied the web app URL ending in /exec. Nothing was sent.` };
+  return { outcome: 'failed', error: `Google Script gave an unexpected answer (HTTP ${r.status}). Nothing was sent.` };
+}
+
 // Returns { outcome: 'sent'|'failed'|'unconfirmed', messageId, error }. 'sent' only when the provider answers 2xx WITH a message id.
 async function deliver(cfg, { toEmail, toName, subject, html, text, attachment, idempotencyKey }) {
   if (cfg.provider === 'gmail') return deliverGmail(cfg, { toEmail, toName, subject, html, text, attachment });
+  if (cfg.provider === 'script') return deliverScript(cfg, { toEmail, toName, subject, html, text, attachment });
   const from = cfg.fromName ? { name: cfg.fromName, email: cfg.fromAddress } : { email: cfg.fromAddress };
   let url = cfg.apiUrl, headers, body;
   if (cfg.provider === 'brevo') {

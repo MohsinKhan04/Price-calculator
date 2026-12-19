@@ -50,6 +50,8 @@ New menu group **Customers & Quotations**: Customer Master, Create & Email Quota
 ### Each person's own sending Gmail (inside the app — recommended)
 
 > **Version 4.3:** this is now one company setup for the Admin: **Settings → Email & images** (Gmail + App Password, Cloudinary). The table below describes the older per-person version.
+>
+> **Version 4.3.1 — Render free plan:** Render's free web services block SMTP, so a Gmail App Password times out (ETIMEDOUT) there. Choose **Gmail via Google Script** (sends from your Gmail over HTTPS; the page shows the script and the 4 setup steps) or **Brevo** (API key) in Settings → Email & images, or put the service on a paid Render instance.
 
 Every signed-in person opens **⚙️ Email & Images** (the ⚙️ button in the header, or the panel at the top of the User & Admin page) and saves their own setup:
 

@@ -1,3 +1,12 @@
+## 4.3.1 — Email works on Render's free plan
+- **Why emails failed with "ETIMEDOUT":** Render's free web services block outgoing SMTP (ports 25, 465 and 587), and a Gmail App Password sends over SMTP (smtp.gmail.com:465). The connection never opens, so nothing can be sent, whatever the password. See https://render.com/changelog/free-web-services-will-no-longer-allow-outbound-traffic-to-smtp-ports
+- **Settings → Email & images now asks "How should emails be sent?"** with three choices:
+  - **Gmail via Google Script (recommended):** a short Google Apps Script in the Admin's own Google account sends the mail with MailApp over HTTPS, so emails still leave from that Gmail. The page makes a random key, puts it in the script and gives a Copy script button plus 4 setup steps. Free (about 100 emails a day on a personal Gmail).
+  - **Brevo:** API key + a sender address verified in Brevo, over HTTPS. Free 300 emails a day.
+  - **Gmail App Password:** as before, now marked as needing a paid Render instance.
+- New settings are stored like the others: Script key and Brevo API key encrypted with AES-256-GCM (`SESSION_SECRET`), never sent back to the browser; an empty box keeps the saved value. Optional sender name.
+- When Gmail SMTP cannot even connect (connection or greeting timeout, refused, unreachable), the error now says **nothing was sent**, explains the Render block and points to the two HTTPS methods, instead of "the connection broke … not known whether delivered".
+
 ## 4.3.0 — Settings page, simpler Users & access, Email & images restored, temporary passwords
 - **Settings is a page:** clicking Settings in the menu opens it directly (no drop-down). Admin cards: Users & access (shows how many requests are waiting), Email & images, Neon / Render sync, Activity logs, Logo & brand, Multi-PC sync. Everybody: Appearance (White / Dark) and My account & password.
 - **Users & access** has three tabs: **Team**, **Requests** (sign-ups and password resets, with a count; the page opens here while something is waiting) and **Add a person**. Each person is one tidy row; their role, switches and buttons open with **⚙️ Manage**.

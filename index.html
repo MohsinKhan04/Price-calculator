@@ -11271,6 +11271,17 @@ function viewSettings() {
     .em-chip.ok{background:var(--down-soft);color:var(--down);border-color:transparent}
     .em-chip.no{background:var(--up-soft);color:var(--up);border-color:transparent}
     .em-help{font-size:12px;color:var(--muted);margin-top:4px}
+    .em-ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+    .em-way{position:relative;display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;cursor:pointer;background:var(--surface)}
+    .em-way:hover{border-color:var(--accent)}
+    .em-way:has(input:checked){border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+    .em-way input{margin-top:3px;flex:none}.em-way span{display:flex;flex-direction:column;gap:3px}.em-way small{font-size:12px;color:var(--muted);line-height:1.35}
+    .em-way i{position:absolute;top:-9px;right:10px;font-style:normal;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:#F2B705;color:#14211A}
+    .em-way-pane{margin-top:6px;padding:12px 14px;border-radius:12px;background:var(--sunk);border:1px solid var(--line)}
+    .em-steps{list-style:decimal;margin:0 0 8px;padding-left:20px;font-size:13px;line-height:1.55}.em-steps a{color:var(--accent);font-weight:700}
+    .em-code textarea{width:100%;font:12px/1.45 'JetBrains Mono',monospace;margin-top:6px;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+    .em-code summary{cursor:pointer;font-size:12.5px;font-weight:700;color:var(--muted);margin-top:6px}
+    .em-warn{font-size:13px;padding:9px 12px;border-radius:10px;background:var(--up-soft);color:var(--up);font-weight:600}
   </style>
   <div class="sechead"><div><h2>⚙️ Settings</h2><p class="sub" style="margin:0">${isAdmin ? "Team accounts, email & images, cloud sync, activity and brand. Master data now has its own menu (Master File & Uploads)." : "Your appearance and password."}</p></div></div>
 
@@ -11278,7 +11289,7 @@ function viewSettings() {
   <div class="st-sec"><h3>Admin</h3>
     <div class="st-grid">
       ${card("👥", "Users &amp; access", `${users.filter(u => u.status !== "pending").length} accounts · invite, roles, passwords`, 'data-st-go="admin-users"', waiting ? `${waiting} waiting` : "")}
-      ${card("📧", "Email &amp; images", "Gmail for invites &amp; passwords · Cloudinary", 'data-st-jump="st-email"', "")}
+      ${card("📧", "Email &amp; images", "How invites &amp; passwords are emailed · Cloudinary", 'data-st-jump="st-email"', "")}
       ${card("⚡", "Neon / Render sync", "Database connection and backups", 'data-st-go="cloud-sync"', "")}
       ${card("🧾", "Activity logs", "Who created, edited or emailed what", 'data-st-go="activity-logs"', "")}
       ${card("🖼️", "Logo &amp; brand", "Company logo, name and tagline", 'data-st-click="#btn-open-brand-modal"', "")}
@@ -11303,20 +11314,56 @@ function viewSettings() {
 
   <div class="panel pad st-sec" id="st-email" style="border-top:4px solid var(--accent)">
     <div class="sechead"><div><h3 style="text-transform:none;letter-spacing:0;color:var(--ink);font-size:16px">📧 Email &amp; images (Admin only)</h3>
-      <p class="tiny" style="margin:2px 0 0">The Gmail that sends invites, temporary passwords and emailed quotations, and the Cloudinary account that hosts quotation images. Secrets are encrypted on the server and never shown again after saving.</p></div></div>
+      <p class="tiny" style="margin:2px 0 0">How invites, temporary passwords and emailed quotations are sent, and the Cloudinary account that hosts quotation images. Keys and passwords are encrypted on the server and never shown again after saving.</p></div></div>
     <div class="em-st" id="em-status"><span class="em-chip">Loading…</span></div>
     <form id="em-form" autocomplete="off" class="stack" style="gap:6px;margin-top:6px">
-      <div class="em-grid">
-        <div class="field"><label class="lbl" for="em-gmail">Sending Gmail address</label><input type="text" inputmode="email" id="em-gmail" placeholder="e.g. quotes@goverdhan.co.in" autocomplete="off"></div>
-        <div class="field"><label class="lbl" for="em-pass">Google App Password</label><input type="password" id="em-pass" placeholder="16 letters from Google" autocomplete="new-password">
-          <div class="em-help">Google Account → Security → 2-Step Verification → <b>App passwords</b>. Your normal Gmail password will not work.</div></div>
+      <div class="lbl" style="margin-top:4px">How should emails be sent?</div>
+      <div class="em-ways" role="radiogroup" aria-label="Sending method">
+        <label class="em-way"><input type="radio" name="em-way" value="script"><span><b>📨 Gmail via Google Script</b><small>Sends from your Gmail. Works on Render's free plan. Free, about 100 emails a day.</small></span><i>Recommended</i></label>
+        <label class="em-way"><input type="radio" name="em-way" value="brevo"><span><b>🚀 Brevo</b><small>An email service with an API key. Works on Render's free plan. Free, 300 emails a day.</small></span></label>
+        <label class="em-way"><input type="radio" name="em-way" value="smtp"><span><b>🔑 Gmail App Password</b><small>Only on a paid Render plan. Render's free plan blocks it (that is the ETIMEDOUT error).</small></span></label>
       </div>
+      <div class="em-grid">
+        <div class="field"><label class="lbl" for="em-gmail" id="em-gmail-lbl">Sending Gmail address</label><input type="text" inputmode="email" id="em-gmail" placeholder="e.g. quotes@goverdhan.co.in" autocomplete="off"></div>
+        <div class="field"><label class="lbl" for="em-fromname">Sender name (optional)</label><input type="text" id="em-fromname" placeholder="e.g. Goverdhan Quote Desk" autocomplete="off" maxlength="80"></div>
+      </div>
+      <div class="em-way-pane" data-em-pane="script">
+        <ol class="em-steps">
+          <li>Signed in as the Gmail above, open <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com → New project</a>.</li>
+          <li>Press <b>🎲 New key</b> below, then <b>📋 Copy script</b>. Delete everything in the script editor, paste, and press 💾 Save.</li>
+          <li><b>Deploy → New deployment</b> → gear ⚙️ → <b>Web app</b>. Execute as: <b>Me</b>. Who has access: <b>Anyone</b>. Press Deploy and allow access (Google may say "unverified app": Advanced → Go to project → Allow; it is your own script).</li>
+          <li>Copy the <b>Web app URL</b> (ends in /exec) into the box below, press 💾 Save, then ✉️ Send me a test email.</li>
+        </ol>
+        <div class="em-grid">
+          <div class="field"><label class="lbl" for="em-surl">Google Script web app URL</label><input type="text" id="em-surl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></div>
+          <div class="field"><label class="lbl" for="em-skey">Script key</label><div style="display:flex;gap:6px"><input type="password" id="em-skey" placeholder="Press 🎲 New key" autocomplete="new-password"><button class="btn" type="button" id="em-skey-gen" title="Make a new random key">🎲 New key</button></div>
+            <div class="em-help">The same key goes into the script, so only this app can send through it.</div></div>
+        </div>
+        <details class="em-code"><summary>Show the script</summary><textarea id="em-script" readonly spellcheck="false" rows="12"></textarea></details>
+        <div class="actions"><button class="btn" type="button" id="em-copy-script">📋 Copy script</button></div>
+      </div>
+      <div class="em-way-pane" data-em-pane="brevo">
+        <ol class="em-steps">
+          <li>Make a free account at <a href="https://www.brevo.com" target="_blank" rel="noopener">brevo.com</a>.</li>
+          <li>Under <b>Senders, domains &amp; dedicated IPs → Senders</b>, add the sending address above and confirm the email Brevo sends to it.</li>
+          <li>Under <b>SMTP &amp; API → API keys</b>, make a key, paste it below and press 💾 Save. A company address (…@goverdhan.co.in) reaches inboxes better than a @gmail.com one.</li>
+        </ol>
+        <div class="em-grid"><div class="field"><label class="lbl" for="em-brevo">Brevo API key</label><input type="password" id="em-brevo" placeholder="xkeysib-…" autocomplete="new-password"></div></div>
+      </div>
+      <div class="em-way-pane" data-em-pane="smtp">
+        <div class="em-warn">⚠️ Render's free plan blocks this kind of connection (SMTP), so emails time out with ETIMEDOUT. Use it only if your Render service is on a paid instance.</div>
+        <div class="em-grid">
+          <div class="field"><label class="lbl" for="em-pass">Google App Password</label><input type="password" id="em-pass" placeholder="16 letters from Google" autocomplete="new-password">
+            <div class="em-help">Google Account → Security → 2-Step Verification → <b>App passwords</b>. Your normal Gmail password will not work.</div></div>
+        </div>
+      </div>
+      <div class="lbl" style="margin-top:10px">Cloudinary (quotation images, optional)</div>
       <div class="em-grid">
         <div class="field"><label class="lbl" for="em-cloud">Cloudinary cloud name</label><input type="text" id="em-cloud" placeholder="optional" autocomplete="off"></div>
         <div class="field"><label class="lbl" for="em-key">Cloudinary API key</label><input type="text" id="em-key" placeholder="optional" autocomplete="off"></div>
         <div class="field"><label class="lbl" for="em-secret">Cloudinary API secret</label><input type="password" id="em-secret" placeholder="optional" autocomplete="new-password"></div>
       </div>
-      <div class="em-help">Leave a password or secret box empty to keep the one already saved.</div>
+      <div class="em-help">Leave a password, key or secret box empty to keep the one already saved.</div>
       <div class="actions" style="margin-top:8px">
         <button class="btn primary" type="submit" id="em-save">💾 Save</button>
         <button class="btn" type="button" id="em-test">✉️ Send me a test email</button>
@@ -11333,19 +11380,57 @@ function viewSettings() {
   if (isAdmin) bindEmailSettings();
 }
 
+const EM_WAY_NAME = { script: "Gmail via Google Script", brevo: "Brevo", smtp: "Gmail App Password" };
+function emailScriptText(key) {
+  return `// GEPL Price Intelligence - email sender. Paste into script.google.com, Save, then Deploy > New deployment > Web app.
+const SECRET = '${String(key || "PRESS-NEW-KEY-IN-THE-APP").replace(/[^\w-]/g, "")}';
+
+function doPost(e) {
+  try {
+    const b = JSON.parse(e.postData.contents);
+    if (!SECRET || b.key !== SECRET) return reply({ ok: false, error: 'Wrong key' });
+    const msg = { to: b.to, subject: b.subject, body: b.text || '' };
+    if (b.html) msg.htmlBody = b.html;
+    if (b.fromName) msg.name = b.fromName;
+    if (b.replyTo) msg.replyTo = b.replyTo;
+    if (b.bcc) msg.bcc = b.bcc;
+    if (b.attachment) msg.attachments = [Utilities.newBlob(Utilities.base64Decode(b.attachment.content), b.attachment.mime || 'application/pdf', b.attachment.filename)];
+    MailApp.sendEmail(msg);
+    return reply({ ok: true, id: Utilities.getUuid(), left: MailApp.getRemainingDailyQuota() });
+  } catch (err) {
+    return reply({ ok: false, error: String((err && err.message) || err) });
+  }
+}
+
+function doGet() { return reply({ ok: false, error: 'This address only accepts emails from the app.' }); }
+function reply(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+`;
+}
+function emailWay() { return document.querySelector('input[name="em-way"]:checked')?.value || "script"; }
+function showEmailWay(way) {
+  document.querySelectorAll('input[name="em-way"]').forEach(r => { r.checked = r.value === way; });
+  document.querySelectorAll("[data-em-pane]").forEach(p => { p.hidden = p.dataset.emPane !== way; });
+  const l = $("#em-gmail-lbl"); if (l) l.textContent = way === "brevo" ? "Sender address (verified in Brevo)" : way === "script" ? "Gmail that owns the script" : "Sending Gmail address";
+}
 function paintEmailSettings(data) {
   const s = (data && data.settings) || {}, srv = (data && data.server) || {};
   const st = $("#em-status"); if (!st) return;
   const chips = [];
-  chips.push(s.emailReady ? `<span class="em-chip ok">✓ Email ready · sends from ${esc(s.gmailUser)}</span>` : srv.email ? `<span class="em-chip">Email uses the server's own setup (Render variables)</span>` : `<span class="em-chip no">✕ Email not set up — invites and temporary passwords cannot be emailed</span>`);
+  const way = s.gmailUser || s.hasGmailPassword || s.hasScriptKey || s.hasBrevoKey ? (s.provider || "smtp") : "script";
+  chips.push(s.emailReady ? `<span class="em-chip ok">✓ Email ready · ${esc(EM_WAY_NAME[s.provider] || "")} · from ${esc(s.gmailUser)}</span>` : srv.email ? `<span class="em-chip">Email uses the server's own setup (Render variables)</span>` : `<span class="em-chip no">✕ Email not set up — invites and temporary passwords cannot be emailed</span>`);
+  if (s.emailReady && s.provider === "smtp") chips.push(`<span class="em-chip no">⚠️ Gmail App Password does not work on Render's free plan</span>`);
   chips.push(s.imagesReady ? `<span class="em-chip ok">✓ Cloudinary ready · ${esc(s.cloudinaryCloudName)}</span>` : srv.images ? `<span class="em-chip">Images use the server's own Cloudinary</span>` : `<span class="em-chip">Cloudinary not set up (optional)</span>`);
   if (s.updatedAt) chips.push(`<span class="em-chip">Saved ${new Date(s.updatedAt).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</span>`);
   st.innerHTML = chips.join("");
   const set = (id, v) => { const el = $(id); if (el) el.value = v || ""; };
-  set("#em-gmail", s.gmailUser); set("#em-cloud", s.cloudinaryCloudName); set("#em-key", s.cloudinaryApiKey);
-  set("#em-pass", ""); set("#em-secret", "");
+  set("#em-gmail", s.gmailUser); set("#em-fromname", s.fromName); set("#em-surl", s.scriptUrl);
+  set("#em-cloud", s.cloudinaryCloudName); set("#em-key", s.cloudinaryApiKey);
+  set("#em-pass", ""); set("#em-secret", ""); set("#em-skey", ""); set("#em-brevo", "");
   const ph = (id, saved, empty) => { const el = $(id); if (el) el.placeholder = saved ? "Saved ✓ — type only to replace" : empty; };
   ph("#em-pass", s.hasGmailPassword, "16 letters from Google"); ph("#em-secret", s.hasCloudinarySecret, "optional");
+  ph("#em-skey", s.hasScriptKey, "Press 🎲 New key"); ph("#em-brevo", s.hasBrevoKey, "xkeysib-…");
+  const ta = $("#em-script"); if (ta) ta.value = emailScriptText(s.hasScriptKey ? "KEEP-THE-KEY-ALREADY-IN-YOUR-SCRIPT" : "");
+  showEmailWay(way);
 }
 
 async function bindEmailSettings() {
@@ -11363,11 +11448,26 @@ async function bindEmailSettings() {
     const btn = $("#em-save"); busy(btn, true);
     try {
       paintEmailSettings(await call("/api/admin/mail-settings", {
-        gmailUser: $("#em-gmail").value.trim(), gmailAppPassword: $("#em-pass").value,
+        provider: emailWay(), gmailUser: $("#em-gmail").value.trim(), fromName: $("#em-fromname").value.trim(), gmailAppPassword: $("#em-pass").value,
+        scriptUrl: $("#em-surl").value.trim(), scriptKey: $("#em-skey").value.trim(), brevoApiKey: $("#em-brevo").value.trim(),
         cloudinaryCloudName: $("#em-cloud").value.trim(), cloudinaryApiKey: $("#em-key").value.trim(), cloudinaryApiSecret: $("#em-secret").value
       }));
       toast("✅ Email & image setup saved");
     } catch (err) { toast(err.message); } finally { busy(btn, false); }
+  });
+  document.querySelectorAll('input[name="em-way"]').forEach(r => r.addEventListener("change", () => showEmailWay(r.value)));
+  $("#em-skey-gen")?.addEventListener("click", () => {
+    const a = new Uint8Array(18); crypto.getRandomValues(a);
+    const k = "gepl-" + Array.from(a, b => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
+    const inp = $("#em-skey"); inp.value = k; inp.type = "text";
+    $("#em-script").value = emailScriptText(k);
+    toast("🎲 New key made. Now copy the script; the key is already inside it.");
+  });
+  $("#em-copy-script")?.addEventListener("click", () => {
+    const k = $("#em-skey").value.trim();
+    if (!k) { toast($("#em-skey").placeholder.startsWith("Saved") ? "Your script already has its key. To set it up again, press 🎲 New key first, then copy, Save here and deploy again." : "Press 🎲 New key first, so the script carries your key."); return; }
+    const txt = emailScriptText(k);
+    navigator.clipboard?.writeText(txt).then(() => toast("📋 Script copied. Paste it into script.google.com."), () => { const d = $("#em-script")?.closest("details"); if (d) d.open = true; $("#em-script")?.select(); toast("Select the script and copy it with Ctrl+C."); });
   });
   $("#em-test")?.addEventListener("click", async () => {
     const btn = $("#em-test"); busy(btn, true);

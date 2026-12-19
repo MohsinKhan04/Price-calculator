@@ -956,6 +956,37 @@ app.get('/brand-logo', (req, res) => {
   res.send(l.buf);
 });
 
+// "Email quotation" from the quotation drawer (any user who may quote). Sent through Settings -> Email & images, with the
+// sender's signature and logo, the PDF attached, and Reply-To set to the sender so the customer's answer reaches them.
+const quoteMailCount = new Map(); // user id -> { n, first }
+app.post('/api/mail/quotation', requireDb, requireUser, async (req, res) => {
+  try {
+    if (!req.me.canQuote) return res.status(403).json({ success: false, error: 'Your account is view-only.' });
+    const b = req.body || {};
+    const to = String(b.toEmail || '').trim().toLowerCase();
+    if (!integrationsLib.isEmail(to)) return res.status(400).json({ success: false, error: "Type the customer's email address first." });
+    const pdf = String(b.pdfBase64 || '');
+    if (pdf && (pdf.length > 8 * 1024 * 1024 || !/^[A-Za-z0-9+/=]+$/.test(pdf))) return res.status(400).json({ success: false, error: 'The PDF is too large to email.' });
+    const now = Date.now(); const c = quoteMailCount.get(req.me.id);
+    const rec = c && now - c.first < 3600000 ? c : { n: 0, first: now };
+    if (rec.n >= 60) return res.status(429).json({ success: false, error: 'Too many emails this hour. Please wait a little.' });
+    rec.n += 1; quoteMailCount.set(req.me.id, rec);
+    const company = (memoryStore.template && memoryStore.template.companyName) || (memoryStore.settings || {}).companyName || '';
+    const fname = String(b.fileName || 'Quotation.pdf').replace(/[^\w .()-]+/g, '_').slice(0, 120) || 'Quotation.pdf';
+    const u = userById(req.me.id) || {};
+    const r = await crmLib.sendQuotationMail({
+      toEmail: to, toName: String(b.toName || '').slice(0, 120), subject: String(b.subject || 'Quotation').slice(0, 300), bodyText: String(b.bodyText || '').slice(0, 20000),
+      attachment: pdf ? { filename: fname.endsWith('.pdf') ? fname : fname + '.pdf', contentBase64: pdf, mime: 'application/pdf' } : null,
+      credentials: mailCreds(), signature: getSignature(req.me.id), replyTo: u.email || req.me.email,
+      fromName: company ? `${req.me.name} - ${company}`.slice(0, 80) : req.me.name, companyName: company
+    });
+    res.status(r.ok ? 200 : 502).json({ success: !!r.ok, error: r.error || '', sentTo: to });
+  } catch (err) {
+    console.error('Error in POST /api/mail/quotation:', err.message);
+    res.status(500).json({ success: false, error: 'Could not send the email. Please retry.' });
+  }
+});
+
 // My email signature. Each person reads and saves only their own; the Admin also sets the company default.
 async function saveSignatures(next) {
   await serialize(async () => {

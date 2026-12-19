@@ -10795,6 +10795,7 @@ function pullCust(root) {
   const d = qdoc(), g = id => (root || document).querySelector(id);
   const n = g("#qc-name"), a = g("#qc-addr"), t = g("#qc-gst"), ph = g("#qc-phone");
   if (n) d.cust.name = n.value; if (a) d.cust.address = a.value; if (t) d.cust.gstin = t.value; if (ph) d.cust.phone = ph.value;
+  const em = g("#qc-email"); if (em) d.cust.email = em.value.trim();
   if (!(d.cust.name || "").trim() && UI.q.customer) d.cust.name = UI.q.customer;
   return d;
 }
@@ -10829,7 +10830,8 @@ function quotationPanel(r, R) {
     <div class="qd-body">
       ${lines}
       <div class="field"><label class="lbl" for="qc-name">Customer</label><input type="text" id="qc-name" value="${esc(d.cust.name || UI.q.customer)}" placeholder="Company name"></div>
-      <div class="field"><label class="lbl" for="qc-phone">Customer number (WhatsApp)</label><input type="tel" id="qc-phone" inputmode="tel" autocomplete="tel" value="${esc(d.cust.phone || "")}" placeholder="e.g. 98765 43210"></div>
+      <div class="field"><label class="lbl" for="qc-email">Customer email</label><input type="text" id="qc-email" inputmode="email" autocomplete="off" value="${esc(d.cust.email || "")}" placeholder="e.g. purchase@customer.com"></div>
+      <div class="field"><label class="lbl" for="qc-phone">Customer number (WhatsApp)</label><input type="text" id="qc-phone" inputmode="tel" autocomplete="tel" value="${esc(d.cust.phone || "")}" placeholder="e.g. 98765 43210"></div>
       <details ${d.cust.address || d.cust.gstin ? "open" : ""}><summary class="tiny" style="cursor:pointer">Address &amp; GSTIN (optional)</summary>
         <div class="stack" style="gap:8px;margin-top:8px">
           <div class="field"><label class="lbl" for="qc-addr">Address</label><textarea id="qc-addr" rows="2" placeholder="Customer address">${esc(d.cust.address)}</textarea></div>
@@ -10839,7 +10841,8 @@ function quotationPanel(r, R) {
     </div>
     <div class="qd-foot">
       <button class="btn primary" id="qsave" type="button" ${S.canQuote && d.lines.length ? "" : "disabled"}>💾 Save &amp; Download PDF</button>
-      <button class="btn lime" id="qsend" type="button" ${S.canQuote && d.lines.length ? "" : "disabled"} title="Saves the quotation, downloads the PDF and opens Gmail">✉️ Send via Gmail</button>
+      <button class="btn lime" id="qmail" type="button" ${S.canQuote && d.lines.length ? "" : "disabled"} title="Saves the quotation and emails it from the app: your signature with the company logo, PDF attached">📧 Email quotation</button>
+      <button class="btn" id="qsend" type="button" ${S.canQuote && d.lines.length ? "" : "disabled"} title="Saves the quotation, downloads the PDF and opens a plain-text Gmail draft (Gmail drafts cannot carry the logo)">✉️ Gmail draft</button>
       <button class="btn wa" id="qwa" type="button" ${S.canQuote && d.lines.length ? "" : "disabled"} title="Saves the quotation, downloads the PDF and drafts the message in WhatsApp for the customer number">🟢 Send via WhatsApp</button>
       <button class="btn" id="qdraft" type="button" ${d.lines.length ? "" : "disabled"}>📄 Draft PDF</button>
       <button class="btn small" id="qclear" type="button" ${d.lines.length ? "" : "disabled"}>Clear</button>
@@ -10867,9 +10870,10 @@ function bindQuotationPanel(box, r, R) {
   if (!window._qEsc) { window._qEsc = true; document.addEventListener("keydown", e => { if (e.key === "Escape" && UI.qOpen) { UI.qOpen = false; document.querySelector("#qdrawer")?.classList.remove("open"); const bk = document.querySelector("#qd-back"); if (bk) bk.hidden = true; } }); }
   box.querySelectorAll("[data-qrm]").forEach(b => b.onclick = () => { d.lines.splice(+b.dataset.qrm, 1); saveWorkspaceState(200); renderQuoteResults(); });
   const f = (id, set) => { const el = box.querySelector(id); if (el) el.addEventListener("input", e => { set(e.target.value); saveWorkspaceState(350); }); };
-  f("#qc-name", v => d.cust.name = v); f("#qc-addr", v => d.cust.address = v); f("#qc-gst", v => d.cust.gstin = v); f("#qc-phone", v => d.cust.phone = v);
+  f("#qc-name", v => d.cust.name = v); f("#qc-addr", v => d.cust.address = v); f("#qc-gst", v => d.cust.gstin = v); f("#qc-phone", v => d.cust.phone = v); f("#qc-email", v => d.cust.email = v.trim());
   const dr = box.querySelector("#qdraft"); if (dr) dr.onclick = () => { pullCust(box); downloadQuotation({ ...d, cust: { ...d.cust }, number: "DRAFT", date: todayISO() }); };
   const sg = box.querySelector("#qsend"); if (sg) sg.onclick = () => sendQuotationGmail(box);
+  const qm = box.querySelector("#qmail"); if (qm) qm.onclick = () => sendQuotationEmail(box, qm);
   const wa = box.querySelector("#qwa"); if (wa) wa.onclick = () => sendQuotationWhatsApp(box);
   const sv = box.querySelector("#qsave"); if (sv) sv.onclick = () => saveQuotation();
   const cl = box.querySelector("#qclear"); if (cl) cl.onclick = () => { if (!cl.dataset.armed) { cl.dataset.armed = 1; cl.textContent = "Clear all lines?"; return; } UI.qdoc = null; UI.qOpen = false; saveWorkspaceState(200); renderQuoteResults(); };
@@ -10938,7 +10942,7 @@ function pdfSignerName(T) {
   if (own) return own;
   return T.signName && !sameCompanyLine(T.signName, T.companyName) ? T.signName : "";
 }
-function gmailBody(doc) {
+function gmailBody(doc, noSig) {
   const L = doc.lines || [], co = tpl().companyName;
   const parts = L.map(l => {
     const b = lineBreakup(l), o = orderTotals(l), u = l.unit;
@@ -10946,7 +10950,33 @@ function gmailBody(doc) {
     return `${l.product} - delivered at ${l.location}\n  Basic price ${inr(b.basic)} + Transport ${inr(b.transport)} = ${inr(b.rate)} per ${u} + GST ${nf(b.gstPct)}%\n  Rate incl. GST: ${inr(b.rateGst, 2)} per ${u}${o ? `\n  Order ${nf(o.qty, 2)} ${u}: ${inr(o.sub)} + GST ${inr(o.gst)} = ${inr(o.total)} incl. GST` : ""}`;
   });
   const cyc = L[0]?.cycleDate || latestCycle()?.effectiveDate || todayISO();
-  return `Dear ${doc.cust?.name || "Sir/Madam"},\n\nThank you for your enquiry. Please find attached our quotation ${doc.number} dated ${fmtDate(doc.date)}.\n\n${parts.join("\n\n")}\n\nValidity: till ${fmtDate(dayBefore(nextRevision(cycleNow(cyc, doc.date))))}\n\nKindly revert for any clarification.\n\n${S.mySigText || `Regards,\n${co}`}`;
+  return `Dear ${doc.cust?.name || "Sir/Madam"},\n\nThank you for your enquiry. Please find attached our quotation ${doc.number} dated ${fmtDate(doc.date)}.\n\n${parts.join("\n\n")}\n\nValidity: till ${fmtDate(dayBefore(nextRevision(cycleNow(cyc, doc.date))))}\n\nKindly revert for any clarification.${noSig ? "" : `\n\n${S.mySigText || `Regards,\n${co}`}`}`;
+}
+// Email the quotation from the app (Settings -> Email & images): an HTML email with the sender's signature and the
+// company logo, the PDF attached, replies to the sender. Click once to arm, again to send.
+async function sendQuotationEmail(box, btn) {
+  pullCust(box);
+  const d = qdoc();
+  if (!S.canQuote || !d.lines.length) return;
+  if (!(d.cust.name || "").trim()) { toast("Enter the customer name first"); box.querySelector("#qc-name")?.focus(); return; }
+  const to = String(d.cust.email || "").trim();
+  if (!/^[^\s@,;<>()]+@[^\s@,;<>()]+\.[^\s@,;<>()]{2,}$/.test(to)) { toast("Type the customer's email address first"); box.querySelector("#qc-email")?.focus(); return; }
+  if (!btn.dataset.armed) { btn.dataset.armed = "1"; btn.textContent = `📧 Send to ${to}? Click again`; setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = "📧 Email quotation"; } }, 6000); return; }
+  delete btn.dataset.armed; btn.disabled = true; btn.textContent = "Sending…";
+  try {
+    if (S.mySigText === undefined) await loadMySignature();
+    const doc = await saveQuotation({ silent: true });
+    if (!doc) return;
+    const bytes = buildQuotationPdf(doc);
+    let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    const fname = `Quotation_${doc.number.replace(/\//g, "-")}_${(doc.cust?.name || "Customer").replace(/[^\w ]+/g, "").trim().replace(/\s+/g, "_").slice(0, 35)}.pdf`;
+    const res = await apiRequest("/api/mail/quotation", { method: "POST", headers: { "Content-Type": "application/json" }, timeoutMs: 90000,
+      body: JSON.stringify({ toEmail: to, toName: doc.cust?.name || "", subject: `Quotation ${doc.number} - ${doc.productName || ""} - ${tpl().companyName}`.replace(/ -  - /, " - "), bodyText: gmailBody(doc, true), pdfBase64: btoa(bin), fileName: fname }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) toast("⚠️ " + (data.error || "The email was not sent. Please retry."));
+    else toast(`✅ Quotation emailed to ${to} with your signature and the PDF attached`);
+  } catch (e) { toast("⚠️ Could not send: " + (e.message || e)); }
+  finally { btn.disabled = false; btn.textContent = "📧 Email quotation"; }
 }
 async function sendQuotationGmail(box) {
   pullCust(box);

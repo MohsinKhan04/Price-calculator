@@ -1237,4 +1237,27 @@ async function sendTestEmail({ toEmail, toName, companyName, credentials, signat
   return res.outcome === 'sent' ? { ok: true, from: cfg.fromAddress } : { ok: false, error: res.error || 'The email service did not confirm delivery.' };
 }
 
-module.exports = { createCrm, renderEmail, sendAccountEmail, sendLoginNotice, sendTestEmail, nameKey, CUSTOMER_TYPES };
+// The quotation drawer's "Email quotation": the same words as the Gmail draft, sent by the app as a proper HTML email
+// with the person's signature (logo included) and the PDF attached. Replies go to the person who sent it.
+async function sendQuotationMail({ toEmail, toName, subject, bodyText, attachment, credentials, signature, replyTo, fromName, companyName }) {
+  const cfg = emailConfig(credentials);
+  if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Ask the Admin to set it up in Settings → Email & images.' };
+  if (replyTo && isEmail(replyTo)) cfg.replyTo = replyTo;
+  if (fromName) cfg.fromName = oneLine(fromName, 80);
+  const company = oneLine(companyName, 120) || 'Our Company';
+  const paras = String(bodyText || '').replace(/\r/g, '').split(/\n{2,}/).map(s => s.replace(/\s+$/, '')).filter(Boolean);
+  const html = `<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:#ffffff;font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:#1b2414">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="padding:18px 16px;font-size:14px;line-height:1.55">
+${paras.map(p => `<p style="margin:0 0 12px 0">${esc(p).replace(/\n/g, '<br>')}</p>`).join('\n')}
+${signature && signature.html ? `<div style="margin-top:18px">${signature.html}</div>` : `<p style="margin:12px 0 0 0">Regards,<br><b>${esc(company)}</b></p>`}
+</td></tr></table></body></html>`;
+  const text = String(bodyText || '') + '\n\n' + (signature && signature.text ? signature.text : `Regards,\n${company}`);
+  let res;
+  try { res = await deliver(cfg, { toEmail, toName: oneLine(toName, 120), subject: oneLine(subject, 300), html, text, attachment, idempotencyKey: 'QM-' + crypto.randomUUID() }); }
+  catch (e) { return { ok: false, error: 'Unexpected error while sending: ' + String(e.message).slice(0, 200) }; }
+  return res.outcome === 'sent' ? { ok: true, from: cfg.fromAddress } : { ok: false, error: res.error || 'The email service did not confirm delivery. Check the Sent folder before sending again.' };
+}
+
+module.exports = { createCrm, sendQuotationMail, renderEmail, sendAccountEmail, sendLoginNotice, sendTestEmail, nameKey, CUSTOMER_TYPES };

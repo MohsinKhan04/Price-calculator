@@ -1,3 +1,9 @@
+## 4.6.0 — Email the quotation from the app (signature with logo)
+- **Why the sales user's email had no logo:** "Send via Gmail" opens a Gmail draft through a link, and a Gmail link can only carry plain text, so the signature arrived as text and no picture can be included. The app's own emails (test, invites, CRM quotations) are HTML and showed the logo.
+- **New in the quotation drawer: Customer email + 📧 Email quotation.** Saves the quotation and sends it from the app through Settings → Email & images: the same message as the Gmail draft, the sender's signature with the company logo, and the PDF attached. The sender's name is shown as "<name> - <company>" and Reply-To is the sender's own email, so the customer's answer reaches them. Click once to see the address, again to send. Limited to 60 emails per person per hour; view-only accounts are refused.
+- The old button is now **✉️ Gmail draft** (plain text, for anyone who wants to write in Gmail).
+- The WhatsApp number box now has the same style as the other boxes.
+
 ## 4.5.1 — Signature fixes
 - **PDF and email: company name no longer printed twice** above "Authorised Signatory". The PDF prints "For <company>" once, then the signer's own name from their signature (or the template's signatory name only when it is a person, not "For <company>" again), then the designation. The email's closing block skips the same repeat.
 - **Signature editor:** "Show the company logo" works without saving a logo in Logo & brand first (the built-in Goverdhan logo is used, shipped as `brand-logo-default.png`); new **🏢 Fill in company details** button copies company, phone, website and address from the Quotation Template. Logo shown at 140 px so the wide logo is readable.

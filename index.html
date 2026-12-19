@@ -561,6 +561,13 @@
         </a>
       </div>
 
+      <!-- Settings: master data, uploads, users, sync, appearance and brand all live here -->
+      <div class="pt-2 border-t border-slate-200">
+        <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings-group" class="w-full px-3 py-2.5 rounded-xl text-xs font-bold text-slate-800 hover:bg-slate-100 flex items-center justify-between transition-all">
+          <span class="flex items-center gap-2.5"><span class="text-base">⚙️</span><span>Settings</span></span>
+          <span class="flex items-center gap-2"><span class="text-[10px] font-semibold text-slate-400">Master data · Users · Brand</span><span id="settings-chev" class="text-slate-400 transition-transform">▾</span></span>
+        </button>
+        <div id="settings-group" class="space-y-5 pt-3" hidden>
       <!-- 2. Master File & Sidebar Uploads (Admin Controlled) -->
       <div class="space-y-1.5 pt-2 border-t border-slate-200">
         <div class="px-2.5 flex items-center justify-between">
@@ -655,14 +662,17 @@
       </div>
 
       <!-- Customize Logo & Reset (Admin Only) -->
-      <div id="sidebar-brand-section" class="mt-auto pt-3 border-t border-slate-200 space-y-1.5">
+      <div id="sidebar-brand-section" class="pt-3 border-t border-slate-200 space-y-1.5">
         <button id="btn-open-brand-modal" type="button" class="w-full py-2 px-3 rounded-xl border border-slate-200 hover:border-indigo-400 text-xs font-semibold text-slate-700 flex items-center justify-center gap-2 transition-colors">
           <span>🖼️</span><span>Customize Logo &amp; Brand</span>
         </button>
       </div>
 
+        </div>
+      </div>
+
       <!-- Account card: slim, pinned to the bottom of the sidebar (name, role badge, sign-out, admin "View as" selector) -->
-      <div id="sidebar-account-card" class="px-4 pt-3 pb-4 bg-white border-t border-slate-200 space-y-2">
+      <div id="sidebar-account-card" class="mt-auto px-4 pt-3 pb-4 bg-white border-t border-slate-200 space-y-2">
         <div class="flex items-center gap-2">
           <div class="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-sm shrink-0" aria-hidden="true">👤</div>
           <div class="min-w-0 flex-1 leading-tight">
@@ -3270,6 +3280,14 @@ function navigateToTab(targetHash) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
+function setSettingsOpen(open) {
+  const g = document.getElementById("settings-group"), t = document.getElementById("settings-toggle"), c = document.getElementById("settings-chev");
+  if (!g || !t) return;
+  g.hidden = !open; t.setAttribute("aria-expanded", String(open));
+  if (c) c.style.transform = open ? "rotate(180deg)" : "";
+  try { localStorage.setItem("gepl_settings_open", open ? "1" : "0"); } catch (e) {}
+}
+document.addEventListener("click", e => { if (e.target.closest && e.target.closest("#settings-toggle")) setSettingsOpen(document.getElementById("settings-group").hidden); });
 function route() {
   let h = location.hash.slice(1);
   if (LEGACY[h]) h = LEGACY[h];
@@ -3280,6 +3298,7 @@ function route() {
   }
   UI.tab = TABS.includes(h) ? h : "quote";
   if (UI.tab !== "customers") CRM.profileId = null;
+  if (UI.tab.startsWith("master") || ["admin-users", "cloud-sync", "activity-logs"].includes(UI.tab)) setSettingsOpen(true);
   closeMobileSidebar();
   document.querySelectorAll(".sidebar-link").forEach(a => {
     const nav = a.getAttribute("data-nav");
@@ -4851,7 +4870,6 @@ function viewQuote() {
   const unit = prodMap()[q.product]?.unit || "MT";
   const lc = latestCycle();
   const stale = lc ? revisionsSince(lc.effectiveDate) : 0;
-  const pop = popularLocations(10);
   const activeSources = (S.catalog?.sources || []).filter(s => s.active !== false);
 
   V().innerHTML = `
@@ -4875,36 +4893,18 @@ function viewQuote() {
       </div>
     </div>
 
-    <!-- Quick Product & Popular Delivery Town Chips -->
-    <div class="grid grid-cols-1 gap-3" id="qchips">
-      <div class="space-y-1.5" id="qchips-prod">
-        <span class="text-xs font-extrabold uppercase tracking-wider text-indigo-950 flex items-center gap-1.5">
-          <span class="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] inline-flex items-center justify-center">1</span>
-          Quick Select Product
-        </span>
-        <div class="chips" role="group" aria-label="Product">
-          ${prods.map(p => `<button type="button" class="chip" data-prod="${p.id}" aria-pressed="${p.id === q.product}" title="${esc(p.name)}">${liquidIcon(p)}${esc(shortName(p))} <span class="opacity-70 text-[10px]">(${p.unit})</span></button>`).join("")}
-        </div>
-      </div>
-      <div class="space-y-1.5">
-        <span class="text-xs font-extrabold uppercase tracking-wider text-rose-950 flex items-center gap-1.5">
-          <span class="w-5 h-5 rounded-full bg-rose-600 text-white text-[11px] inline-flex items-center justify-center">2</span>
-          Frequent Delivery Towns
-        </span>
-        <div class="chips" aria-label="Frequent delivery towns">
-          ${pop.map(l => `<button type="button" class="chip" data-loc="${esc(l)}" aria-pressed="${norm(l) === norm(q.loc)}">📍 ${esc(l)}</button>`).join("")}
-        </div>
-      </div>
-    </div>
-
     <!-- Six parameter cards: 1 product, 2 town, 3 refinery, 4 quantity + credit, 5 margin, 6 discount -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pt-1">
       <!-- Card 1: Product Dropdown + Customer Name -->
       <div class="input-box-card p-3.5 rounded-2xl bg-gradient-to-b from-indigo-50/70 to-white border border-indigo-200/80 border-t-4 border-t-indigo-600 shadow-xs space-y-2">
         <label class="block text-[11px] font-extrabold text-indigo-950 uppercase tracking-wider" for="q-prod-select">1. Product &amp; Customer</label>
-        <select id="q-prod-select" class="font-bold">
+        <select id="q-prod-select" hidden>
           ${prods.map(p => `<option value="${p.id}" ${p.id === q.product ? "selected" : ""}>${esc(p.name)} (${p.unit})</option>`).join("")}
         </select>
+        <div class="relative">
+          <input type="text" id="q-prod-search" list="prodlist" class="font-bold" autocomplete="off" value="${esc((prods.find(p => p.id === q.product) || {}).name || "")} (${esc(unit)})" placeholder="Type product name, e.g. MTO, LDO, Hexane" aria-label="Search product">
+          <datalist id="prodlist">${prods.map(p => `<option value="${esc(p.name)} (${p.unit})">`).join("")}</datalist>
+        </div>
         <input type="text" id="q-cust" value="${esc(q.customer)}" placeholder="Customer Name (optional)" class="text-xs">
       </div>
 
@@ -5062,6 +5062,20 @@ function viewQuote() {
   crmEnhanceQuoteForm();
 
   $("#q-prod-select")?.addEventListener("change", e => { q.product = e.target.value; reset(); saveWorkspaceState(200); viewQuote(); });
+  const ps = $("#q-prod-search");
+  if (ps) {
+    const label = p => `${p.name} (${p.unit})`;
+    const find = t => {
+      const x = norm(String(t || "").replace(/\(.*?\)/g, " ")); if (!x) return null;
+      const keys = p => [norm(p.name), norm(shortName(p)), norm(p.id)];
+      return prods.find(p => keys(p).includes(x)) || prods.find(p => keys(p).some(k => k.startsWith(x))) || prods.find(p => keys(p).some(k => k.includes(x))) || null;
+    };
+    const apply = p => { if (!p || p.id === q.product) return; q.product = p.id; reset(); saveWorkspaceState(200); viewQuote(); };
+    ps.addEventListener("focus", () => ps.select());
+    ps.addEventListener("input", () => { const hit = prods.find(p => label(p) === ps.value); if (hit) apply(hit); });
+    ps.addEventListener("change", () => { const p = find(ps.value); if (p) apply(p); else { toast("No product matches \"" + ps.value + "\""); ps.value = label(prods.find(x => x.id === q.product) || prods[0]); } ps.value = label(prods.find(x => x.id === q.product) || prods[0]); });
+    ps.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ps.blur(); } });
+  }
   $("#q-spec-ref")?.addEventListener("change", e => {
     q.specificSource = e.target.value;
     q.sel = e.target.value === "ALL" ? null : e.target.value;

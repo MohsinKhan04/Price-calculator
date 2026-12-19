@@ -1,3 +1,8 @@
+## 4.1.0 — Shorter calculator form, Settings group
+- Removed the Quick Select Product chips and the Frequent Delivery Towns chips (the towns list was built from past saved quotes, not real deliveries).
+- Product is now a search box: type part of a name or code (MTO, ldo, hex, furnace) and press Enter or pick from the list.
+- Sidebar: Master File & Uploads, Access & Cloud DB, Multi-PC Sync, Appearance and Customize Logo & Brand are grouped under one collapsible **Settings** item. It opens automatically on those pages.
+
 ## 4.0.5 — Gmail draft reuses one tab
 - Send via Gmail opens the draft in one named Gmail tab; later quotations reuse that tab instead of opening a new one each time.
 

@@ -1564,7 +1564,7 @@ function flushActiveEditorToState() {
       note: E.note || "",
       by: S.currentUser?.id || "",
       savedAt: new Date().toISOString(),
-      prices: (E.rows || []).map(({ old, ...r }) => r)
+      prices: (E.rows || []).map(({ old, oldDate, ...r }) => r)
     };
     if (E.id && E.id !== id) {
       S.cycles = S.cycles.filter(c => c.id !== E.id);
@@ -5862,12 +5862,25 @@ function viewCycles() {
        </tbody></table></div>
      </div>
    </details>`;
-  const buildCycleEditorRows = (basePrices, oldIndex) => {
+  const buildCycleEditorRows = (basePrices, oldIndex, beforeDate) => {
     const rows = [];
     const seenLine = new Map();
-    (basePrices || []).forEach(p => {
+    // the last real price this refinery had for this product in any revision before this one (not only the one just before),
+    // so a line that was blank last time still shows the price it is carried from
+    const earlier = cyclesAsc().filter(c => beforeDate ? String(c.effectiveDate) < String(beforeDate) : true).reverse();
+    const lastReal = (sid, pid) => {
+      for (const c of earlier) { const e = (c.prices || []).find(x => x.sourceId === sid && x.productId === pid && num(x.basic) > 0); if (e) return { v: num(e.basic), d: c.effectiveDate }; }
+      return null;
+    };
+    const oldOf = (sid, pid, fallback) => {
+      if (!oldIndex) return { old: fallback, oldDate: null };
+      const lr = lastReal(sid, pid);
+      return lr ? { old: lr.v, oldDate: lr.d } : { old: null, oldDate: null };
+    };
+    (basePrices || []).forEach(p0 => {
+      const p = num(p0.basic) === 0 ? { ...p0, basic: null } : p0;   // a 0 price is a blank (no price), not a price of ₹0
       const k = p.sourceId + "|" + p.productId + "|" + (p.variant || "");
-      const row = { ...p, old: oldIndex ? num(oldIndex[p.sourceId + "|" + p.productId]?.basic) : num(p.basic) };
+      const row = { ...p, ...oldOf(p.sourceId, p.productId, num(p.basic)) };
       if (seenLine.has(k)) {
         // true duplicate line: keep one, but never lose a price that only the duplicate had
         const keep = seenLine.get(k);
@@ -5881,7 +5894,7 @@ function viewCycles() {
       const sold = Array.isArray(s.products) ? s.products : [];
       sold.forEach(pid => {
         if (!rows.find(r => r.sourceId === s.id && r.productId === pid)) {
-          rows.push({ sourceId: s.id, productId: pid, basic: null, maxDiscount: 0, old: oldIndex ? num(oldIndex[s.id + "|" + pid]?.basic) : null });
+          rows.push({ sourceId: s.id, productId: pid, basic: null, maxDiscount: 0, ...oldOf(s.id, pid, null) });
         }
       });
     });
@@ -5892,14 +5905,14 @@ function viewCycles() {
     const lc = latestCycle(); const pi = priceIndex(lc);
     // A new revision starts on today's cycle date (1st or 16th). If that revision is already saved, it is opened for editing.
     const cur = cycleStartOf(todayISO()), have = S.cycles.find(x => x.effectiveDate === cur);
-    if (have) { UI.editor = { id: have.id, effectiveDate: have.effectiveDate, note: have.note || "", rows: buildCycleEditorRows(have.prices, priceIndex(prevCycleOf(have))) }; viewCycles(); return; }
-    UI.editor = { id: null, effectiveDate: cur, note: "", rows: buildCycleEditorRows(lc?.prices || [], pi) };
+    if (have) { UI.editor = { id: have.id, effectiveDate: have.effectiveDate, note: have.note || "", rows: buildCycleEditorRows(have.prices, priceIndex(prevCycleOf(have)), have.effectiveDate) }; viewCycles(); return; }
+    UI.editor = { id: null, effectiveDate: cur, note: "", rows: buildCycleEditorRows(lc?.prices || [], pi, cur) };
     viewCycles();
   };
   document.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => {
     const c = S.cycles.find(x => x.id === b.dataset.edit);
     const prev = prevCycleOf(c); const pi = priceIndex(prev);
-    UI.editor = { id: c.id, effectiveDate: c.effectiveDate, note: c.note || "", rows: buildCycleEditorRows(c.prices, pi) };
+    UI.editor = { id: c.id, effectiveDate: c.effectiveDate, note: c.note || "", rows: buildCycleEditorRows(c.prices, pi, c.effectiveDate) };
     viewCycles();
   });
   document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
@@ -5942,6 +5955,12 @@ async function importXlsx(file) {
 function renderImport() {
   if (UI.masterPreview) renderMasterPreview();
 }
+/* "Our price" cell of the rate editor: the new price, or (when the line is blank) the earlier price that keeps being used */
+function edOurPrice(r) {
+  if (num(r.basic) > 0) return `<b>${inr(num(r.basic) - (num(r.maxDiscount) || 0))}</b>`;
+  if (r.old != null) return `<span style="color:#b45309;font-weight:700" title="No price in this revision: the calculator keeps using the earlier price">${inr(r.old)}</span><div class="tiny" style="color:#b45309">previous cycle${r.oldDate ? " · " + fmtDate(r.oldDate) : ""}</div>`;
+  return `<span class="tiny">no price</span>`;
+}
 function viewEditor() {
   const E = UI.editor, SM = srcMap(), P = prodMap();
   const F = (UI.edFilter = UI.edFilter || { text: "", missingOnly: false });
@@ -5977,14 +5996,14 @@ function viewEditor() {
     </td></tr>`;
     const body = g.items.map(({ r, i }) => {
       const src = SM[r.sourceId];
-      const d = num(r.basic) != null && r.old != null ? num(r.basic) - r.old : null;
+      const d = num(r.basic) > 0 && r.old != null ? num(r.basic) - r.old : null;
       return `<tr>
       <td style="padding-left:30px"><span class="co" style="--co:${coVar(src?.company || orphanInfo(r.sourceId).company)}">${esc(src?.company || orphanInfo(r.sourceId).company)}</span><b>${esc(srcName(r))}</b>${src ? "" : ' <span class="pill" style="background:#fef3c7;color:#92400e" title="This refinery is no longer in your refinery list, so the calculator cannot use this price. Press Review &amp; merge above to move it to the right refinery, or remove the line.">not in refinery list</span>'}${r.variant ? ` <span class="tiny">${esc(r.variant)}</span>` : ""}</td>
-      <td class="n">${inr(r.old)}</td>
-      <td class="n"><input type="number" step="any" data-i="${i}" data-f="basic" value="${r.basic ?? ""}" placeholder="Enter price" aria-label="Basic price, ${esc(srcName(r))}" style="min-width:120px" ${S.canWrite ? "" : "disabled"}></td>
+      <td class="n">${r.old != null ? `${inr(r.old)}${r.oldDate ? `<div class="tiny">${fmtDate(r.oldDate)}</div>` : ""}` : '<span class="tiny">no earlier price</span>'}</td>
+      <td class="n"><input type="number" step="any" data-i="${i}" data-f="basic" value="${num(r.basic) > 0 ? r.basic : ""}" placeholder="${r.old != null ? "blank = last price" : "Enter price"}" aria-label="Basic price, ${esc(srcName(r))}" style="min-width:120px" ${S.canWrite ? "" : "disabled"}></td>
       <td class="n" id="d${i}">${d == null ? "—" : chgPill(d)}</td>
       <td class="n"><input type="number" step="any" min="0" data-i="${i}" data-f="maxDiscount" value="${r.maxDiscount ?? ""}" placeholder="–" title="Leave empty (–) when the refinery gives no new discount: the last discount is used. Type 0 for no discount." aria-label="Refinery discount, ${esc(srcName(r))}" style="min-width:90px" ${S.canWrite ? "" : "disabled"}></td>
-      <td class="n" id="ourp${i}"><b>${num(r.basic) > 0 ? inr(num(r.basic) - (num(r.maxDiscount) || 0)) : "—"}</b></td>
+      <td class="n" id="ourp${i}">${edOurPrice(r)}</td>
       <td class="n"><button class="btn small danger" data-rm="${i}" aria-label="Remove row" ${S.canWrite ? "" : "disabled"}>✕</button></td></tr>`;
     }).join("");
     return head + body;
@@ -6005,7 +6024,7 @@ function viewEditor() {
      <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;padding-bottom:8px;cursor:pointer"><input type="checkbox" id="e-missing" ${F.missingOnly ? "checked" : ""}> Show only lines without a price</label>
      <div class="tiny" style="padding-bottom:9px;margin-left:auto"><b>${pricedLines}</b> of <b>${totalLines}</b> lines priced · ${groups.length} product${groups.length === 1 ? "" : "s"} shown</div>
    </div></div>
-   <div class="tw tbl-edit" data-live><table><thead><tr><th>Refinery</th><th class="n">Previous basic</th><th class="n">New basic (₹)</th><th class="n">Change</th><th class="n">Refinery discount (₹)</th><th class="n">Our price (₹)</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
+   <div class="tw tbl-edit" data-live><table><thead><tr><th>Refinery</th><th class="n">Last price</th><th class="n">New basic (₹)</th><th class="n">Change</th><th class="n">Refinery discount (₹)</th><th class="n">Our price (₹)</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
    <div class="panel pad" style="margin-top:12px"><div class="toolbar" style="margin:0"><h3 style="flex:1 1 100%">Add a refinery–product line</h3>
      <div class="field"><label class="lbl" for="a-src">Refinery</label><select id="a-src">${S.catalog.sources.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select></div>
      <div class="field"><label class="lbl" for="a-prod">Product</label><select id="a-prod">${S.catalog.products.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></div>
@@ -6013,7 +6032,7 @@ function viewEditor() {
   const autoSaveCycle = (delay = 300) => {
     if (!S.canWrite || !/^\d{4}-\d\d-\d\d$/.test(E.effectiveDate || "")) return;
     const id = E.effectiveDate;
-    const doc = { id, effectiveDate: id, note: E.note || "", by: S.currentUser?.id || "", savedAt: new Date().toISOString(), prices: E.rows.map(({ old, ...r }) => r) };
+    const doc = { id, effectiveDate: id, note: E.note || "", by: S.currentUser?.id || "", savedAt: new Date().toISOString(), prices: E.rows.map(({ old, oldDate, ...r }) => r) };
     if (E.id && E.id !== id) {
       delDoc("cycles/" + E.id);
     }
@@ -6022,8 +6041,8 @@ function viewEditor() {
   };
   document.querySelectorAll("[data-i]").forEach(inp => inp.addEventListener("input", e => {
     const r = E.rows[+inp.dataset.i]; r[inp.dataset.f] = num(e.target.value);
-    if (inp.dataset.f === "basic") { const d = r.basic != null && r.old != null ? r.basic - r.old : null; $("#d" + inp.dataset.i).innerHTML = d == null ? "—" : chgPill(d); }
-    const op = $("#ourp" + inp.dataset.i); if (op) op.innerHTML = `<b>${num(r.basic) > 0 ? inr(num(r.basic) - (num(r.maxDiscount) || 0)) : "—"}</b>`;
+    if (inp.dataset.f === "basic") { if (num(r.basic) === 0) r.basic = null; const d = num(r.basic) > 0 && r.old != null ? r.basic - r.old : null; $("#d" + inp.dataset.i).innerHTML = d == null ? "—" : chgPill(d); }
+    const op = $("#ourp" + inp.dataset.i); if (op) op.innerHTML = edOurPrice(r);
     autoSaveCycle(350);
   }));
   document.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { E.rows.splice(+b.dataset.rm, 1); autoSaveCycle(0); viewEditor(); });
@@ -6052,7 +6071,7 @@ function viewEditor() {
     if (!/^\d{4}-\d\d-\d\d$/.test(E.effectiveDate)) { toast("Enter the effective date"); return; }
     const id = E.effectiveDate; const clash = S.cycles.find(c => c.id === id);
     if (clash && E.id !== id && !$("#esave").dataset.armed) { $("#esave").dataset.armed = 1; $("#esave").textContent = "Replace existing " + fmtDate(id) + "?"; return; }
-    const doc = { effectiveDate: id, note: E.note, by: (await myId()) || "", savedAt: new Date().toISOString(), prices: E.rows.map(({ old, ...r }) => r) };
+    const doc = { effectiveDate: id, note: E.note, by: (await myId()) || "", savedAt: new Date().toISOString(), prices: E.rows.map(({ old, oldDate, ...r }) => r) };
     try {
       inflight++; setSync();
       await S.db.doc("cycles/" + id).set(doc);

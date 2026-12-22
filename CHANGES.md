@@ -1,3 +1,9 @@
+## 4.8.1 (v13) — rate editor shows the price that is carried forward
+
+- In the rate editor, a line with no price in this revision showed "0" as if the price were ₹0, and its change showed a fall (for example −₹87,000). A 0 is now treated as blank: the box is empty ("blank = last price") and "Our price" shows the earlier price in amber with "previous cycle · date", which is the price the calculator keeps using.
+- "Last price" (was "Previous basic") now looks back through every earlier revision, not only the one just before, and shows its date. A line that never had a price says "no earlier price".
+- Why a refinery such as NAYARA (Vadinar) appears in the editor but not in the price view: the editor lists every product a refinery is set up to sell, so it can be filled in. The price view and calculator only list refineries that have (or had) a real price.
+
 ## 4.8.0 (v12) — cleaner top bar, previous-cycle prices, price history download
 
 - The "Effective from" chip in the top bar and the calculator's "Refinery Revision" box showed the same thing. They are now one control in the calculator: "Prices effective from [date (current)]" with the next revision date beside it.

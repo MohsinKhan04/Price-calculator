@@ -1,3 +1,7 @@
+## 4.8.2 (v14) — price history Excel layout
+
+- The price history download is now one sheet: one row per product + refinery (Product, Refinery, Unit), then for every cycle, newest first, three columns under its date: Refinery rate, Discount, Our rate. Blank = no price in that list. Header rows and the first three columns stay in place when scrolling.
+
 ## 4.8.1 (v13) — rate editor shows the price that is carried forward
 
 - In the rate editor, a line with no price in this revision showed "0" as if the price were ₹0, and its change showed a fall (for example −₹87,000). A 0 is now treated as blank: the box is empty ("blank = last price") and "Our price" shows the earlier price in amber with "previous cycle · date", which is the price the calculator keeps using.

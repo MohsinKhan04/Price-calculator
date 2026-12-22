@@ -11331,7 +11331,7 @@ async function downloadRatesExcel() {
 }
 
 /* Price history: every price list saved in the desk (each cycle is kept in the database), as one Excel file.
-   Sheet 1 has one row per price per cycle; sheet 2 has one row per product + refinery with a column per cycle. */
+   One row per product + refinery; for every cycle (newest first) three columns: refinery rate, discount, our rate. */
 async function downloadPriceHistoryExcel() {
   if (!window.XLSX) { toast("Spreadsheet library didn't load. Please reload."); return; }
   const P = prodMap(), SM = srcMap();
@@ -11341,25 +11341,31 @@ async function downloadPriceHistoryExcel() {
   const sName = id => SM[id]?.name || aliasOwner(S.catalog?.sources, id)?.name || id;
   const unitOf = id => P[id]?.unit || aliasOwner(S.catalog?.products, id)?.unit || "";
   const today = todayISO();
-  const long = [];
-  [...cyc].reverse().forEach(c => (c.prices || []).filter(e => num(e.basic) > 0).forEach(e => {
-    const b = num(e.basic), d = num(e.maxDiscount);
-    long.push([fmtDate(c.effectiveDate), fmtDate(dayBefore(nextRevision(c.effectiveDate))), pName(e.productId), unitOf(e.productId), sName(e.sourceId), b, d == null ? "–" : d, b - (d || 0), c.effectiveDate > today ? "future list" : ""]);
-  }));
-  const aoa1 = [[`Price history - ${cyc.length} price lists, ${fmtDate(cyc[0].effectiveDate)} to ${fmtDate(cyc[cyc.length - 1].effectiveDate)}`], ["Before GST, Indian Rupees. Our price = basic - refinery discount. Newest list first."], [],
-    ["Effective from", "Valid till", "Product", "Unit", "Refinery", "Basic price", "Refinery discount", "Our price", "Note"], ...long];
+  const cols = [...cyc].reverse();                                   // newest cycle first
   const keys = new Map();
-  cyc.forEach(c => (c.prices || []).filter(e => num(e.basic) > 0).forEach(e => { const k = pName(e.productId) + "|" + sName(e.sourceId); if (!keys.has(k)) keys.set(k, { p: pName(e.productId), u: unitOf(e.productId), s: sName(e.sourceId), v: {} }); keys.get(k).v[c.id] = num(e.basic); }));
-  const wide = [...keys.values()].sort((a, b) => a.p.localeCompare(b.p) || a.s.localeCompare(b.s)).map(r => [r.p, r.u, r.s, ...cyc.map(c => r.v[c.id] ?? "")]);
-  const aoa2 = [["Basic price by cycle (blank = no price in that list)"], [], ["Product", "Unit", "Refinery", ...cyc.map(c => fmtDate(c.effectiveDate))], ...wide];
+  cols.forEach(c => (c.prices || []).filter(e => num(e.basic) > 0).forEach(e => {
+    const k = pName(e.productId) + "|" + sName(e.sourceId);
+    if (!keys.has(k)) keys.set(k, { p: pName(e.productId), u: unitOf(e.productId), s: sName(e.sourceId), v: {} });
+    const b = num(e.basic), d = num(e.maxDiscount);
+    keys.get(k).v[c.id] = [b, d == null ? "–" : d, b - (d || 0)];
+  }));
+  const rows = [...keys.values()].sort((a, b) => a.p.localeCompare(b.p) || a.s.localeCompare(b.s))
+    .map(r => [r.p, r.s, r.u, ...cols.flatMap(c => r.v[c.id] || ["", "", ""])]);
+  const aoa = [
+    [`Price history - ${cyc.length} price lists, ${fmtDate(cyc[0].effectiveDate)} to ${fmtDate(cyc[cyc.length - 1].effectiveDate)}. Before GST, Indian Rupees. Our rate = refinery rate - discount. Blank = no price in that list.`],
+    ["Product", "Refinery", "Unit", ...cols.flatMap(c => [fmtDate(c.effectiveDate) + (c.effectiveDate > today ? " (future)" : ""), "", ""])],
+    ["", "", "", ...cols.flatMap(() => ["Refinery rate", "Discount", "Our rate"])],
+    ...rows
+  ];
   const wb = XLSX.utils.book_new();
-  const ws1 = XLSX.utils.aoa_to_sheet(aoa1);
-  ws1["!cols"] = [{ wch: 13 }, { wch: 13 }, { wch: 26 }, { wch: 6 }, { wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 12 }, { wch: 12 }];
-  ws1["!autofilter"] = { ref: `A4:I${aoa1.length}` };
-  XLSX.utils.book_append_sheet(wb, ws1, "All prices");
-  const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
-  ws2["!cols"] = [{ wch: 26 }, { wch: 6 }, { wch: 28 }, ...cyc.map(() => ({ wch: 13 }))];
-  XLSX.utils.book_append_sheet(wb, ws2, "By cycle");
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws["!merges"] = [{ s: { r: 1, c: 0 }, e: { r: 2, c: 0 } }, { s: { r: 1, c: 1 }, e: { r: 2, c: 1 } }, { s: { r: 1, c: 2 }, e: { r: 2, c: 2 } },
+    ...cols.map((c, i) => ({ s: { r: 1, c: 3 + i * 3 }, e: { r: 1, c: 5 + i * 3 } }))];
+  ws["!cols"] = [{ wch: 24 }, { wch: 26 }, { wch: 6 }, ...cols.flatMap(() => [{ wch: 13 }, { wch: 10 }, { wch: 12 }])];
+  ws["!freeze"] = { xSplit: 3, ySplit: 3 };
+  ws["!views"] = [{ state: "frozen", xSplit: 3, ySplit: 3 }];
+  ws["!autofilter"] = { ref: `A3:${XLSX.utils.encode_col(2 + cols.length * 3)}${aoa.length}` };
+  XLSX.utils.book_append_sheet(wb, ws, "Price history");
   const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" });
   await triggerBlobDownload(`Price_History_${today}.xlsx`, new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
   toast(`Price history downloaded: ${cyc.length} price lists`);

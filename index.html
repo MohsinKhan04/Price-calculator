@@ -473,25 +473,15 @@
             <span class="hidden sm:inline">Home</span>
           </button>
 
-          <div id="cyclechip" class="hidden xl:flex items-center gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
-            Loading price cycles…
-          </div>
-
-          <!-- Gmail User Account / Sign-In Badge -->
+          <!-- Signed-in user -->
           <div class="flex items-center gap-1.5 sm:gap-2 bg-slate-50 border border-slate-200 px-2 sm:px-2.5 py-1.5 rounded-xl">
-            <div class="w-6 h-6 rounded-full bg-white border border-slate-200 text-slate-900 font-extrabold text-[11px] flex items-center justify-center shrink-0" title="Google Account">
-              <span class="text-indigo-600 font-bold">G</span>
-            </div>
             <div class="text-left leading-tight max-w-[130px] sm:max-w-[200px] truncate">
-              <div id="header-user-name" class="text-xs font-bold text-slate-900 truncate">Sign in with Gmail</div>
+              <div id="header-user-name" class="text-xs font-bold text-slate-900 truncate"></div>
               <div class="flex items-center gap-1">
                 <span id="header-role-badge" class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold uppercase bg-amber-400 text-slate-950">ADMIN</span>
                 <span id="header-user-email" class="text-[10px] text-slate-500 truncate hidden xs:inline">admin@goverdhanenergy.com</span>
               </div>
             </div>
-            <button id="btn-open-auth-modal" type="button" class="px-2 sm:px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold transition-colors flex items-center gap-1" title="Sign In with your Gmail or Switch Account">
-              <span id="btn-auth-label">Gmail Sign In</span>
-            </button>
           </div>
         </div>
       </div>
@@ -2981,14 +2971,14 @@ function staleOf(fp, usedCustomBasic, discOverridden) {
 function staleLines(st, basic) {
   if (!st) return [];
   const out = [];
-  if (st.basicOld) out.push(`No new price in the ${fmtDate(st.newestDate)} revision. Using ${inr(basic)} from ${fmtDate(st.basicDate)}${st.days != null ? ` (${st.days} days old)` : ""}.`);
+  if (st.basicOld) out.push(`Previous cycle price: there is no price for this product in the current ${fmtDate(st.newestDate)} cycle, so ${inr(basic)} from the ${fmtDate(st.basicDate)} cycle is shown${st.days != null ? ` (${st.days} days old)` : ""}.`);
   if (st.discDash) out.push(st.discCarried ? `Discount shows “–” in the ${fmtDate(st.basicDate)} prices. Using the last discount, ${inr(st.discValue)}, from ${fmtDate(st.discDate)}.` : `Discount shows “–” in the ${fmtDate(st.basicDate)} prices and no earlier discount was found, so none is applied.`);
   return out;
 }
 function staleShort(st) {
   if (!st) return "";
   const p = [];
-  if (st.basicOld) p.push(`old price from ${fmtDate(st.basicDate)}`);
+  if (st.basicOld) p.push(`previous cycle price (${fmtDate(st.basicDate)})`);
   if (st.discDash) p.push(st.discCarried ? `discount from ${fmtDate(st.discDate)}` : "no discount found");
   return p.join(" · ");
 }
@@ -3014,8 +3004,28 @@ function effectivePriceRows() {
   return out;
 }
 
-function findLatestPriceEntryForSource(s, prodId, preferredCycle) {
+/* Same product by its main word ("Hexane" in "Industrial Hexane (HEX)", "HEXANE FOOD GRADE"): used only when no refinery
+   has a price under the product itself, so a rate saved under another spelling of the product is still found. */
+function productMainWord(prodId) {
+  const pr = prodMap()[prodId];
+  const words = String(pr?.name || prodId).replace(/\(.*?\)/g, " ").split(/\s+/).map(key).filter(w => w.length >= 4 && !/^(INDUSTRIAL|GRADE|FOOD|BULK|PACKED|SOLVENT|BASE|LIGHT|HEAVY|HIGH|SPEED|MIX|MIXED)$/.test(w));
+  return words.sort((a, b) => b.length - a.length)[0] || "";
+}
+function productLooksLike(pid, prodId) {
+  if (doesProductMatch(pid, prodId)) return true;
+  const w = productMainWord(prodId);
+  if (!w) return false;
+  const P = prodMap();
+  const other = [P[pid]?.name, aliasOwner(S.catalog?.products, pid)?.name, pid].find(n => n && key(n).includes(w));
+  if (!other) return false;
+  // what is left after the main word and generic words must not name another grade (VG-10 is not VG-30)
+  const rest = n => String(n || "").toUpperCase().split(/[^A-Z0-9]+/).filter(t => t.length >= 2 && !t.includes(w) && !/^(INDUSTRIAL|GRADE|FOOD|BULK|PACKED|KL|MT|LTR|NO|THE)$/.test(t));
+  const own = new Set(rest(P[prodId]?.name || prodId));
+  return rest(other).every(t => own.has(t));
+}
+function findLatestPriceEntryForSource(s, prodId, preferredCycle, loose) {
   const SM = srcMap(), P = prodMap();
+  const doesProductMatch = loose ? productLooksLike : window.doesProductMatch;
   const orderedCycles = preferredCycle
     ? [preferredCycle, ...cyclesInUse().reverse().filter(c => c.id !== preferredCycle.id)]
     : cyclesInUse().reverse();
@@ -3084,9 +3094,12 @@ function computeQuote(q) {
   }
 
   const rows = [], noprice = [];
+  // nobody has a price under this product: look for one saved under another spelling of it
+  const looseOk = !(S.catalog?.sources || []).some(s => s.active !== false && findLatestPriceEntryForSource(s, q.product, cyc).entry);
   for (const s of S.catalog?.sources || []) {
     if (s.active === false) continue;
-    const foundPrice = findLatestPriceEntryForSource(s, q.product, cyc);
+    let foundPrice = findLatestPriceEntryForSource(s, q.product, cyc);
+    if (!foundPrice.entry && looseOk) { foundPrice = findLatestPriceEntryForSource(s, q.product, cyc, true); if (foundPrice.entry) foundPrice.byName = true; }
     const p = foundPrice.entry || { sourceId: s.id, productId: q.product, basic: null, maxDiscount: 0 };
     const mb = num(q.manualBasic[s.id]);
     const basic = mb > 0 ? mb : num(p.basic);
@@ -4985,10 +4998,11 @@ function viewQuote() {
         <p class="text-xs text-slate-500 mt-0.5">Pick product and delivery town, auto-rank cheapest landed refinery or lock a specific refinery, and build customer PDF quotations.</p>
       </div>
       <div class="flex items-center gap-2">
-        <label class="text-xs font-semibold text-slate-500" for="q-cyc">Refinery Revision:</label>
+        <label class="text-xs font-semibold text-slate-500" for="q-cyc">Prices effective from</label>
         <select id="q-cyc" class="text-xs font-bold bg-slate-100 text-slate-800 border border-slate-300 rounded-xl px-3 py-1.5" style="width:auto">
-          ${cyclesInUse().reverse().map((c, i) => `<option value="${c.id}" ${(q.cycleId || latestCycle()?.id) === c.id ? "selected" : ""}>${fmtDate(c.effectiveDate)}${i === 0 ? " (Latest)" : ""}</option>`).join("")}
+          ${cyclesInUse().reverse().map((c, i) => `<option value="${c.id}" ${(q.cycleId || latestCycle()?.id) === c.id ? "selected" : ""}>${fmtDate(i === 0 ? cycleNow(c.effectiveDate) : c.effectiveDate)}${i === 0 ? (cycleNow(c.effectiveDate) !== c.effectiveDate ? ` (current, ${fmtDate(c.effectiveDate)} list)` : " (current)") : ""}</option>`).join("")}
         </select>
+        ${latestCycle() ? `<span class="text-xs text-slate-500 whitespace-nowrap">next revision ${fmtDate(nextRevision(cycleNow(latestCycle().effectiveDate)))}</span>` : ""}
       </div>
     </div>
 
@@ -5189,9 +5203,7 @@ function viewQuote() {
 /* Admin only: every saved rate that looks like this product, revision by revision, and why the calculator did not use it. */
 function priceDiagnosisHtml(prodId) {
   const P = prodMap(), SM = srcMap(), pr = P[prodId], t = todayISO();
-  const words = String(pr?.name || prodId).replace(/\(.*?\)/g, " ").split(/\s+/).map(key).filter(w => w.length >= 3 && !/^(INDUSTRIAL|GRADE|FOOD|BULK|PACKED|SOLVENT|OIL)$/.test(w));
-  const word = words.sort((a, b) => b.length - a.length)[0] || key(prodId);
-  const looksLike = pid => doesProductMatch(pid, prodId) || (word.length >= 3 && (key(pid).includes(word) || key(P[pid]?.name).includes(word)));
+  const looksLike = pid => productLooksLike(pid, prodId);
   const live = new Set(cyclesInUse().map(c => c.id));
   const rows = [];
   [...(S.cycles || [])].sort((a, b) => String(b.effectiveDate).localeCompare(String(a.effectiveDate))).forEach(c => {
@@ -5204,7 +5216,7 @@ function priceDiagnosisHtml(prodId) {
       else if (!live.has(c.id)) why = "revision starts " + fmtDate(c.effectiveDate) + " (future)";
       else if (!src) why = "refinery id “" + e.sourceId + "” is not in the refinery list";
       else if (src.active === false) why = "refinery is switched off";
-      else if (!doesProductMatch(e.productId, prodId)) why = "saved under a different product: " + (P[e.productId]?.name || e.productId);
+      else if (!doesProductMatch(e.productId, prodId)) why = "used by name (saved as " + (P[e.productId]?.name || e.productId) + ")";
       else why = "usable ✓";
       rows.push(`<tr><td>${esc(fmtDate(c.effectiveDate))}</td><td>${esc(src ? src.name : e.sourceId)}</td><td>${esc(pname)} <span class="tiny">[${esc(e.productId)}]</span></td><td class="n">${num(e.basic) > 0 ? inr(num(e.basic)) : "–"}</td><td>${esc(why)}</td></tr>`);
     });
@@ -5212,8 +5224,10 @@ function priceDiagnosisHtml(prodId) {
   const body = rows.length
     ? `<div class="tw"><table><thead><tr><th>Revision</th><th>Refinery</th><th>Product as saved</th><th class="n">Basic</th><th>Used?</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`
     : `<p class="tiny">No saved rate in any of the ${(S.cycles || []).length} revisions looks like ${esc(pr?.name || prodId)} [${esc(prodId)}].</p>`;
-  return `<details class="tiny" style="margin-top:6px"><summary style="cursor:pointer"><b>🔍 Why no price? (admin only)</b></summary>
-    <p class="tiny" style="margin:6px 0">Product id: <b>${esc(prodId)}</b> · revisions saved: ${(S.cycles || []).length} · in use today: ${live.size}</p>${body}</details>`;
+  const priced = [...new Set(cyclesInUse().flatMap(c => (c.prices || []).filter(e => num(e.basic) > 0).map(e => P[e.productId]?.name || e.productId)))].sort();
+  return `<details class="tiny" open style="margin-top:6px"><summary style="cursor:pointer"><b>🔍 Why no price? (admin only)</b></summary>
+    <p class="tiny" style="margin:6px 0">Product id: <b>${esc(prodId)}</b> · revisions saved: ${(S.cycles || []).length} (${(S.cycles || []).map(c => fmtDate(c.effectiveDate)).join(", ")}) · in use today: ${live.size}</p>${body}
+    <p class="tiny" style="margin:6px 0">Products that do have a price saved: ${priced.map(esc).join(", ") || "none"}. If ${esc(pr?.name || prodId)} is in this list under another name, its rates were saved as a different product: merge the two in the product list.</p></details>`;
 }
 
 function renderQuoteResults() {
@@ -5733,7 +5747,7 @@ function viewTrends() {
    <h2>Price History &amp; Fortnightly Trends</h2><p class="sub">Basic prices (before GST and discount) across every fortnightly revision saved in the desk.</p>
    <div class="stack">
     <section class="panel pad stack" style="gap:12px">
-      <div class="toolbar" style="margin:0"><div class="field"><label class="lbl" for="h-prod">Product</label><select id="h-prod">${prodIds.map(id => `<option value="${id}" ${id === h.product ? "selected" : ""}>${esc(P[id]?.name || id)}</option>`).join("")}</select></div><span class="tiny">₹ per ${unit} · ${cyc.length} cycles</span></div>
+      <div class="toolbar" style="margin:0"><div class="field"><label class="lbl" for="h-prod">Product</label><select id="h-prod">${prodIds.map(id => `<option value="${id}" ${id === h.product ? "selected" : ""}>${esc(P[id]?.name || id)}</option>`).join("")}</select></div><span class="tiny">₹ per ${unit} · ${cyc.length} cycles</span><button class="btn small" id="dl-hist-xlsx" type="button" title="Every saved price list, one row per price, as Excel" style="margin-left:auto">⬇ Price history (all cycles)</button></div>
       ${lineChart(series, cyc)}
       <div class="tw"><table><thead><tr><th>Refinery</th>${cyc.map(c => `<th class="n">${fmtDate(c.effectiveDate)}</th>`).join("")}<th class="n">Last change</th></tr></thead><tbody>${tbl}</tbody></table></div>
     </section>
@@ -5745,6 +5759,7 @@ function viewTrends() {
       ${cmp.map(x => `<tr class="chg-row"><td><b>${esc(x.prod?.name || x.p.productId)}</b></td><td>${esc(x.src?.name || orphanInfo(x.p.sourceId).name)}${x.p.variant ? ` <span class="tiny">${esc(x.p.variant)}</span>` : ""}</td><td class="n">${inr(x.av)}</td><td class="n">${inr(x.bv)}</td><td class="n">${x.d == null ? (x.bv == null ? '<span class="pill flat">withdrawn</span>' : '<span class="pill info">new</span>') : chgPill(x.d)}</td><td class="n ${x.d > 0 ? "d-up" : x.d < 0 ? "d-down" : ""}">${x.pct == null ? "—" : (x.pct > 0 ? "+" : "") + nf(x.pct, 1) + "%"}</td><td class="n">${nf(x.db)}${x.da != null && x.db != null && x.da !== x.db ? `<div class="tiny">was ${nf(x.da)}</div>` : ""}</td><td class="n">${x.bv == null ? "—" : `<b>${inr(x.bv - (x.db || 0))}</b>`}${x.av != null && x.bv != null && (x.av - (x.da || 0)) !== (x.bv - (x.db || 0)) ? `<div class="tiny">was ${inr(x.av - (x.da || 0))}</div>` : ""}</td></tr>`).join("")}
       </tbody></table></div>
     </section></div>`;
+  $("#dl-hist-xlsx")?.addEventListener("click", () => downloadPriceHistoryExcel());
   $("#h-prod").onchange = e => { h.product = e.target.value; viewTrends(); };
   $("#h-a").onchange = e => { h.a = e.target.value; viewTrends(); };
   $("#h-b").onchange = e => { h.b = e.target.value; viewTrends(); };
@@ -5821,6 +5836,7 @@ function viewCycles() {
          <span class="tiny">${curRows.length} prices · our price = basic − refinery discount (before GST)</span>
          <button class="btn small" id="dl-rates-xlsx" type="button" title="Download the refinery rates as an Excel file">⬇ Excel</button>
          <button class="btn small" id="dl-rates-pdf" type="button" title="Download the refinery rates as a PDF">⬇ PDF</button>
+         <button class="btn small" id="dl-hist-xlsx2" type="button" title="Every saved price list (all cycles) as Excel">⬇ Price history</button>
        </div></div>
      ${carriedN ? `<div id="cur-stale" style="margin:0 0 10px;padding:9px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;color:#78350f;font-size:12.5px"><b>⚠ ${carriedN} price${carriedN === 1 ? " has" : "s have"} no new price in the ${fmtDate(lc0.effectiveDate)} revision.</b> The last price is used for ${carriedN === 1 ? "it" : "them"} (marked ⚠ below with its date). Check with the refinery before you quote.</div>` : ""}
      <div class="tw" style="max-height:440px;overflow:auto"><table>
@@ -5903,6 +5919,7 @@ function viewCycles() {
   };
   $("#dl-rates-xlsx")?.addEventListener("click", () => downloadRatesExcel());
   $("#dl-rates-pdf")?.addEventListener("click", () => downloadRatesPdf());
+  $("#dl-hist-xlsx2")?.addEventListener("click", () => downloadPriceHistoryExcel());
   $("#xl").onchange = e => { if (e.target.files?.[0]) uploadMaster(e.target.files[0], "rates"); e.target.value = ""; };
   const dz = $("#rates-drop");
   if (dz && S.canWrite) {
@@ -11292,6 +11309,41 @@ async function downloadRatesExcel() {
   const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" });
   await triggerBlobDownload(`Refinery_Rates_${X.cycleDate || todayISO()}.xlsx`, new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
   toast(oldN ? `Refinery rates downloaded as Excel (${oldN} old rate${oldN === 1 ? "" : "s"} marked)` : "Refinery rates downloaded as Excel!");
+}
+
+/* Price history: every price list saved in the desk (each cycle is kept in the database), as one Excel file.
+   Sheet 1 has one row per price per cycle; sheet 2 has one row per product + refinery with a column per cycle. */
+async function downloadPriceHistoryExcel() {
+  if (!window.XLSX) { toast("Spreadsheet library didn't load. Please reload."); return; }
+  const P = prodMap(), SM = srcMap();
+  const cyc = cyclesAsc().filter(c => (c.prices || []).some(e => num(e.basic) > 0));
+  if (!cyc.length) { toast("No price lists saved yet."); return; }
+  const pName = id => P[id]?.name || aliasOwner(S.catalog?.products, id)?.name || id;
+  const sName = id => SM[id]?.name || aliasOwner(S.catalog?.sources, id)?.name || id;
+  const unitOf = id => P[id]?.unit || aliasOwner(S.catalog?.products, id)?.unit || "";
+  const today = todayISO();
+  const long = [];
+  [...cyc].reverse().forEach(c => (c.prices || []).filter(e => num(e.basic) > 0).forEach(e => {
+    const b = num(e.basic), d = num(e.maxDiscount);
+    long.push([fmtDate(c.effectiveDate), fmtDate(dayBefore(nextRevision(c.effectiveDate))), pName(e.productId), unitOf(e.productId), sName(e.sourceId), b, d == null ? "–" : d, b - (d || 0), c.effectiveDate > today ? "future list" : ""]);
+  }));
+  const aoa1 = [[`Price history - ${cyc.length} price lists, ${fmtDate(cyc[0].effectiveDate)} to ${fmtDate(cyc[cyc.length - 1].effectiveDate)}`], ["Before GST, Indian Rupees. Our price = basic - refinery discount. Newest list first."], [],
+    ["Effective from", "Valid till", "Product", "Unit", "Refinery", "Basic price", "Refinery discount", "Our price", "Note"], ...long];
+  const keys = new Map();
+  cyc.forEach(c => (c.prices || []).filter(e => num(e.basic) > 0).forEach(e => { const k = pName(e.productId) + "|" + sName(e.sourceId); if (!keys.has(k)) keys.set(k, { p: pName(e.productId), u: unitOf(e.productId), s: sName(e.sourceId), v: {} }); keys.get(k).v[c.id] = num(e.basic); }));
+  const wide = [...keys.values()].sort((a, b) => a.p.localeCompare(b.p) || a.s.localeCompare(b.s)).map(r => [r.p, r.u, r.s, ...cyc.map(c => r.v[c.id] ?? "")]);
+  const aoa2 = [["Basic price by cycle (blank = no price in that list)"], [], ["Product", "Unit", "Refinery", ...cyc.map(c => fmtDate(c.effectiveDate))], ...wide];
+  const wb = XLSX.utils.book_new();
+  const ws1 = XLSX.utils.aoa_to_sheet(aoa1);
+  ws1["!cols"] = [{ wch: 13 }, { wch: 13 }, { wch: 26 }, { wch: 6 }, { wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 12 }, { wch: 12 }];
+  ws1["!autofilter"] = { ref: `A4:I${aoa1.length}` };
+  XLSX.utils.book_append_sheet(wb, ws1, "All prices");
+  const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
+  ws2["!cols"] = [{ wch: 26 }, { wch: 6 }, { wch: 28 }, ...cyc.map(() => ({ wch: 13 }))];
+  XLSX.utils.book_append_sheet(wb, ws2, "By cycle");
+  const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  await triggerBlobDownload(`Price_History_${today}.xlsx`, new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  toast(`Price history downloaded: ${cyc.length} price lists`);
 }
 
 async function downloadRatesPdf() {

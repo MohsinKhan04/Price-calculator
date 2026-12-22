@@ -1,3 +1,12 @@
+## 4.8.0 (v12) — cleaner top bar, previous-cycle prices, price history download
+
+- The "Effective from" chip in the top bar and the calculator's "Refinery Revision" box showed the same thing. They are now one control in the calculator: "Prices effective from [date (current)]" with the next revision date beside it.
+- Removed the "Gmail Sign In" button and the Google "G" icon from the top bar. The signed-in name and role stay.
+- A product with no price in the current cycle shows the price from the previous cycle, labelled: "Previous cycle price: there is no price for this product in the current … cycle, so ₹… from the … cycle is shown".
+- When no refinery has a price under the product itself, a rate saved under another spelling of the same product (for example "HEXANE FOOD GRADE" for Hexane) is used. A different grade is never borrowed (VG-10 does not take VG-30's price).
+- "Why no price?" (admin only) now opens by itself, lists every saved revision, and lists the products that do have a price.
+- New "⬇ Price history" Excel download (Refinery Rates page and Price History page): every saved price list, one row per price per cycle, plus a sheet with a column per cycle. Every cycle is already kept in the database, so the history grows by itself.
+
 ## 4.7.2 (v11) — older rates found again
 
 - When two price lists were saved in the same fortnight, a dash in the later one replaced the real price from the earlier one, so that price was lost. Now a dash keeps the earlier price.

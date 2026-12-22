@@ -1,3 +1,8 @@
+## 4.8.3 (v15) — date shown once, on top
+
+- The "Effective from … · Next revision …" chip is back in the top bar, as before.
+- The calculator's own revision box ("Refinery Revision" / "Prices effective from") is removed, so the date is shown only once, on top. The calculator always uses the current revision (an older choice saved earlier is cleared).
+
 ## 4.8.2 (v14) — price history Excel layout
 
 - The price history download is now one sheet: one row per product + refinery (Product, Refinery, Unit), then for every cycle, newest first, three columns under its date: Refinery rate, Discount, Our rate. Blank = no price in that list. Header rows and the first three columns stay in place when scrolling.

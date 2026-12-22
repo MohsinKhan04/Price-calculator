@@ -473,6 +473,10 @@
             <span class="hidden sm:inline">Home</span>
           </button>
 
+          <div id="cyclechip" class="hidden xl:flex items-center gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
+            Loading price cycles…
+          </div>
+
           <!-- Signed-in user -->
           <div class="flex items-center gap-1.5 sm:gap-2 bg-slate-50 border border-slate-200 px-2 sm:px-2.5 py-1.5 rounded-xl">
             <div class="text-left leading-tight max-w-[130px] sm:max-w-[200px] truncate">
@@ -4997,13 +5001,6 @@ function viewQuote() {
         </h2>
         <p class="text-xs text-slate-500 mt-0.5">Pick product and delivery town, auto-rank cheapest landed refinery or lock a specific refinery, and build customer PDF quotations.</p>
       </div>
-      <div class="flex items-center gap-2">
-        <label class="text-xs font-semibold text-slate-500" for="q-cyc">Prices effective from</label>
-        <select id="q-cyc" class="text-xs font-bold bg-slate-100 text-slate-800 border border-slate-300 rounded-xl px-3 py-1.5" style="width:auto">
-          ${cyclesInUse().reverse().map((c, i) => `<option value="${c.id}" ${(q.cycleId || latestCycle()?.id) === c.id ? "selected" : ""}>${fmtDate(i === 0 ? cycleNow(c.effectiveDate) : c.effectiveDate)}${i === 0 ? (cycleNow(c.effectiveDate) !== c.effectiveDate ? ` (current, ${fmtDate(c.effectiveDate)} list)` : " (current)") : ""}</option>`).join("")}
-        </select>
-        ${latestCycle() ? `<span class="text-xs text-slate-500 whitespace-nowrap">next revision ${fmtDate(nextRevision(cycleNow(latestCycle().effectiveDate)))}</span>` : ""}
-      </div>
     </div>
 
     <!-- Six parameter cards: 1 product, 2 town, 3 refinery, 4 quantity + credit, 5 margin, 6 discount -->
@@ -5171,7 +5168,7 @@ function viewQuote() {
     const di = $("#q-days"); if (di) di.value = q.days;
     daysUi(); saveWorkspaceState(350); renderQuoteResults();
   });
-  bind("#q-cyc", "cycleId");
+  if (q.cycleId) { q.cycleId = ""; }   // the revision is the one shown on top (current); an old saved choice must not stick
   crmEnhanceQuoteForm();
 
   $("#q-prod-select")?.addEventListener("change", e => { q.product = e.target.value; reset(); saveWorkspaceState(200); viewQuote(); });

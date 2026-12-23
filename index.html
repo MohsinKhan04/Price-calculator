@@ -4211,6 +4211,12 @@ function ensureSourceInCatalog(C, refName, locName, prodId) {
   const sp = parseSupplyPoint(refName, locName);
   if (!sp.cleanRef) return null;
   const { cleanRef, bkey, city, ckey } = sp;
+  // a town of a refinery that was merged into one entry (NAYARA Vadinar = Jamnagar): that entry, keeping its own name
+  const merged = ckey ? mergedRefineryFor(C, bkey, ckey) : null;
+  if (merged) {
+    if (prodId) { merged.products = Array.isArray(merged.products) ? merged.products : []; if (!merged.products.includes(prodId)) merged.products.push(prodId); }
+    return merged;
+  }
   // The sheet's own wording is kept: the refinery name exactly as the file writes it ("Nayara Energy", "RIL",
   // "Reliance Industries") and the town exactly as its Ex.Locations column gives it ("Raipur,CG", "Vizag", "Bhatinda").
   const exactLoc = String(locName || "").replace(/\s+/g, " ").trim();
@@ -4784,11 +4790,44 @@ function bindAutoMergeNotice(refresh) {
   if (o) o.onclick = () => { UI.autoMerged = null; refresh(); };
 }
 
+/* Refineries that are one and the same plant, listed under two towns in the price sheets. They are kept as ONE refinery:
+   its prices, history and transport rates are merged, and a later price sheet naming either town fills in that one entry. */
+const SAME_REFINERY = [
+  { brand: "nayara", cities: ["Vadinar", "Jamnagar"], name: "NAYARA (Vadinar/Jamnagar)", brandName: "NAYARA", loading: "Vadinar" }
+];
+function mergedRefineryFor(C, bkey, ckey) {
+  return (C.sources || []).find(x => Array.isArray(x.mergedCities) && brandKeyOf(srcBrandOf(x)) === bkey && x.mergedCities.includes(ckey)) || null;
+}
+function mergeSameRefineries() {
+  let changed = false;
+  for (const g of SAME_REFINERY) {
+    const keys = g.cities.map(canonCityKey);
+    const cityKeyOf = x => canonCityKey(srcCityOf(x).cities[0] || x.loading || "");
+    const list = (S.catalog.sources || []).filter(x => !x._companyPlaceholder && brandKeyOf(srcBrandOf(x)) === g.brand && (Array.isArray(x.mergedCities) ? x.mergedCities.some(c => keys.includes(c)) : keys.includes(cityKeyOf(x))));
+    if (!list.length) continue;
+    const keep = list.find(x => Array.isArray(x.mergedCities)) || list.find(x => cityKeyOf(x) === keys[0]) || bestSource(list);
+    for (const o of list) {
+      if (o === keep) continue;
+      const r = mergeSourceInto(o.id, keep.id);
+      if (r.touched.length) S._cyclesRepaired = true;
+      if (UI.q && UI.q.specificSource === o.id) UI.q.specificSource = keep.id;
+      changed = true;
+    }
+    if (keep.name !== g.name || !Array.isArray(keep.mergedCities) || keep.mergedCities.join() !== keys.join()) {
+      keep.aliases = [...new Set([...(keep.aliases || []), String(keep.name || "").toUpperCase(), ...g.cities.map(c => (g.brandName + " (" + c + ")").toUpperCase())].filter(Boolean))];
+      keep.name = g.name; keep.brandName = g.brandName; keep.company = keep.company || g.brandName;
+      keep.loading = g.loading; keep.locations = [...g.cities]; keep.mergedCities = keys;
+      changed = true;
+    }
+  }
+  return changed;
+}
 function autoHealCatalogAndRoutes() {
   let changed = false;
   S.catalog = S.catalog || { sources: [], products: [] };
   S.catalog.products = Array.isArray(S.catalog.products) ? S.catalog.products : [];
   if (repairDuplicateProductIds()) changed = true;
+  if (Array.isArray(S.catalog.sources) && mergeSameRefineries()) changed = true;
 
   // 1. Recover any products referenced in saved Refinery Rate Cycles, Transport Routes, Refineries, or Transporters that are missing from S.catalog.products
   const existingProdMatch = pidOrName => {
@@ -4857,6 +4896,7 @@ function autoHealCatalogAndRoutes() {
   if (S.catalog?.sources) {
     const expanded = [];
     for (const s of S.catalog.sources) {
+      if (Array.isArray(s.mergedCities)) { expanded.push(s); continue; }   // one refinery under two town names (NAYARA Vadinar/Jamnagar): never split
       const brand = getSourceBrandName(s);
       let rawLocs = getRefineryLocations(s).map(l => norm(l) === norm(s.name) ? extractCleanCityFromRefineryName(s.name, l) : l).map(stripBrackets).filter(Boolean);
       rawLocs = rawLocs.filter(l => !stateOfToken(l));   // a state is not a place, so it never becomes a refinery city

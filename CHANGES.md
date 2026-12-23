@@ -1,3 +1,9 @@
+## 4.10.1 (v19) — NAYARA Vadinar and Jamnagar are one refinery
+
+- NAYARA (Vadinar) and NAYARA (Jamnagar) are merged into one refinery, "NAYARA (Vadinar/Jamnagar)", automatically when the app opens (saved to Neon by the first admin or editor who opens it). All saved prices of both, in every price list, move to the one entry, so the calculator, refinery rates, price history and the Excel/PDF downloads show it once. Where both had a price in the same list (they were identical), one is kept.
+- A later price sheet that names either "NAYARA (Vadinar)" or "NAYARA (Jamnagar)" fills in this one refinery instead of creating a second one. Transport rates from both Vadinar and Jamnagar apply to it.
+- Quotations already sent keep the refinery name they were sent with.
+
 ## 4.10.0 (v18) — easy-to-read Price History
 
 - Price History & Trends now opens with a plain summary: four tiles (newest price list, how many prices went down, how many went up, average change), a card for every product (lowest refinery rate and where, a small trend line, ▼ green cheaper / ▲ red dearer versus the previous list), and a "Biggest changes" list.

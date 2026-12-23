@@ -505,6 +505,7 @@ app.post('/api/storage/:key', requireDb, async (req, res) => {
     const me = meOf(req);
     // Signing up and asking for a password reset are the only things a visitor may send before signing in
     if (!me && key !== 'users') return res.status(401).json({ success: false, code: 'auth_required', error: 'Please sign in to save.' });
+    const usersBefore = memoryStore.users;
     await serialize(async () => {
       // Non-destructive merge for users, then persist, then update memory
       const finalValue = resolveWrite(key, value, me, memoryStore.authSettings);
@@ -517,6 +518,7 @@ app.post('/api/storage/:key', requireDb, async (req, res) => {
 
     // Broadcast to all connected devices only after the save is safe
     broadcastSyncEvent({ key, stateRev: rev });
+    if (key === 'users' && me && me.isAdmin && memoryStore.users !== usersBefore) notifyApprovals(usersBefore, memoryStore.users, req, me.id);
 
     res.json({ success: true, key, stateRev: rev });
   } catch (err) {
@@ -543,6 +545,7 @@ app.post('/api/storage', requireDb, async (req, res) => {
 
     const me = meOf(req);
     if (!me && keys.some(k => k !== 'users')) return res.status(401).json({ success: false, code: 'auth_required', error: 'Please sign in to save.' });
+    const usersBefore = memoryStore.users;
     await serialize(async () => {
       // Preserve pending sign-up requests in users
       const prevAuthSettings = entries.authSettings || memoryStore.authSettings;
@@ -555,6 +558,7 @@ app.post('/api/storage', requireDb, async (req, res) => {
     });
 
     broadcastSyncEvent({ key: 'bulk', stateRev: rev });
+    if (me && me.isAdmin && keys.includes('users') && memoryStore.users !== usersBefore) notifyApprovals(usersBefore, memoryStore.users, req, me.id);
 
     res.json({ success: true, count: keys.length, stateRev: rev });
   } catch (err) {
@@ -591,6 +595,12 @@ app.post('/api/auth/login', requireDb, async (req, res) => {
     );
     // The stored value is a salted hash (or an older plain password, which verifyPassword still accepts)
     const found = candidate && authLib.verifyPassword(candidate.password, password) ? candidate : null;
+    if (!found && username && password) {
+      // the right password for a sign-up that is still waiting: say so (only someone who knows the password learns it)
+      const waiting = (users || []).find(u => u.status === 'pending' && String(u.password || '') !== '' &&
+        (String(u.username || '').toLowerCase() === username || String(u.email || '').toLowerCase() === username));
+      if (waiting && authLib.verifyPassword(waiting.password, password)) return res.status(403).json({ success: false, status: 'pending', code: 'pending', error: 'Your account is waiting for the Admin to approve it. You get an email as soon as it is approved.' });
+    }
     if (!found) {
       const now = Date.now();
       const r = rec && now - rec.first < 15 * 60 * 1000 ? rec : { n: 0, first: now, until: 0 };
@@ -734,9 +744,10 @@ app.post('/api/auth/users/invite', requireDb, async (req, res) => {
     if (typedTemp && typedTemp.length < 6) return res.status(400).json({ success: false, error: 'The temporary password must be at least 6 characters.' });
 
     let generated = ''; // the plain password exists only while this request sends it by email
-    let saved = null;
+    let saved = null, before = null;
     await serialize(async () => {
       const list = Array.isArray(memoryStore.users) ? memoryStore.users.map(u => ({ ...u })) : [];
+      before = memoryStore.users;
       const now = Date.now();
       let u = list.find(x => String(x.email || '').toLowerCase() === email || String(x.username || '').toLowerCase() === email);
       if (!u) {
@@ -760,6 +771,7 @@ app.post('/api/auth/users/invite', requireDb, async (req, res) => {
     broadcastSyncEvent({ key: 'users' });
 
     let emailed = false, emailError = '';
+    if (!generated) notifyApprovals(before, memoryStore.users, req, me.id); // an approved sign-up keeps the password the person chose
     if (generated) {
       const settings = memoryStore.settings || {};
       const r = await crmLib.sendAccountEmail({
@@ -924,6 +936,170 @@ app.post('/api/auth/recover', requireDb, async (req, res) => {
     res.status(500).json({ success: false, error: 'Server error, please retry.' });
   }
 });
+
+// ---------- Self sign-up with an emailed code, and "forgot password" by emailed code ----------
+// Codes are 6 digits, single use, valid 15 minutes, 5 tries. Only a keyed hash of a code is kept (in memory), never the code.
+// The answers never say whether an account exists, so the forms cannot be used to find out who has an account.
+const CODE_MINUTES = 15;
+const signupCodes = new Map(); // email -> { hash, exp, tries, name, note, pwHash, first }
+const resetCodes = new Map();  // user id -> { hash, exp, tries, first, sent: [times] }
+const codeIpHits = new Map();  // ip -> { n, first, until }
+const newCode = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+const codeHash = (purpose, who, code) => crypto.createHmac('sha256', SESSION_SECRET).update(`${purpose}|${who}|${code}`).digest('hex');
+const isMail = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e.length <= 160;
+function ipTooBusy(req, limit) {
+  const ip = req.ip || 'unknown', now = Date.now();
+  const r = codeIpHits.get(ip);
+  const cur = r && now - r.first < 15 * 60 * 1000 ? r : { n: 0, first: now };
+  cur.n += 1; pruneMap(codeIpHits); codeIpHits.set(ip, cur);
+  return cur.n > limit;
+}
+function sendTimesOk(rec) { // at most one email a minute and five an hour for the same address / account
+  const now = Date.now(); rec.sent = (rec.sent || []).filter(t => now - t < 60 * 60 * 1000);
+  if (rec.sent.length && now - rec.sent[rec.sent.length - 1] < 60 * 1000) return false;
+  if (rec.sent.length >= 5) return false;
+  rec.sent.push(now); return true;
+}
+const companyNameNow = () => (memoryStore.settings || {}).companyName || (memoryStore.template || {}).companyName;
+async function saveUsers(list) {
+  const metaObj = { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'users' };
+  if (pool) await persistToDb([['users', list]], metaObj);
+  memoryStore.users = list; memoryStore._meta = metaObj;
+  latestServerMs = Math.max(latestServerMs, Date.now());
+}
+
+app.post('/api/auth/signup/start', requireDb, async (req, res) => {
+  try {
+    if (ipTooBusy(req, 15)) return res.status(429).json({ success: false, error: 'Too many attempts. Please try again in 15 minutes.' });
+    const b = req.body || {};
+    const name = String(b.name || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    const email = String(b.email || '').trim().toLowerCase();
+    const password = String(b.password || '');
+    const note = String(b.note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!name || !isMail(email)) return res.status(400).json({ success: false, error: 'Please enter your full name and a valid Gmail address.' });
+    if (password.trim().length < 6) return res.status(400).json({ success: false, error: 'Please choose a password of at least 6 characters.' });
+    if (!crmLib.emailReady(mailCreds())) return res.status(503).json({ success: false, error: 'Sign-up by email is not set up yet. Ask your Admin to add you.' });
+    const generic = { success: true, message: `If this Gmail can sign up, a 6-digit code is on its way to it. It is valid for ${CODE_MINUTES} minutes.` };
+    const users = Array.isArray(memoryStore.users) ? memoryStore.users : [];
+    const existing = users.find(u => String(u.email || '').toLowerCase() === email || String(u.username || '').toLowerCase() === email);
+    if (existing && existing.status !== 'rejected') return res.json(generic); // already has an account or a request: same answer, no email
+    const prev = signupCodes.get(email) || {};
+    if (!sendTimesOk(prev)) return res.json(generic);
+    const code = newCode();
+    signupCodes.set(email, { ...prev, hash: codeHash('signup', email, code), exp: Date.now() + CODE_MINUTES * 60000, tries: 0, name, note, pwHash: authLib.hashPassword(password.trim()), first: prev.first || Date.now() });
+    pruneMap(signupCodes, 60 * 60 * 1000);
+    const r = await crmLib.sendCodeEmail({ toEmail: email, toName: name, companyName: companyNameNow(), purpose: 'signup', code, minutes: CODE_MINUTES, credentials: mailCreds() });
+    if (!r.ok) { console.error('Sign-up code email failed:', r.error); return res.status(502).json({ success: false, error: 'The confirmation email could not be sent. Please try again in a minute, or ask your Admin to add you.' }); }
+    res.json(generic);
+  } catch (err) {
+    console.error('Error in POST /api/auth/signup/start:', err.message);
+    res.status(500).json({ success: false, error: 'Server error, please retry.' });
+  }
+});
+
+app.post('/api/auth/signup/verify', requireDb, async (req, res) => {
+  try {
+    if (ipTooBusy(req, 30)) return res.status(429).json({ success: false, error: 'Too many attempts. Please try again in 15 minutes.' });
+    const b = req.body || {};
+    const email = String(b.email || '').trim().toLowerCase();
+    const code = String(b.code || '').replace(/\D/g, '');
+    const rec = signupCodes.get(email);
+    const bad = () => res.status(400).json({ success: false, error: 'The code is wrong or has expired. Check the email, or press "Send a new code".' });
+    if (!rec || !rec.hash || rec.exp < Date.now() || rec.tries >= 5) return bad();
+    rec.tries += 1;
+    if (!safeEqual(rec.hash, codeHash('signup', email, code))) return bad();
+    signupCodes.delete(email);
+    await serialize(async () => {
+      const list = Array.isArray(memoryStore.users) ? memoryStore.users.map(u => ({ ...u })) : [];
+      const i = list.findIndex(u => String(u.email || '').toLowerCase() === email || String(u.username || '').toLowerCase() === email);
+      if (i >= 0 && list[i].status !== 'rejected') return; // an account appeared meanwhile: leave it as it is
+      const u = { id: i >= 0 ? list[i].id : 'u_' + crypto.randomUUID(), username: email.split('@')[0], email, name: rec.name, role: 'user', canEditMaster: false, canQuote: true,
+        active: false, status: 'pending', emailVerified: true, requestNote: rec.note, password: rec.pwHash, createdAt: new Date().toISOString(), updatedAtMs: Date.now() };
+      if (i >= 0) list[i] = u; else list.push(u);
+      // a Gmail that was removed before may ask again
+      const as = memoryStore.authSettings;
+      if (as && Array.isArray(as.deletedUserKeys) && as.deletedUserKeys.some(k => String(k).toLowerCase() === email)) {
+        const nas = { ...as, deletedUserKeys: as.deletedUserKeys.filter(k => String(k).toLowerCase() !== email) };
+        if (pool) await persistToDb([['authSettings', nas]], { stateRev: Date.now(), updatedAt: new Date().toISOString(), lastKey: 'authSettings' });
+        memoryStore.authSettings = nas;
+      }
+      await saveUsers(list);
+    });
+    broadcastSyncEvent({ key: 'users' });
+    res.json({ success: true, message: 'Your Gmail is confirmed. Your account now waits for the Admin to approve it; you get an email when it is approved.' });
+  } catch (err) {
+    console.error('Error in POST /api/auth/signup/verify:', err.message);
+    res.status(500).json({ success: false, error: 'Server error, please retry.' });
+  }
+});
+
+app.post('/api/auth/forgot/start', requireDb, async (req, res) => {
+  try {
+    if (ipTooBusy(req, 15)) return res.status(429).json({ success: false, error: 'Too many attempts. Please try again in 15 minutes.' });
+    const ident = String((req.body || {}).identifier || '').trim().toLowerCase();
+    if (!ident) return res.status(400).json({ success: false, error: 'Please enter your Gmail address.' });
+    if (!crmLib.emailReady(mailCreds())) return res.status(503).json({ success: false, code: 'no_email', error: 'Reset by email is not set up yet. Use "Ask the Admin" below.' });
+    const generic = { success: true, message: `If an approved account uses this Gmail, a 6-digit reset code is on its way to it. It is valid for ${CODE_MINUTES} minutes.` };
+    const u = (Array.isArray(memoryStore.users) ? memoryStore.users : []).find(x => String(x.email || '').toLowerCase() === ident || String(x.username || '').toLowerCase() === ident);
+    if (!u || u.active === false || u.status === 'pending' || u.status === 'rejected' || !isMail(String(u.email || '').toLowerCase())) return res.json(generic);
+    const prev = resetCodes.get(u.id) || {};
+    if (!sendTimesOk(prev)) return res.json(generic);
+    const code = newCode();
+    resetCodes.set(u.id, { ...prev, hash: codeHash('reset', u.id, code), exp: Date.now() + CODE_MINUTES * 60000, tries: 0, first: prev.first || Date.now() });
+    pruneMap(resetCodes, 60 * 60 * 1000);
+    const r = await crmLib.sendCodeEmail({ toEmail: u.email, toName: u.name, companyName: companyNameNow(), purpose: 'reset', code, minutes: CODE_MINUTES, credentials: mailCreds() });
+    if (!r.ok) console.error('Reset code email failed:', r.error);
+    res.json(generic);
+  } catch (err) {
+    console.error('Error in POST /api/auth/forgot/start:', err.message);
+    res.status(500).json({ success: false, error: 'Server error, please retry.' });
+  }
+});
+
+app.post('/api/auth/forgot/finish', requireDb, async (req, res) => {
+  try {
+    if (ipTooBusy(req, 30)) return res.status(429).json({ success: false, error: 'Too many attempts. Please try again in 15 minutes.' });
+    const b = req.body || {};
+    const ident = String(b.identifier || '').trim().toLowerCase();
+    const code = String(b.code || '').replace(/\D/g, '');
+    const pw = String(b.newPassword || '').trim();
+    if (pw.length < 6) return res.status(400).json({ success: false, error: 'The new password must be at least 6 characters.' });
+    const bad = () => res.status(400).json({ success: false, error: 'The code is wrong or has expired. Press "Send code" for a new one.' });
+    const u0 = (Array.isArray(memoryStore.users) ? memoryStore.users : []).find(x => String(x.email || '').toLowerCase() === ident || String(x.username || '').toLowerCase() === ident);
+    const rec = u0 && resetCodes.get(u0.id);
+    if (!rec || !rec.hash || rec.exp < Date.now() || rec.tries >= 5) return bad();
+    rec.tries += 1;
+    if (!safeEqual(rec.hash, codeHash('reset', u0.id, code))) return bad();
+    rec.hash = ''; // single use
+    let result = null;
+    await serialize(async () => {
+      const list = Array.isArray(memoryStore.users) ? memoryStore.users.map(u => ({ ...u })) : [];
+      const u = list.find(x => String(x.id) === String(u0.id));
+      if (!u || u.active === false || u.status === 'pending' || u.status === 'rejected') { result = null; return; }
+      u.password = authLib.hashPassword(pw); u.updatedAtMs = Date.now(); u.sessionsValidAfter = u.updatedAtMs;
+      delete u.resetRequested; delete u.requestedNewPassword; delete u.resetRequestedAt;
+      await saveUsers(list);
+      const { password: _p, requestedNewPassword: _r, ...safe } = u;
+      result = { success: true, user: safe, token: auth.sign(u.id) };
+    });
+    if (!result) return bad();
+    broadcastSyncEvent({ key: 'users' });
+    res.json(result);
+  } catch (err) {
+    console.error('Error in POST /api/auth/forgot/finish:', err.message);
+    res.status(500).json({ success: false, error: 'Server error, please retry.' });
+  }
+});
+
+// When an Admin approves a pending sign-up (in the Users screen, which saves the account list), the person gets an email.
+function notifyApprovals(before, after, req, adminId) {
+  const was = new Map((Array.isArray(before) ? before : []).map(u => [String(u.id), u.status]));
+  (Array.isArray(after) ? after : []).forEach(u => {
+    if (!u || was.get(String(u.id)) !== 'pending' || u.status !== 'approved' || u.active === false || !isMail(String(u.email || '').toLowerCase())) return;
+    crmLib.sendApprovalEmail({ toEmail: u.email, toName: u.name, companyName: companyNameNow(), loginUrl: `${req.protocol}://${req.get('host')}/`, role: u.role, credentials: mailCreds(), signature: adminId ? getSignature(adminId) : null })
+      .then(r => { if (!r.ok) console.error('Approval email failed:', r.error); }).catch(() => {});
+  });
+}
 
 // A forgotten password without the recovery key is queued for the Admin to approve. It is handled here so the page
 // never needs the account list (which now needs a sign-in) and so the new password is hashed the moment it arrives:

@@ -115,9 +115,10 @@ test('a signed-in Admin receives the shared data', async () => {
 });
 
 test('a sales user cannot change master data', async () => {
-  const created = await call('/api/storage/users', {
+  // accounts are created with "Add a person" (a password sent in a plain storage save is dropped on purpose)
+  const created = await call('/api/auth/users/invite', {
     method: 'POST', token: adminToken,
-    body: { value: [{ ...SALES, role: 'user', active: true, status: 'approved' }], stateRev: Date.now() }
+    body: { email: SALES.email, name: SALES.name, role: 'user', canEditMaster: false, tempPassword: SALES.password }
   });
   assert.strictEqual(created.status, 200);
 

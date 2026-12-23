@@ -1,3 +1,13 @@
+## 4.11.0 (v20) — sign up with Gmail, Admin approves, reset password by email
+
+- **Sign up:** a new person enters name, Gmail and a password (min 6). The app emails a 6-digit code to that Gmail; once it is typed in, the account is created as "pending" and cannot sign in. Signing in with the right password while pending says "waiting for the Admin to approve".
+- **Approval:** the Admin approves in Users → Requests as before (and chooses the role). The person gets a "your account is approved" email and signs in with the password they chose.
+- **Forgot password:** the person enters their Gmail; the app emails a 6-digit code (valid 15 minutes, works once, 5 tries); they type it with a new password and are signed in. All their other sign-ins end. "Ask the Admin to reset it" and the Master Recovery Key are still there under "No email? Other ways".
+- **Security:** the answers never reveal whether a Gmail has an account; codes are kept only as a keyed hash in server memory; at most one code email a minute and five an hour per address; 15 tries per 15 minutes per IP.
+- All emails go out through the sender set up in ⚙️ Settings → Email & Images.
+- New endpoints: POST /api/auth/signup/start, /api/auth/signup/verify, /api/auth/forgot/start, /api/auth/forgot/finish.
+- test/api.test.js: the sales account is created with "Add a person", as the server requires since 4.4; all 34 server tests pass.
+
 ## 4.10.1 (v19) — NAYARA Vadinar and Jamnagar are one refinery
 
 - NAYARA (Vadinar) and NAYARA (Jamnagar) are merged into one refinery, "NAYARA (Vadinar/Jamnagar)", automatically when the app opens (saved to Neon by the first admin or editor who opens it). All saved prices of both, in every price list, move to the one entry, so the calculator, refinery rates, price history and the Excel/PDF downloads show it once. Where both had a price in the same list (they were identical), one is kept.

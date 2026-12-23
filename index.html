@@ -806,7 +806,7 @@
       <!-- TAB 2: SIGN UP / REQUEST ACCESS FORM (GOES TO ADMIN APPROVAL QUEUE) -->
       <form id="form-gate-signup" hidden class="space-y-3.5">
         <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
-          <b>New Team Member?</b> Submit your Gmail below. Your account will stay locked until an <b>Admin approves your request</b>.
+          <b>New team member?</b> Enter your details. We email a 6-digit code to confirm your Gmail, then your account waits for an <b>Admin to approve it</b>. You get an email when it is approved.
         </div>
         <div class="field">
           <label class="lbl" for="gate-signup-name">Your Full Name</label>
@@ -818,42 +818,64 @@
         </div>
         <div class="field">
           <label class="lbl" for="gate-signup-password">Create a Password</label>
-          <input type="password" id="gate-signup-password" placeholder="Choose a password (min 4 chars)" required>
+          <input type="password" id="gate-signup-password" placeholder="Choose a password (min 6 characters)" autocomplete="new-password" required>
         </div>
         <div class="field">
           <label class="lbl" for="gate-signup-note">Designation / Note for Admin (Optional)</label>
           <input type="text" id="gate-signup-note" placeholder="e.g. Sales Executive - Nagpur Desk">
         </div>
+        <div class="field" id="gate-signup-codebox" hidden>
+          <label class="lbl" for="gate-signup-code">6-digit code sent to your Gmail</label>
+          <input type="text" id="gate-signup-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="e.g. 482915">
+          <button type="button" id="gate-signup-resend" class="text-[11px] font-bold text-indigo-700 underline mt-1 text-left">Send a new code</button>
+        </div>
         <div id="gate-signup-msg" hidden class="p-3 rounded-xl text-xs font-bold"></div>
         <button type="submit" class="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer">
           <span>🚀</span>
-          <span>Submit Access Request to Admin</span>
+          <span id="gate-signup-btn">Email me a confirmation code</span>
         </button>
       </form>
 
       <!-- TAB 3: FORGOT / RESET PASSWORD FORM -->
       <form id="form-gate-forgot" hidden class="space-y-3.5">
-        <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 text-xs space-y-1">
-          <div><b>Forgot your password?</b> Enter your Gmail/username below.</div>
-          <div class="text-[11px] text-indigo-800">• <b>Admin Instant Reset:</b> Enter the Master Recovery Key and a new password to reset and log in immediately.<br>• <b>Team Member Reset:</b> Leave the Recovery Key blank to send a request to your Admin — they will set a new password for you.</div>
+        <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 text-xs">
+          <b>Forgot your password?</b> Enter your Gmail. We email you a 6-digit code; type it here with your new password.
         </div>
         <div class="field">
-          <label class="lbl" for="gate-forgot-email">Your Gmail Address or Username</label>
-          <input type="text" id="gate-forgot-email" placeholder="e.g. dmegepl@gmail.com or dmegepl" required>
+          <label class="lbl" for="gate-forgot-email">Your Gmail address</label>
+          <input type="text" id="gate-forgot-email" placeholder="e.g. rahul.sharma@gmail.com" autocomplete="username" required>
         </div>
-        <div class="field">
-          <label class="lbl" for="gate-forgot-newpass">New Password</label>
-          <input type="password" id="gate-forgot-newpass" placeholder="Enter new password (min 4 chars)" required>
-        </div>
-        <div class="field">
-          <label class="lbl" for="gate-forgot-pin">Master Recovery Key (For Instant Reset · Optional for Users)</label>
-          <input type="text" id="gate-forgot-pin" placeholder="Enter the Master Recovery Key for instant reset, or leave blank">
+        <div id="gate-forgot-codebox" hidden class="space-y-3.5">
+          <div class="field">
+            <label class="lbl" for="gate-forgot-code">6-digit code from your Gmail</label>
+            <input type="text" id="gate-forgot-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="e.g. 482915">
+            <button type="button" id="gate-forgot-resend" class="text-[11px] font-bold text-indigo-700 underline mt-1 text-left">Send a new code</button>
+          </div>
+          <div class="field">
+            <label class="lbl" for="gate-forgot-newpass">New password</label>
+            <input type="password" id="gate-forgot-newpass" placeholder="At least 6 characters" autocomplete="new-password">
+          </div>
         </div>
         <div id="gate-forgot-msg" hidden class="p-3 rounded-xl text-xs font-bold"></div>
         <button type="submit" class="w-full py-3 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold rounded-xl text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer">
           <span>🔑</span>
-          <span>Reset Password</span>
+          <span id="gate-forgot-btn">Email me a reset code</span>
         </button>
+        <details class="text-xs text-slate-600">
+          <summary class="cursor-pointer font-bold">No email? Other ways</summary>
+          <div class="space-y-2 mt-2">
+            <button type="button" id="gate-forgot-askadmin" class="w-full py-2 px-3 rounded-xl border border-slate-300 bg-white font-bold">Ask the Admin to reset it</button>
+            <div class="field">
+              <label class="lbl" for="gate-forgot-pin">Master Recovery Key (Admin only)</label>
+              <input type="text" id="gate-forgot-pin" placeholder="Recovery key" autocomplete="off">
+            </div>
+            <div class="field">
+              <label class="lbl" for="gate-forgot-pinpass">New password</label>
+              <input type="password" id="gate-forgot-pinpass" placeholder="At least 6 characters" autocomplete="new-password">
+            </div>
+            <button type="button" id="gate-forgot-pinbtn" class="w-full py-2 px-3 rounded-xl border border-slate-300 bg-white font-bold">Reset with the recovery key</button>
+          </div>
+        </details>
       </form>
     </div>
   </div>
@@ -2179,7 +2201,7 @@ async function authenticateUserWithPassword(identifier, password) {
       if ([502, 503, 504].includes(response.status)) {
         return { ok: false, status: "error", error: "The server is still starting up (database not ready). Please wait a minute and press Sign In again." };
       }
-      const isPending = response.status === 403 && /pending|awaiting/i.test(data.error || "");
+      const isPending = response.status === 403 && (data.status === "pending" || /pending|awaiting|waiting/i.test(data.error || ""));
       return {
         ok: false,
         status: isPending ? "pending" : "invalid",
@@ -13152,34 +13174,57 @@ async function boot() {
   });
 
   // Full-Screen Security Gate: Forgot / Reset Password Submit
+  const gateMsg = (el, text, kind) => { if (!el) return; el.hidden = !text; el.textContent = text || ""; el.className = "p-3 rounded-xl text-xs font-bold " + (kind === "ok" ? "bg-emerald-50 border border-emerald-300 text-emerald-900" : kind === "info" ? "bg-amber-50 border border-amber-300 text-amber-900" : "bg-rose-50 border border-rose-200 text-rose-700"); };
+  const btnLabel = (sel, text) => { const b = document.querySelector(sel + ' button[type="submit"]'); if (b) b.textContent = text; };
+  const gatePost = async (path, body) => {
+    try {
+      const rr = await apiRequest(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), timeoutMs: 70000 });
+      const jj = await rr.json().catch(() => ({}));
+      if (rr.ok && jj.success) return { ok: true, ...jj };
+      return { ok: false, code: jj.code, error: jj.error || ([502, 503, 504].includes(rr.status) ? "The server is still starting up. Please wait a minute and try again." : "Something went wrong. Please try again.") };
+    } catch (e2) { return { ok: false, error: "Could not reach the server. It may be waking up (Render's free plan sleeps): wait a minute and try again." }; }
+  };
+  const forgotStart = async () => {
+    const idVal = ($("#gate-forgot-email")?.value || "").trim();
+    if (!idVal) { gateMsg($("#gate-forgot-msg"), "Please enter your Gmail address."); return; }
+    const r = await gatePost("/api/auth/forgot/start", { identifier: idVal });
+    if (!r.ok) { gateMsg($("#gate-forgot-msg"), r.error); return false; }
+    $("#gate-forgot-codebox").hidden = false;
+    gateMsg($("#gate-forgot-msg"), r.message, "info"); $("#gate-forgot-code")?.focus();
+    return true;
+  };
+  $("#gate-forgot-resend")?.addEventListener("click", () => forgotStart());
+  $("#gate-forgot-email")?.addEventListener("input", () => { $("#gate-forgot-codebox").hidden = true; btnLabel("#form-gate-forgot", "🔑 Email me a reset code"); });
   $("#form-gate-forgot")?.addEventListener("submit", async e => {
     e.preventDefault();
-    const idVal = ($("#gate-forgot-email")?.value || "").trim();
-    const newPw = $("#gate-forgot-newpass")?.value || "";
-    const pinVal = ($("#gate-forgot-pin")?.value || "").trim();
-    const msgEl = $("#gate-forgot-msg");
-    const frm = e.currentTarget; setFormBusy(frm, true, "Checking…");
-    await syncBeforeSignIn();
-    const res = await handleForgotPasswordSubmission(idVal, newPw, pinVal);
+    const frm = e.currentTarget;
+    if ($("#gate-forgot-codebox").hidden) { setFormBusy(frm, true, "Sending code…"); const ok = await forgotStart(); setFormBusy(frm, false); if (ok) btnLabel("#form-gate-forgot", "🔑 Set new password & sign in"); return; }
+    const code = ($("#gate-forgot-code")?.value || "").trim(), pw = $("#gate-forgot-newpass")?.value || "";
+    if (!/^\d{6}$/.test(code)) { gateMsg($("#gate-forgot-msg"), "Type the 6-digit code from the email."); return; }
+    if (pw.trim().length < 6) { gateMsg($("#gate-forgot-msg"), "The new password must be at least 6 characters."); return; }
+    setFormBusy(frm, true, "Saving…");
+    const r = await gatePost("/api/auth/forgot/finish", { identifier: ($("#gate-forgot-email")?.value || "").trim(), code, newPassword: pw });
     setFormBusy(frm, false);
-    if (!res.ok) {
-      if (msgEl) {
-        msgEl.hidden = false;
-        msgEl.textContent = res.error;
-        msgEl.className = "p-3 rounded-xl text-xs font-bold bg-rose-50 border border-rose-200 text-rose-700";
-      }
-      return;
-    }
-    if (res.instant) {
-      if (msgEl) msgEl.hidden = true;
-      $("#form-gate-forgot").reset();
-      applyUserSession(res.user, false);
-      toast(`🔑 Password reset successful! Signed in as ${res.user.name}.`);
-    } else if (msgEl) {
-      msgEl.hidden = false;
-      msgEl.textContent = "✅ Password Reset Request Sent! Ask your Admin to approve it — they will set a new password for you.";
-      msgEl.className = "p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-300 text-emerald-900";
-    }
+    if (!r.ok) { gateMsg($("#gate-forgot-msg"), r.error); return; }
+    onSignedIn(r.token);
+    S.users = S.users || []; const at = S.users.findIndex(x => x.id === r.user.id); if (at >= 0) S.users[at] = { ...S.users[at], ...r.user }; else S.users.unshift(r.user);
+    saveLocal("users", S.users); syncUserNamesMap();
+    frm.reset(); $("#gate-forgot-codebox").hidden = true; btnLabel("#form-gate-forgot", "🔑 Email me a reset code"); gateMsg($("#gate-forgot-msg"), "");
+    applyUserSession(r.user, false);
+    toast(`🔑 New password saved. Signed in as ${r.user.name}.`);
+  });
+  $("#gate-forgot-askadmin")?.addEventListener("click", async () => {
+    const idVal = ($("#gate-forgot-email")?.value || "").trim();
+    if (!idVal) { gateMsg($("#gate-forgot-msg"), "Please enter your Gmail address first."); return; }
+    const res = await handleForgotPasswordSubmission(idVal, "", "");
+    gateMsg($("#gate-forgot-msg"), res.ok ? "✅ Request sent. Your Admin will set a new password for you." : res.error, res.ok ? "ok" : "");
+  });
+  $("#gate-forgot-pinbtn")?.addEventListener("click", async () => {
+    const idVal = ($("#gate-forgot-email")?.value || "").trim(), pin = ($("#gate-forgot-pin")?.value || "").trim(), pw = $("#gate-forgot-pinpass")?.value || "";
+    if (!idVal || !pin || pw.trim().length < 6) { gateMsg($("#gate-forgot-msg"), "Enter your Gmail, the recovery key and a new password of at least 6 characters."); return; }
+    const res = await handleForgotPasswordSubmission(idVal, pw, pin);
+    if (res.ok && res.instant) { applyUserSession(res.user, false); toast(`🔑 Password reset. Signed in as ${res.user.name}.`); }
+    else gateMsg($("#gate-forgot-msg"), res.ok ? "The recovery key is not correct." : res.error);
   });
 
   // Full-Screen Security Gate: Sign In Submit (Checks Neon DB first so newly approved users can log in immediately)
@@ -13206,28 +13251,31 @@ async function boot() {
   });
 
   // Full-Screen Security Gate: Sign Up / Request Access Submit
+  const signupStart = async () => {
+    const nm = ($("#gate-signup-name")?.value || "").trim(), em = ($("#gate-signup-email")?.value || "").trim();
+    const pw = $("#gate-signup-password")?.value || "", nt = ($("#gate-signup-note")?.value || "").trim();
+    if (!nm || !em.includes("@")) { gateMsg($("#gate-signup-msg"), "Please enter your full name and a valid Gmail address."); return false; }
+    if (pw.trim().length < 6) { gateMsg($("#gate-signup-msg"), "Please choose a password of at least 6 characters."); return false; }
+    const r = await gatePost("/api/auth/signup/start", { name: nm, email: em, password: pw, note: nt });
+    if (!r.ok) { gateMsg($("#gate-signup-msg"), r.error); return false; }
+    $("#gate-signup-codebox").hidden = false;
+    gateMsg($("#gate-signup-msg"), r.message, "info"); $("#gate-signup-code")?.focus();
+    return true;
+  };
+  $("#gate-signup-resend")?.addEventListener("click", () => signupStart());
+  ["#gate-signup-email", "#gate-signup-password"].forEach(id => $(id)?.addEventListener("input", () => { $("#gate-signup-codebox").hidden = true; btnLabel("#form-gate-signup", "🚀 Email me a confirmation code"); }));
   $("#form-gate-signup")?.addEventListener("submit", async e => {
     e.preventDefault();
-    const nm = ($("#gate-signup-name")?.value || "").trim();
-    const em = ($("#gate-signup-email")?.value || "").trim();
-    const pw = $("#gate-signup-password")?.value || "";
-    const nt = ($("#gate-signup-note")?.value || "").trim();
-    const msgEl = $("#gate-signup-msg");
-    const frm = e.currentTarget; setFormBusy(frm, true, "Sending request…");
-    await syncBeforeSignIn();
-    const res = await submitAccessRequestSignUp(nm, em, pw, nt);
+    const frm = e.currentTarget;
+    if ($("#gate-signup-codebox").hidden) { setFormBusy(frm, true, "Sending code…"); const ok = await signupStart(); setFormBusy(frm, false); if (ok) btnLabel("#form-gate-signup", "✅ Confirm code & send to Admin"); return; }
+    const code = ($("#gate-signup-code")?.value || "").trim();
+    if (!/^\d{6}$/.test(code)) { gateMsg($("#gate-signup-msg"), "Type the 6-digit code from the email."); return; }
+    setFormBusy(frm, true, "Confirming…");
+    const r = await gatePost("/api/auth/signup/verify", { email: ($("#gate-signup-email")?.value || "").trim(), code });
     setFormBusy(frm, false);
-    if (msgEl) {
-      msgEl.hidden = false;
-      if (res.ok) {
-        msgEl.textContent = "✅ Access Request Submitted! Your account is now in the Admin Approval Queue. You can sign in as soon as the Admin approves your Gmail.";
-        msgEl.className = "p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-300 text-emerald-900";
-        $("#form-gate-signup").reset();
-      } else {
-        msgEl.textContent = res.error;
-        msgEl.className = "p-3 rounded-xl text-xs font-bold bg-rose-50 border border-rose-200 text-rose-700";
-      }
-    }
+    if (!r.ok) { gateMsg($("#gate-signup-msg"), r.error); return; }
+    frm.reset(); $("#gate-signup-codebox").hidden = true; btnLabel("#form-gate-signup", "🚀 Email me a confirmation code");
+    gateMsg($("#gate-signup-msg"), "✅ " + r.message, "ok");
   });
 
   // In-App Switch Account Modal Submit (Requires Valid Password & Approved Status)

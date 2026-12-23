@@ -485,6 +485,49 @@ async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, userna
   return res.outcome === 'sent' ? { ok: true } : { ok: false, error: res.error || 'The email service did not confirm delivery. Check its dashboard before retrying.' };
 }
 
+// A one-time code: "verify your Gmail" at sign-up, or "reset your password". The code is the only secret in it.
+async function sendCodeEmail({ toEmail, toName, companyName, purpose, code, minutes, credentials }) {
+  const cfg = emailConfig(credentials);
+  if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet.' };
+  const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
+  const reset = purpose === 'reset';
+  const subject = reset ? `${company} — your password reset code` : `${company} — confirm your Gmail`;
+  const { html, text } = accountMailShell({
+    company, subject, toName,
+    intro: reset
+      ? `Someone asked to reset the password of your account. Type this code on the "Forgot password" screen to choose a new password. It works once and expires in ${minutes} minutes.`
+      : `Thank you for signing up. Type this code on the sign-up screen to confirm that this Gmail is yours. It expires in ${minutes} minutes. After that, an Admin approves your account.`,
+    rows: [{ label: reset ? 'Reset code' : 'Confirmation code', html: `<span style="font-family:monospace;font-size:22px;font-weight:700;letter-spacing:.25em">${esc(code)}</span>`, text: code }],
+    note: reset ? 'If you did not ask for this, ignore this email: your password stays the same.' : 'If you did not sign up, ignore this email.'
+  });
+  let res;
+  try { res = await deliver(cfg, { toEmail, toName: oneLine(toName, 120), subject, html, text, idempotencyKey: 'CODE-' + crypto.randomUUID() }); }
+  catch (e) { return { ok: false, error: 'Unexpected error while sending: ' + String(e.message).slice(0, 200) }; }
+  return res.outcome === 'sent' ? { ok: true } : { ok: false, error: res.error || 'The email service did not confirm delivery.' };
+}
+// "Your account is approved" — sent when an Admin approves a sign-up. No password in it (the person chose their own).
+async function sendApprovalEmail({ toEmail, toName, companyName, loginUrl, role, credentials, signature }) {
+  const cfg = emailConfig(credentials);
+  if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet.' };
+  const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
+  const subject = `${company} — your account is approved`;
+  const roleTxt = role === 'admin' ? 'Admin' : role === 'viewer' ? 'View only' : 'Sales user';
+  const { html, text } = accountMailShell({
+    company, subject, toName, signature,
+    intro: 'Your account has been approved. Sign in with your Gmail and the password you chose when you signed up.',
+    rows: [
+      { label: 'Gmail', html: `<span style="font-family:monospace;font-weight:700">${esc(oneLine(toEmail, 160))}</span>`, text: oneLine(toEmail, 160) },
+      { label: 'Access', html: esc(roleTxt), text: roleTxt },
+      { label: 'Sign in at', html: `<a href="${esc(loginUrl)}" style="color:#17633F">${esc(loginUrl)}</a>`, text: loginUrl }
+    ],
+    note: 'Forgot your password? Use "Forgot password" on the sign-in page: a reset code is emailed to this Gmail.'
+  });
+  let res;
+  try { res = await deliver(cfg, { toEmail, toName: oneLine(toName, 120), subject, html, text, idempotencyKey: 'APR-' + crypto.randomUUID() }); }
+  catch (e) { return { ok: false, error: 'Unexpected error while sending: ' + String(e.message).slice(0, 200) }; }
+  return res.outcome === 'sent' ? { ok: true } : { ok: false, error: res.error || 'The email service did not confirm delivery.' };
+}
+
 // Sent because somebody signed in (see server.js):
 //  kind 'first'  — their very first sign-in: the login details they just used, mailed from the Admin's Gmail;
 //  kind 'change' — a later sign-in, once they have saved their own Gmail: a "please change your password" note from
@@ -1260,4 +1303,4 @@ ${signature && signature.html ? `<div style="margin-top:18px">${signature.html}<
   return res.outcome === 'sent' ? { ok: true, from: cfg.fromAddress } : { ok: false, error: res.error || 'The email service did not confirm delivery. Check the Sent folder before sending again.' };
 }
 
-module.exports = { createCrm, sendQuotationMail, renderEmail, sendAccountEmail, sendLoginNotice, sendTestEmail, nameKey, CUSTOMER_TYPES };
+module.exports = { createCrm, emailReady: c => !!emailConfig(c).enabled, sendQuotationMail, renderEmail, sendAccountEmail, sendCodeEmail, sendApprovalEmail, sendLoginNotice, sendTestEmail, nameKey, CUSTOMER_TYPES };

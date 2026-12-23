@@ -1,3 +1,11 @@
+## 4.9.0 (v16) — quotation follows the calculator
+
+- The quotation now follows the calculator by itself: change the product, quantity, delivery town, credit days, refinery, margin or discount and the quotation line changes with it (marked "follows calculator"). The customer name follows the calculator's customer; a customer picked from the Customer Master also brings email, phone, address and GSTIN.
+- To quote more than one product in one PDF, press "📌 Keep & add another product": that line is kept, and the next product you calculate is added as a second line.
+- A product with no price removes the following line (kept lines stay).
+- Unchanged: after saving or sending, the quotation clears and stays empty until the calculation changes; the duplicate-send warning and the busy lock stay.
+- The "Email the best options · Choose customer & email…" bar moved from above the refinery list into the quotation panel.
+
 ## 4.8.3 (v15) — date shown once, on top
 
 - The "Effective from … · Next revision …" chip is back in the top bar, as before.

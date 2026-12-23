@@ -5233,6 +5233,8 @@ function renderQuoteResults() {
   const q = UI.q, R = computeQuote(q), unit = R.pr?.unit || "MT";
   const total = R.priced.length + R.unrouted.length;
   if (!total) {
+    // no price for this product: a line that was only following the calculator goes (kept lines stay)
+    if (UI.qdoc && UI.qdoc.lines.some(l => !l.pinned)) { UI.qdoc.lines = UI.qdoc.lines.filter(l => l.pinned); saveWorkspaceState(400); }
     const candidateSources = (S.catalog?.sources || []).filter(s => s.active !== false && (!Array.isArray(s.products) || !s.products.length || s.products.includes(q.product)));
     if (candidateSources.length) {
       box.innerHTML = `<div class="panel pad stack" style="gap:12px;border-color:var(--accent)">
@@ -5505,7 +5507,6 @@ function renderQuoteResults() {
   const np = R.noprice.length ? `<p class="tiny" style="margin:0">Listed for this product but without a rate in this revision: ${R.noprice.map(x => esc(x.s.name) + (x.p.note ? ` (${esc(x.p.note)})` : "")).join(", ")}.</p>` : "";
 
   box.innerHTML = `${hero}
-${R.priced.length ? crmBestPanel(R) : ""}
    ${R.priced.length ? `<section class="stack" style="gap:10px"><div class="sechead"><h3>All refineries for ${esc(R.pr?.name)} delivered to ${esc(q.loc)}</h3><span class="tiny">cheapest first · showing ${shown.length} of ${R.priced.length} · tap a refinery to build its quotation</span></div>
    <div class="ranks">${cards}</div>${refToggle}</section>` : ""}
    ${sel ? breakdown(sel, R) : ""}
@@ -10876,16 +10877,41 @@ function pullCust(root) {
   if (!(d.cust.name || "").trim() && UI.q.customer) d.cust.name = UI.q.customer;
   return d;
 }
+/* The quotation follows the calculator: the line for the product being calculated is filled in and kept up to date by itself
+   (product, delivery town, quantity, credit days, refinery, margin, discount), and the customer name follows the calculator's
+   customer. "📌 Keep & add another product" keeps that line, so the next product is added as a second line.
+   After a quotation is saved or sent (or cleared) it stays empty until the calculation changes. */
+function calcKey(r, R) { return JSON.stringify([R.pr.id, norm(UI.q.loc), R.qty || 0, R.days || 0, r.s.id, r.rate, R.margin, R.custDisc]); }
+function syncLiveLine(r, R) {
+  if (!S.canQuote || !r || !R || !R.pr || r.rate == null || !isFinite(r.rate)) return;
+  const k = calcKey(r, R); UI.qLastKey = k;
+  const d = qdoc(), before = JSON.stringify([d.lines, d.cust.name]);
+  if (UI.q.customer && UI.q.customer !== UI.qCustSeen && (UI.qCustSeen !== undefined || !(d.cust.name || "").trim())) d.cust.name = UI.q.customer;
+  UI.qCustSeen = UI.q.customer;
+  if (!(UI.qSentKey && UI.qSentKey === k)) {
+    UI.qSentKey = null;
+    const l = lineFrom(r, R);
+    const same = d.lines.findIndex(x => x.productId === l.productId && norm(x.location) === norm(l.location));
+    if (same >= 0) d.lines[same] = { ...l, pinned: !!d.lines[same].pinned };
+    else {
+      const li = d.lines.findIndex(x => !x.pinned);
+      if (li >= 0) d.lines[li] = l; else d.lines.push(l);
+    }
+  }
+  if (JSON.stringify([d.lines, d.cust.name]) !== before) saveWorkspaceState(400);
+}
 function quotationPanel(r, R) {
+  syncLiveLine(r, R);
   const d = qdoc(), u = R.pr.unit, open = !!UI.qOpen;
   if (!(d.cust.name || "").trim() && UI.q.customer) d.cust.name = UI.q.customer;
   const inBasket = d.lines.findIndex(l => l.productId === R.pr.id && norm(l.location) === norm(UI.q.loc));
+  const kept = inBasket >= 0 && !!d.lines[inBasket].pinned;
   const total = d.lines.reduce((a, l) => a + (l.qty ? l.rateGst * l.qty : 0), 0);
   const lines = d.lines.length ? `<div class="qlines">${d.lines.map((l, i) => {
     const b = lineBreakup(l);
     const same = norm(l.location) === norm(UI.q.loc) && l.productId === R.pr.id;
     const stale = same && (Math.abs((l.rate || 0) - r.rate) > 0.5 || (num(l.qty) || 0) !== (R.qty || 0) || (l.credit || 0) !== (R.days || 0));
-    return `<div class="qline2"><div class="ql-head"><div><b>${esc(l.product)}</b><span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""} · price per ${l.unit}</span></div><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>
+    return `<div class="qline2"><div class="ql-head"><div><b>${esc(l.product)}</b>${l.pinned ? "" : ' <span class="pill info" title="This line changes by itself when you change the calculation">follows calculator</span>'}<span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""}${l.source ? ` · ${esc(l.source)}` : ""} · price per ${l.unit}</span></div><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>
       ${b ? (() => { const o = orderTotals(l); const cols = (a, c) => `<b>${a}</b>${o ? `<b>${c}</b>` : ""}`; return `<div class="ql-row ql-th ${o ? "ql3" : ""}"><span></span><span>per ${l.unit}</span>${o ? `<span>${nf(o.qty, 2)} ${l.unit}</span>` : ""}</div>
         <div class="ql-row ${o ? "ql3" : ""}"><span>Basic price</span>${cols(inr(b.basic), o ? inr(o.product) : "")}</div>
         <div class="ql-row ${o ? "ql3" : ""}"><span>Transport</span>${cols(inr(b.transport), o ? inr(o.transport) : "")}</div>
@@ -10894,10 +10920,10 @@ function quotationPanel(r, R) {
         <div class="ql-row ql-tot ql-gst ${o ? "ql3" : ""}"><span>With GST</span>${cols(inr(b.rateGst, 2), o ? inr(o.total, 2) : "")}</div>`; })() : `<div class="ql-row ql-tot"><span>Rate without GST</span><b>${inr(l.rate)}</b></div>`}
       ${stale ? `<span class="qd-stale">⚠ The calculator now shows ${inr(r.rate)} — press <b>Update line</b> to refresh this line.</span>` : ""}</div>`;
   }).join("")}</div>`
-    : `<div class="qd-empty"><div style="font-size:30px">🧾</div><b>No products added yet</b><span class="tiny">Press <b>＋ Add to quotation</b> below the result. Add as many products as you need, then save one PDF.</span></div>`;
+    : `<div class="qd-empty"><div style="font-size:30px">🧾</div><b>Nothing to quote yet</b><span class="tiny">Change the calculation and the product appears here by itself. Press <b>📌 Keep &amp; add another product</b> to quote more than one product in one PDF.</span></div>`;
   return `<div class="qdock" role="region" aria-label="Quotation actions">
     <div class="qd-rate"><span class="tiny">Customer rate</span><b>${inr(r.rate)}</b><span class="tiny">/${u} + GST</span></div>
-    <button class="btn lime" id="qadd" type="button" ${S.canQuote ? "" : "disabled"} title="${esc(shortName(R.pr))} to ${esc(UI.q.loc)} at ${inr(r.sell)}/${u}">${inBasket >= 0 ? "🔄 Update line" : "＋ Add to quotation"}</button>
+    <button class="btn lime" id="qadd" type="button" ${S.canQuote ? "" : "disabled"} title="${esc(shortName(R.pr))} to ${esc(UI.q.loc)} at ${inr(r.sell)}/${u}">${kept ? "✓ Kept in quotation" : "📌 Keep &amp; add another product"}</button>
     <button class="btn primary" id="qopen" type="button">🧾 Quotation${d.lines.length ? ` <span class="qd-n">${d.lines.length}</span>` : ""}</button>
     <button class="btn" id="copymsg" type="button" title="Copy a short WhatsApp / Email message">📋 Copy</button>
   </div>
@@ -10914,6 +10940,7 @@ function quotationPanel(r, R) {
           <div class="field"><label class="lbl" for="qc-addr">Address</label><textarea id="qc-addr" rows="2" placeholder="Customer address">${esc(d.cust.address)}</textarea></div>
           <div class="field"><label class="lbl" for="qc-gst">Customer GSTIN</label><input type="text" id="qc-gst" value="${esc(d.cust.gstin)}"></div>
         </div></details>
+      ${R.priced && R.priced.length ? crmBestPanel(R) : ""}
       <details><summary class="tiny" style="cursor:pointer">Short message for WhatsApp / Email</summary><pre class="msg" id="msgtext" style="margin-top:8px">${esc(quoteMessage(r, R))}</pre></details>
     </div>
     <div class="qd-foot">
@@ -10931,13 +10958,13 @@ function bindQuotationPanel(box, r, R) {
   const a = box.querySelector("#qadd");
   if (a) a.onclick = () => {
     if (!S.canQuote) return;
-    const l = lineFrom(r, R);
+    UI.qSentKey = null;
+    const l = { ...lineFrom(r, R), pinned: true };
     const i = d.lines.findIndex(x => x.productId === l.productId && norm(x.location) === norm(l.location));
     if (i >= 0) d.lines[i] = l; else d.lines.push(l);
     if (!d.cust.name && UI.q.customer) d.cust.name = UI.q.customer;
     saveWorkspaceState(200);
-    toast(i >= 0 ? "Quotation line updated" : "Added to quotation");
-    UI.qOpen = true;
+    toast(`${shortName(R.pr)} is kept in the quotation (${d.lines.length} line${d.lines.length === 1 ? "" : "s"}). Choose another product to add it too.`);
     renderQuoteResults();
   };
   const setQ = on => { UI.qOpen = on; box.querySelector("#qdrawer")?.classList.toggle("open", on); const bk = box.querySelector("#qd-back"); if (bk) bk.hidden = !on; };
@@ -10953,7 +10980,7 @@ function bindQuotationPanel(box, r, R) {
   const qm = box.querySelector("#qmail"); if (qm) qm.onclick = () => sendQuotationEmail(box, qm);
   const wa = box.querySelector("#qwa"); if (wa) wa.onclick = () => sendQuotationWhatsApp(box);
   const sv = box.querySelector("#qsave"); if (sv) sv.onclick = () => saveQuotation();
-  const cl = box.querySelector("#qclear"); if (cl) cl.onclick = () => { if (!cl.dataset.armed) { cl.dataset.armed = 1; cl.textContent = "Clear all lines?"; return; } UI.qdoc = null; UI.qOpen = false; saveWorkspaceState(200); renderQuoteResults(); };
+  const cl = box.querySelector("#qclear"); if (cl) cl.onclick = () => { if (!cl.dataset.armed) { cl.dataset.armed = 1; cl.textContent = "Clear all lines?"; return; } UI.qdoc = null; UI.qOpen = false; UI.qSentKey = UI.qLastKey || null; saveWorkspaceState(200); renderQuoteResults(); };
 }
 function fyLabel(iso) { const [y, m] = iso.split("-").map(Number); const s = m >= 4 ? y : y - 1; return `${String(s).slice(2)}-${String(s + 1).slice(2)}`; }
 function shortNameOf(id, name) { const p = prodMap()[id]; return p ? shortName(p) : name; }
@@ -10967,7 +10994,7 @@ function recentSameQuotation(d) {
 async function saveQuotation(opts) {
   if (!S.canQuote) { toast("Sign in as Sales User or Admin to save quotations."); return null; }
   if (UI.qBusy) { toast("Already saving this quotation… please wait"); return null; }
-  const d = pullCust(); if (!d.lines.length) { toast("The quotation is empty: it was already saved or sent. Calculate a price and press + Add to quotation to start a new one."); return null; }
+  const d = pullCust(); if (!d.lines.length) { toast("The quotation is empty: it was already saved or sent. Change the calculation (product, quantity, town or refinery) to start a new one."); return null; }
   if (!d.cust.name.trim()) { toast("Enter the customer name first"); return null; }
   const dup = recentSameQuotation(d);
   if (dup && !(UI.dupOk && UI.dupOk.no === dup.number && Date.now() - UI.dupOk.at < 20000)) {
@@ -10999,7 +11026,7 @@ async function saveQuotation(opts) {
     const file = await downloadQuotation(doc);
     saved = doc;
     // Clear the quotation right away and save that, so it cannot be sent a second time (also not after a reload)
-    UI.qdoc = null; UI.qOpen = false;
+    UI.qdoc = null; UI.qOpen = false; UI.qSentKey = UI.qLastKey || null;   // stays empty until the calculation changes
     saveWorkspaceState(0);
     renderQuoteResults();
     if (!(opts && opts.silent)) showSavedDialog(doc, file);
@@ -13588,7 +13615,8 @@ function crmRevise(q) {
 }
 function crmUseCustomerInCalculator(c) {
   UI.q.customer = c.name; UI.q.customerId = c.id;
-  const d = qdoc(); d.cust = { name: c.name, address: [c.billingAddress, [c.city, c.state].filter(Boolean).join(", ")].filter(Boolean).join("\n"), attn: "", phone: c.mobile || "", gstin: c.gstNo || "" };
+  const d = qdoc(); d.cust = { name: c.name, address: [c.billingAddress, [c.city, c.state].filter(Boolean).join(", ")].filter(Boolean).join("\n"), attn: "", phone: c.mobile || "", gstin: c.gstNo || "", email: c.email || "" };
+  UI.qCustSeen = c.name;
   saveWorkspaceState(200);
 }
 

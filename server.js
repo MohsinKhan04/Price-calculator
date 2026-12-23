@@ -644,6 +644,24 @@ const mailSettingsView = () => ({
   server: { email: serverEmailReady(), images: serverImagesReady() }
 });
 app.get('/api/admin/mail-settings', requireDb, requireAdmin, (req, res) => res.json(mailSettingsView()));
+// Admin only: which Neon database this server writes to, and the tables in it with their row counts, so it can be compared
+// with what the Neon console shows (a different project, branch or database name there shows "no tables").
+app.get('/api/admin/db-info', requireDb, requireAdmin, async (req, res) => {
+  try {
+    const u = new URL(DATABASE_URL);
+    const t = await pool.query(`SELECT table_schema, table_name FROM information_schema.tables
+      WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY table_schema, table_name`);
+    const tables = [];
+    for (const r of t.rows) {
+      const q = `SELECT COUNT(*)::int AS n FROM "${String(r.table_schema).replace(/"/g, '""')}"."${String(r.table_name).replace(/"/g, '""')}"`;
+      const n = (await pool.query(q)).rows[0].n;
+      tables.push({ schema: r.table_schema, name: r.table_name, rows: n });
+    }
+    const keys = (await pool.query('SELECT key, pg_column_size(value)::int AS bytes, updated_at FROM app_kv_store ORDER BY key')).rows;
+    const branch = (/^ep-[a-z0-9-]+/.exec(u.hostname) || [''])[0];
+    res.json({ success: true, host: u.hostname, endpoint: branch, database: decodeURIComponent(u.pathname.slice(1)), user: decodeURIComponent(u.username), tables, keys });
+  } catch (e) { res.status(500).json({ success: false, error: 'Could not read the database: ' + (e.message || e) }); }
+});
 app.post('/api/admin/mail-settings', requireDb, requireAdmin, async (req, res) => {
   try {
     const body = req.body || {};

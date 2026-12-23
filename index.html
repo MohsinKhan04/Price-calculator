@@ -136,6 +136,21 @@
     .pill.info { background: var(--t2); color: var(--t2i); }
     .d-up { color: var(--up); font-weight: 600; }
     .d-down { color: var(--down); font-weight: 600; }
+    .tr-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+    .tr-tile{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:2px}
+    .tr-tile b{font-size:24px;line-height:1.2;color:var(--ink)}
+    .tr-tile.down b{color:var(--down)} .tr-tile.up b{color:var(--up)}
+    .tr-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+    .tr-card{all:unset;box-sizing:border-box;cursor:pointer;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+    .tr-card:hover,.tr-card:focus-visible{border-color:var(--accent);box-shadow:0 6px 16px -8px rgba(23,97,63,.35)}
+    .tr-card-h,.tr-card-f,.tr-card-b{display:flex;justify-content:space-between;align-items:center;gap:8px}
+    .tr-card-b{align-items:flex-end} .tr-card-b svg{flex-shrink:0}
+    .tr-big{font-size:20px;font-weight:800;color:var(--ink);font-variant-numeric:tabular-nums}
+    .tr-mv{font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap}
+    .tr-mv.down{color:var(--down);background:var(--down-soft)} .tr-mv.up{color:var(--up);background:var(--up-soft)} .tr-mv.flat{color:var(--muted);background:var(--sunk)}
+    .tr-movers{display:flex;flex-direction:column}
+    .tr-mover{display:grid;grid-template-columns:1fr auto auto;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+    .tr-mover:first-child{border-top:0}
     .banner { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 12px 16px; border-radius: var(--r); background: var(--warn-soft); color: var(--ink); border: 1px solid var(--warn); margin-bottom: 16px; font-size: 13px; }
     .banner b { color: var(--warn); }
     .bd { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; font-size: 13.5px; align-items: center; }
@@ -5699,6 +5714,62 @@ async function saveQuote(r, R) {
 }
 
 /* ================= VIEW 2: PRICE HISTORY & TRENDS ================= */
+const TREND_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+/* Easy-to-read summary on top of Price History: what changed in the newest price list, product by product. */
+function trendSpark(vals) {
+  const pts = vals.map((v, i) => [i, v]).filter(x => x[1] != null);
+  if (pts.length < 2) return "";
+  const W = 84, H = 34, lo = Math.min(...pts.map(x => x[1])), hi = Math.max(...pts.map(x => x[1])), sp = hi - lo || 1;
+  const X = i => 4 + i * (W - 8) / Math.max(1, vals.length - 1), Y = v => H - 5 - (v - lo) / sp * (H - 10);
+  const d = pts.map((x, k) => `${k ? "L" : "M"}${X(x[0]).toFixed(1)},${Y(x[1]).toFixed(1)}`).join("");
+  const last = pts[pts.length - 1];
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--muted)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(last[0]).toFixed(1)}" cy="${Y(last[1]).toFixed(1)}" r="4" fill="var(--ink)" stroke="var(--surface)" stroke-width="2"/></svg>`;
+}
+function trendMove(d, pct) {
+  if (d == null) return `<span class="tiny">new in this list</span>`;
+  if (Math.abs(d) < .5) return `<span class="tr-mv flat">● no change</span>`;
+  return `<span class="tr-mv ${d > 0 ? "up" : "down"}">${d > 0 ? "▲ up" : "▼ down"} ${inr(Math.abs(d))}${pct != null ? ` (${nf(Math.abs(pct), 1)}%)` : ""}</span>`;
+}
+function trendSummaryHtml(cyc) {
+  const P = prodMap(), SM = srcMap();
+  const live = cyclesInUse().filter(c => (c.prices || []).some(e => num(e.basic) > 0));
+  const L = live[live.length - 1], Pv = live[live.length - 2] || null;
+  if (!L) return "";
+  const priced = c => (c?.prices || []).filter(e => num(e.basic) > 0 && P[e.productId]);
+  const pi = {}; priced(Pv).forEach(e => { pi[e.sourceId + "|" + e.productId] = num(e.basic); });
+  const moves = priced(L).map(e => { const was = pi[e.sourceId + "|" + e.productId]; const now = num(e.basic); return { e, now, was: was ?? null, d: was != null ? now - was : null, pct: was ? (now - was) / was * 100 : null }; });
+  const cmpd = moves.filter(m => m.d != null);
+  const up = cmpd.filter(m => m.d >= .5).length, down = cmpd.filter(m => m.d <= -.5).length, flat = cmpd.length - up - down;
+  const avgPct = cmpd.length ? cmpd.reduce((a, m) => a + m.pct, 0) / cmpd.length : null;
+  const prodIds = [...new Set(moves.map(m => m.e.productId))].sort((a, b) => String(P[a]?.name || a).localeCompare(String(P[b]?.name || b)));
+  const tile = (label, value, sub, cls) => `<div class="tr-tile ${cls || ""}"><span class="tiny">${label}</span><b>${value}</b>${sub ? `<span class="tiny">${sub}</span>` : ""}</div>`;
+  const kpis = `<div class="tr-tiles">
+    ${tile("Newest price list", fmtDate(L.effectiveDate), Pv ? `compared with ${fmtDate(Pv.effectiveDate)}` : "first list saved")}
+    ${tile("Prices that went down", `▼ ${down}`, Pv ? `of ${cmpd.length} refinery prices` : "", "down")}
+    ${tile("Prices that went up", `▲ ${up}`, Pv ? `${flat} unchanged` : "", "up")}
+    ${tile("Average change", avgPct == null ? "—" : `${avgPct > 0 ? "▲ +" : avgPct < 0 ? "▼ −" : ""}${nf(Math.abs(avgPct), 1)}%`, `${prodIds.length} products priced`, avgPct > 0 ? "up" : avgPct < 0 ? "down" : "")}
+  </div>`;
+  const cards = prodIds.map(pid => {
+    const ms = moves.filter(m => m.e.productId === pid).sort((a, b) => a.now - b.now);
+    const best = ms[0], hi = ms[ms.length - 1];
+    const prevBest = Pv ? Math.min(...priced(Pv).filter(e => e.productId === pid).map(e => num(e.basic))) : Infinity;
+    const dBest = isFinite(prevBest) ? best.now - prevBest : null;
+    const spark = cyc.map(c => { const v = priced(c).filter(e => e.productId === pid).map(e => num(e.basic)); return v.length ? Math.min(...v) : null; });
+    const pr = P[pid];
+    return `<button type="button" class="tr-card" data-trprod="${esc(pid)}" title="Show every refinery for ${esc(pr?.name || pid)}">
+      <div><b>${esc(pr?.name || pid)}</b><span class="tiny" style="display:block">₹ per ${esc(pr?.unit || "")} · ${ms.length} refiner${ms.length === 1 ? "y" : "ies"}${ms.length > 1 ? ` · highest ${inr(hi.now)}` : ""}</span></div>
+      <div class="tr-card-b"><div style="min-width:0"><span class="tiny" style="white-space:nowrap">Lowest refinery rate</span><div class="tr-big">${inr(best.now)}</div><span class="tiny">at <b>${esc(SM[best.e.sourceId]?.name || best.e.sourceId)}</b></span></div>${trendSpark(spark)}</div>
+      <div>${dBest == null ? '<span class="tiny">no earlier list to compare</span>' : trendMove(dBest, prevBest ? dBest / prevBest * 100 : null) + ` <span class="tiny">vs ${fmtDate(Pv.effectiveDate)}</span>`}</div>
+    </button>`;
+  }).join("");
+  const movers = cmpd.filter(m => Math.abs(m.d) >= .5).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 6);
+  const moversHtml = movers.length ? `<section class="panel pad stack" style="gap:8px"><h3 style="margin:0">Biggest changes since ${fmtDate(Pv.effectiveDate)}</h3>
+    <div class="tr-movers">${movers.map(m => `<div class="tr-mover"><span><b>${esc(P[m.e.productId]?.name || m.e.productId)}</b> at ${esc(SM[m.e.sourceId]?.name || m.e.sourceId)}</span><span class="tiny">${inr(m.was)} → <b>${inr(m.now)}</b></span>${trendMove(m.d, m.pct)}</div>`).join("")}</div></section>` : "";
+  return `<section class="stack" style="gap:12px">${kpis}
+    <section class="panel pad stack" style="gap:10px"><div class="sechead"><h3 style="margin:0">Every product at a glance</h3><span class="tiny">Refinery rate before GST and discount. The small line shows the lowest rate in each list. ▼ green = cheaper, ▲ red = dearer. Click a product for every refinery.</span></div>
+    <div class="tr-cards">${cards}</div></section>
+    ${moversHtml}</section>`;
+}
 function viewTrends() {
   const cyc = cyclesAsc(), h = UI.h, P = prodMap(), SM = srcMap();
   if (!cyc.length) { V().innerHTML = `<div class="panel empty"><strong>No price cycles yet</strong>Add refinery rates in the Master file.</div>`; return; }
@@ -5708,7 +5779,7 @@ function viewTrends() {
   if (!h.b || !cyc.find(c => c.id === h.b)) h.b = cyc[cyc.length - 1].id;
   const srcIds = [...new Set(cyc.flatMap(c => c.prices.filter(p => p.productId === h.product && num(p.basic) > 0).map(p => p.sourceId)))];
   const series = srcIds.map((sid, i) => ({
-    sid, name: SM[sid]?.name || sid, color: `var(--c${i % 6 + 1})`,
+    sid, name: SM[sid]?.name || sid, color: TREND_COLORS[i % TREND_COLORS.length],
     pts: cyc.map(c => { const p = c.prices.find(x => x.sourceId === sid && x.productId === h.product); return num(p?.basic) > 0 ? num(p.basic) : null; })
   }));
   const unit = P[h.product]?.unit;
@@ -5742,22 +5813,25 @@ function viewTrends() {
   const opts = sel => cyc.slice().reverse().map(c => `<option value="${c.id}" ${c.id === sel ? "selected" : ""}>${fmtDate(c.effectiveDate)}</option>`).join("");
 
   V().innerHTML = `
-   <h2>Price History &amp; Fortnightly Trends</h2><p class="sub">Basic prices (before GST and discount) across every fortnightly revision saved in the desk.</p>
+   <h2>Price History &amp; Fortnightly Trends</h2><p class="sub">How refinery rates moved from one 15-day price list to the next.</p>
    <div class="stack">
-    <section class="panel pad stack" style="gap:12px">
+    ${trendSummaryHtml(cyc)}
+    <section class="panel pad stack" style="gap:12px" id="tr-detail">
+      <h3 style="margin:0">Refinery by refinery: ${esc(P[h.product]?.name || h.product)}</h3>
       <div class="toolbar" style="margin:0"><div class="field"><label class="lbl" for="h-prod">Product</label><select id="h-prod">${prodIds.map(id => `<option value="${id}" ${id === h.product ? "selected" : ""}>${esc(P[id]?.name || id)}</option>`).join("")}</select></div><span class="tiny">₹ per ${unit} · ${cyc.length} cycles</span><button class="btn small" id="dl-hist-xlsx" type="button" title="Every saved price list, one row per price, as Excel" style="margin-left:auto">⬇ Price history (all cycles)</button></div>
       ${lineChart(series, cyc)}
       <div class="tw"><table><thead><tr><th>Refinery</th>${cyc.map(c => `<th class="n">${fmtDate(c.effectiveDate)}</th>`).join("")}<th class="n">Last change</th></tr></thead><tbody>${tbl}</tbody></table></div>
     </section>
-    <section class="stack" style="gap:8px">
-      <div class="toolbar" style="margin:0"><h3 style="flex:1 1 100%">Compare Two Revision Cycles</h3>
+    <details class="panel pad"><summary style="cursor:pointer;font-weight:700">Compare any two price lists (all products)</summary><section class="stack" style="gap:8px;margin-top:10px">
+      <div class="toolbar" style="margin:0">
         <div class="field"><label class="lbl" for="h-a">From Cycle</label><select id="h-a">${opts(h.a)}</select></div>
         <div class="field"><label class="lbl" for="h-b">To Cycle</label><select id="h-b">${opts(h.b)}</select></div></div>
       <div class="tw"><table><thead><tr><th>Product</th><th>Refinery</th><th class="n">${fmtDate(A?.effectiveDate)}</th><th class="n">${fmtDate(B?.effectiveDate)}</th><th class="n">Change</th><th class="n">%</th><th class="n">Refinery discount</th><th class="n">Our price</th></tr></thead><tbody>
       ${cmp.map(x => `<tr class="chg-row"><td><b>${esc(x.prod?.name || x.p.productId)}</b></td><td>${esc(x.src?.name || orphanInfo(x.p.sourceId).name)}${x.p.variant ? ` <span class="tiny">${esc(x.p.variant)}</span>` : ""}</td><td class="n">${inr(x.av)}</td><td class="n">${inr(x.bv)}</td><td class="n">${x.d == null ? (x.bv == null ? '<span class="pill flat">withdrawn</span>' : '<span class="pill info">new</span>') : chgPill(x.d)}</td><td class="n ${x.d > 0 ? "d-up" : x.d < 0 ? "d-down" : ""}">${x.pct == null ? "—" : (x.pct > 0 ? "+" : "") + nf(x.pct, 1) + "%"}</td><td class="n">${nf(x.db)}${x.da != null && x.db != null && x.da !== x.db ? `<div class="tiny">was ${nf(x.da)}</div>` : ""}</td><td class="n">${x.bv == null ? "—" : `<b>${inr(x.bv - (x.db || 0))}</b>`}${x.av != null && x.bv != null && (x.av - (x.da || 0)) !== (x.bv - (x.db || 0)) ? `<div class="tiny">was ${inr(x.av - (x.da || 0))}</div>` : ""}</td></tr>`).join("")}
       </tbody></table></div>
-    </section></div>`;
+    </section></details></div>`;
   $("#dl-hist-xlsx")?.addEventListener("click", () => downloadPriceHistoryExcel());
+  document.querySelectorAll("[data-trprod]").forEach(b => b.onclick = () => { h.product = b.dataset.trprod; viewTrends(); document.querySelector("#tr-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }); });
   $("#h-prod").onchange = e => { h.product = e.target.value; viewTrends(); };
   $("#h-a").onchange = e => { h.a = e.target.value; viewTrends(); };
   $("#h-b").onchange = e => { h.b = e.target.value; viewTrends(); };
@@ -12780,7 +12854,21 @@ function viewCloudSync() {
         <span>User &amp; Admin Accounts (<code>users</code>)</span><span class="font-mono font-bold">${S.users.length} users</span>
       </div>
     </div>
-  </div>`;
+  </div>
+  <div class="panel pad space-y-3" style="margin-top:16px" id="dbinfo"><h3>3. Where the data is in Neon</h3><p class="tiny">Loading…</p></div>`;
+  (async () => {
+    const box = $("#dbinfo"); if (!box) return;
+    try {
+      const res = await apiRequest("/api/admin/db-info", { timeoutMs: 30000 });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || d.success === false) throw new Error(d.error || "The server did not answer.");
+      box.innerHTML = `<h3>3. Where the data is in Neon</h3>
+        <p class="tiny">This server saves to <b>database “${esc(d.database)}”</b> on Neon endpoint <b>${esc(d.endpoint || d.host)}</b> (user ${esc(d.user)}). In the Neon console, open the project whose <i>Connect</i> host starts with <code>${esc(d.endpoint || d.host)}</code>, pick the branch that endpoint belongs to and the database <b>${esc(d.database)}</b>, then open <b>Tables</b> (schema <b>public</b>).</p>
+        <div class="tw"><table><thead><tr><th>Table</th><th class="n">Rows</th></tr></thead><tbody>${d.tables.map(t => `<tr><td><code>${esc(t.schema)}.${esc(t.name)}</code></td><td class="n">${nf(t.rows)}</td></tr>`).join("") || '<tr><td colspan="2" class="empty">No tables</td></tr>'}</tbody></table></div>
+        <details><summary class="tiny" style="cursor:pointer">What is inside <code>app_kv_store</code> (${d.keys.length} entries)</summary><p class="tiny">Price lists, refineries, products, transport rates and settings are kept as one entry each in <code>app_kv_store</code> (column <code>value</code>, JSON). For example <code>cycles</code> holds every 15-day price list.</p>
+        <div class="tw"><table><thead><tr><th>Key</th><th class="n">Size</th><th>Last saved</th></tr></thead><tbody>${d.keys.map(k => `<tr><td><code>${esc(k.key)}</code></td><td class="n">${nf(k.bytes / 1024, 1)} KB</td><td class="tiny">${esc(new Date(k.updated_at).toLocaleString("en-IN"))}</td></tr>`).join("")}</tbody></table></div></details>`;
+    } catch (e) { box.innerHTML = `<h3>3. Where the data is in Neon</h3><p class="tiny">${esc(e.message)}</p>`; }
+  })();
 
   $("#btn-cloud-pull")?.addEventListener("click", () => pullFromNeon(true, true));
   $("#btn-cloud-push")?.addEventListener("click", confirmAndPushAll);

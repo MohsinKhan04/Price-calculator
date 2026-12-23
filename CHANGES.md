@@ -1,3 +1,14 @@
+## 4.10.0 (v18) — easy-to-read Price History
+
+- Price History & Trends now opens with a plain summary: four tiles (newest price list, how many prices went down, how many went up, average change), a card for every product (lowest refinery rate and where, a small trend line, ▼ green cheaper / ▲ red dearer versus the previous list), and a "Biggest changes" list.
+- Click a product card to see every refinery for it (chart and table, as before). "Compare any two price lists" is folded away below.
+- The refinery lines in the chart now use eight clearly different colours (before, three of them were shades of green).
+
+## 4.9.1 (v17) — see where the data is in Neon
+
+- Cloud Sync (admin only) has a new box "Where the data is in Neon": the Neon endpoint and database name this server writes to, every table with its row count, and the entries inside app_kv_store (price lists, refineries, products, routes, settings). New admin-only endpoint GET /api/admin/db-info.
+- Checked the LDO price history: all 6 refineries in both cycles are listed and every change (16 Dec minus 01 Dec) is correct. Lines that look missing in the chart sit on top of each other because those refineries have the same prices.
+
 ## 4.9.0 (v16) — quotation follows the calculator
 
 - The quotation now follows the calculator by itself: change the product, quantity, delivery town, credit days, refinery, margin or discount and the quotation line changes with it (marked "follows calculator"). The customer name follows the calculator's customer; a customer picked from the Customer Master also brings email, phone, address and GSTIN.

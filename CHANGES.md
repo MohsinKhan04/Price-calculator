@@ -1,3 +1,7 @@
+## 4.13.2 (v26) — Android app link
+
+- Added assetlinks.json (next to server.js) from the PWABuilder package (package com.onrender.price_calculator_1.twa). The server serves it at /.well-known/assetlinks.json as application/json, without a redirect or the site password, so the Android app opens full screen without the browser bar. The file holds only the public certificate fingerprint; the signing key is not in the project.
+
 ## 4.13.1 (v25) — install help that always works, ready for an APK
 
 - **"📲 Install" button always shows on Android and iPhone** (unless already running as the installed app). When Chrome offers installation it installs in one tap; when it has not (yet), the button opens step-by-step help instead of doing nothing: open in Chrome (not inside WhatsApp/Gmail), delete the old shortcut, menu ⋮ → Install app (or Add to Home screen → Install), with a "Copy link" button. iPhone: Safari → Share → Add to Home Screen.

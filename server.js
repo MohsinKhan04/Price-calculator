@@ -44,7 +44,8 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   if (!publicBase && req.get('host')) publicBase = `${req.protocol}://${req.get('host')}`;
   // the company logo is shown inside signatures, so email programs must be able to load it without a password
-  if (!SITE_PASSWORD || req.path === '/health' || req.path === '/api/health' || req.path === '/brand-logo') return next();
+  // the home-screen icon and app manifest are fetched by the phone without the password prompt
+  if (!SITE_PASSWORD || req.path === '/health' || req.path === '/api/health' || req.path === '/brand-logo' || req.path === '/manifest.webmanifest' || req.path.startsWith('/icons/')) return next();
   const ip = req.ip || 'unknown';
   const rec = gateFailures.get(ip);
   if (rec && rec.until > Date.now()) return res.status(429).send('Too many wrong passwords. Try again in a few minutes.');

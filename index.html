@@ -4,6 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>GEPL Price Intelligence — Goverdhan Energy & Petrochemicals</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="48x48" href="/icons/favicon-48.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#1e1b4b">
+  <meta name="apple-mobile-web-app-title" content="GEPL Prices">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -62,6 +69,8 @@
     body.dark-mode .text-slate-500, body.dark-mode .text-slate-400 { color: #94a3b8 !important; }
     body.dark-mode .border-slate-100, body.dark-mode .border-slate-200, body.dark-mode .border-slate-200\/90, body.dark-mode .border-slate-300 { border-color: #334155 !important; }
     body.dark-mode .input-box-card { background: #0f172a !important; border-color: #334155 !important; }
+    body.dark-mode #q-prod-sugg { background: #0f172a; border-color: #334155; color: #e2e8f0; }
+    body.dark-mode #q-prod-sugg [data-pick]:hover, body.dark-mode #q-prod-sugg .bg-indigo-50 { background: #1e293b; }
 
     /* Reference Desk Component Styles Unified with Our UI */
     h2 { font-family: var(--f-display); font-weight: 700; font-size: 21px; margin: 0 0 4px; color: var(--ink); }
@@ -506,6 +515,9 @@
       </div>
     </div>
 
+    <!-- Effective-from line for phones and tablets (the top chip only fits on wide screens) -->
+    <div id="cyclechip-m" class="xl:hidden bg-white border-t border-slate-200 px-3 py-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600"></div>
+
     <!-- Mobile Quick-Navigation Bar (Always accessible on phones without opening the drawer) -->
     <div class="md:hidden bg-slate-50 border-t border-slate-200 px-3 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar">
       <button type="button" data-nav-pill="quote" class="mobile-nav-pill shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white flex items-center gap-1.5 shadow-xs">
@@ -558,7 +570,7 @@
 
       <!-- 1. Primary Home / Quote & Analysis Tabs -->
       <div class="space-y-1.5">
-        <button type="button" class="nav-group-toggle" data-navgroup="nav-home-group" aria-expanded="true" aria-controls="nav-home-group"><span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Home &amp; Quote Desk</span><span class="ng-chev" aria-hidden="true">▾</span></button>
+        <button type="button" class="nav-group-toggle" data-navgroup="nav-home-group" aria-expanded="true" aria-controls="nav-home-group"><span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Home &amp; Quotations</span><span class="ng-chev" aria-hidden="true">▾</span></button>
         <div id="nav-home-group" class="space-y-1.5">
         <a href="#quote" data-nav="quote" class="sidebar-link w-full px-3 py-2.5 rounded-xl text-xs font-bold transition-all bg-indigo-600 text-white flex items-center justify-between shadow-sm">
           <span class="flex items-center gap-2.5"><span class="text-base">🏠</span><span>Home · Get a Price</span></span>
@@ -799,7 +811,7 @@
         <div id="gate-signin-msg" hidden class="p-3 rounded-xl text-xs font-bold"></div>
         <button type="submit" class="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-xl text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer">
           <span>🔓</span>
-          <span>Sign In to Quote Desk</span>
+          <span>Sign In to GEPL Price Intelligence</span>
         </button>
       </form>
 
@@ -3141,6 +3153,22 @@ function computeQuote(q) {
     if (s.active === false) continue;
     let foundPrice = findLatestPriceEntryForSource(s, q.product, cyc);
     if (!foundPrice.entry && looseOk) { foundPrice = findLatestPriceEntryForSource(s, q.product, cyc, true); if (foundPrice.entry) foundPrice.byName = true; }
+    // A depot stocked from a refinery: its price is that refinery's latest price (after discount) plus the inbound cost to the
+    // depot, so a new refinery list moves the depot price too. A price typed for the depot in the same or a newer list wins.
+    if (s.isDepot) {
+      const dp = (s.depotProducts || []).find(d => doesProductMatch(d.productId, q.product));
+      const refSrc = dp && dp.type === "refinery" && dp.refineryId ? (srcMap()[dp.refineryId] || aliasOwner(S.catalog?.sources, dp.refineryId)) : null;
+      if (refSrc && refSrc.id !== s.id) {
+        const rf = findLatestPriceEntryForSource(refSrc, q.product, cyc);
+        const ownD = foundPrice.entry ? String(foundPrice.cycle?.effectiveDate || "") : "";
+        const refD = rf.entry ? String(rf.cycle?.effectiveDate || "") : "";
+        if (rf.entry && (!ownD || refD > ownD)) {
+          const inbound = num(dp.inbound) || 0;
+          const live = Math.round(num(rf.entry.basic) - (num(rf.entry.maxDiscount) || 0) + inbound);
+          foundPrice = { ...rf, discDash: false, entry: { sourceId: s.id, productId: q.product, basic: live, maxDiscount: foundPrice.entry ? foundPrice.entry.maxDiscount : null }, depotFrom: { name: refSrc.name, basic: num(rf.entry.basic), disc: num(rf.entry.maxDiscount) || 0, inbound } };
+        }
+      }
+    }
     const p = foundPrice.entry || { sourceId: s.id, productId: q.product, basic: null, maxDiscount: 0 };
     const mb = num(q.manualBasic[s.id]);
     const basic = mb > 0 ? mb : num(p.basic);
@@ -3163,6 +3191,8 @@ function computeQuote(q) {
     const fixedRate = route ? num(route.rate) : null;
     const manual = num(q.manual[s.id]);
     const origLoc = route?.loading || getRefineryLocations(s)[0] || s.loading || s.name;
+    // a depot can be in a town the built-in map list does not know: look it up, so its distance (and freight) is real, not a guess
+    if (s.isDepot && origLoc && q.loc && q.loc.trim() && !getCoordsForTown(origLoc)) geocodeTownLive(origLoc);
     const distKm = q.loc && q.loc.trim() ? calcRoadDistanceKm(origLoc, q.loc.trim()) : null;
 
     let freight = null, freightSrc = "none", veh = null, trucks = null, billedQty = qty, isRoadEst = false;
@@ -3199,7 +3229,7 @@ function computeQuote(q) {
       veh = vs.find(v => !v.unit || v.unit === pr?.unit) || vs[0] || null;
       if (veh && qty > 0) trucks = Math.ceil(qty / num(veh.capacity));
     }
-    const r = { s, p, basic, isBenchmarkBasic, basicBadge, stale, maxD, disc, net, ourPrice: net, custDisc, route, ro, fixedRate, isRoadEst, distKm, calibratedPerKm, matchingTransporters, suggestedTransporter, veh, trucks, billedQty, freight, freightSrc, prevBasic, chg: prevBasic > 0 ? basic - prevBasic : null };
+    const r = { s, p, depotFrom: foundPrice.depotFrom || null, basic, isBenchmarkBasic, basicBadge, stale, maxD, disc, net, ourPrice: net, custDisc, route, ro, fixedRate, isRoadEst, distKm, calibratedPerKm, matchingTransporters, suggestedTransporter, veh, trucks, billedQty, freight, freightSrc, prevBasic, chg: prevBasic > 0 ? basic - prevBasic : null };
     if (freight !== null) {
       const effDays = Math.max(0, days - (num(s.creditDays) || 0));
       const pre = net + freight;
@@ -3221,10 +3251,23 @@ function computeQuote(q) {
   const priced = rows.filter(r => r.landed != null).sort((a, b) => a.landed - b.landed);
   const unrouted = rows.filter(r => r.landed == null);
   const cheapest = priced[0] || null;
-  priced.forEach(r => r.vsBest = r.landed - (cheapest ? cheapest.landed : 0));
+  // the supply point (refinery or depot) closest to the delivery town by road, shown with a "Nearest" tag
+  const withKm = priced.filter(r => num(r.distKm) > 0);
+  const near = withKm.length ? withKm.reduce((a, b) => (num(b.distKm) < num(a.distKm) ? b : a)) : null;
+  if (near && withKm.length > 1) near.nearest = true;
+  // Our own depot that stocks this product and is the closest supply point to the delivery town goes on top, with its
+  // calculated price, even when a farther refinery is cheaper (e.g. MTO at the Nagpur depot, delivery to Saoner).
+  const depotHas = src => src.isDepot && src.productStatus?.[q.product] !== false &&
+    ((src.depotProducts || []).some(d => doesProductMatch(d.productId, q.product)) || (src.products || []).some(pid => doesProductMatch(pid, q.product)));
+  if (near && depotHas(near.s) && priced[0] !== near) {
+    priced.splice(priced.indexOf(near), 1);
+    priced.unshift(near);
+  }
+  if (near && near === priced[0] && depotHas(near.s)) near.depotFirst = true;
+  priced.forEach(r => r.vsBest = r.landed - (priced[0] ? priced[0].landed : 0));
 
   // If customer selected a Specific Refinery, highlight/use it as primary while still showing comparison against cheapest
-  let best = cheapest;
+  let best = priced[0] || null;
   if (q.specificSource && q.specificSource !== "ALL") {
     const spec = priced.find(r => r.s.id === q.specificSource);
     if (spec) best = spec;
@@ -3279,7 +3322,7 @@ function renderGlobalAdminPendingBanner(pendUsers, resetUsers) {
           <div class="text-xs text-slate-900">
             <b>${esc(u.name)}</b> (<span class="font-mono font-bold text-indigo-700">${esc(u.email)}</span>)
             ${u.requestNote ? ` · <span class="text-slate-600">"${esc(u.requestNote)}"</span>` : ""}
-            <span class="text-slate-500 ml-1">wants access to the Quote Desk.</span>
+            <span class="text-slate-500 ml-1">wants access to GEPL Price Intelligence.</span>
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-1.5">
@@ -3471,11 +3514,12 @@ addEventListener("hashchange", route);
 
 function header() {
   const lc = latestCycle();
-  const el = $("#cyclechip");
-  if (!el) return;
-  if (!lc) { el.innerHTML = "No price cycle saved yet"; return; }
+  const chips = [$("#cyclechip"), $("#cyclechip-m")].filter(Boolean);
+  if (!chips.length) return;
+  if (!lc) { chips.forEach(c => { c.innerHTML = "No price cycle saved yet"; }); return; }
   const eff = cycleNow(lc.effectiveDate);
-  el.innerHTML = `<span>Effective from <b class="text-slate-900">${fmtDate(eff)}</b>${eff !== lc.effectiveDate ? ` <span class="text-slate-400" title="No newer price list has been saved yet">(rates of ${fmtDate(lc.effectiveDate)} list)</span>` : ""}</span><span class="pill info">Next revision ${fmtDate(nextRevision(eff))}</span>`;
+  const html = `<span>Effective from <b class="text-slate-900">${fmtDate(eff)}</b>${eff !== lc.effectiveDate ? ` <span class="text-slate-400" title="No newer price list has been saved yet">(rates of ${fmtDate(lc.effectiveDate)} list)</span>` : ""}</span><span class="pill info">Next revision ${fmtDate(nextRevision(eff))}</span>`;
+  chips.forEach(c => { c.innerHTML = html; });
 }
 
 function V() { return document.getElementById(UI.tab.startsWith("master") ? "mview" : "view"); }
@@ -3522,7 +3566,7 @@ const INDIA_COORDS = {
   // Maharashtra & Goa
   "mumbai": [19.0760, 72.8777], "mahul": [19.0069, 72.8876], "navi mumbai": [19.0330, 73.0297], "taloja": [19.0865, 73.1169], "thane": [19.2183, 72.9781], "bhiwandi": [19.2813, 73.0483], "kalyan": [19.2403, 73.1305], "ambernath": [19.1864, 73.1919], "badlapur": [19.1668, 73.2359], "tarapur": [19.8632, 72.6841], "boisar": [19.7969, 72.7562], "palghar": [19.6967, 72.7699], "vasai": [19.3919, 72.8397], "patalganga": [18.8800, 73.1700], "khopoli": [18.7856, 73.3458], "roha": [18.4368, 73.1196], "mahad": [18.0822, 73.4181],
   "pune": [18.5204, 73.8567], "chakan": [18.7606, 73.8636], "ranjangaon": [18.7541, 74.2414], "pimpri": [18.6298, 73.7997], "bhosari": [18.6242, 73.8504], "kurkumbh": [18.4061, 74.5256], "baramati": [18.1507, 74.5768], "nashik": [19.9975, 73.7898], "sinnar": [19.8515, 74.0006], "aurangabad": [19.8762, 75.3433], "chhatrapati sambhajinagar": [19.8762, 75.3433], "waluj": [19.8347, 75.2491], "jalna": [19.8347, 75.8816], "ahmednagar": [19.0948, 74.7480],
-  "nagpur": [21.1458, 79.0882], "butibori": [20.9272, 79.0055], "hingna": [21.0927, 78.9721], "kalmeshwar": [21.2333, 78.9167], "kamptee": [21.2275, 79.1901], "bandara": [21.1702, 79.6489], "bhandara": [21.1702, 79.6489], "borgoan": [21.5544, 78.7997], "borgoan (mp)": [21.5544, 78.7997], "borgaon": [21.5544, 78.7997], "amravati": [20.9320, 77.7523], "akola": [20.7002, 77.0082], "jalgaon": [21.0077, 75.5626], "solapur": [17.6599, 75.9064], "kolhapur": [16.7050, 74.2433], "chandrapur": [19.9615, 79.2961], "wardha": [20.7453, 78.6022], "yavatmal": [20.3888, 78.1204], "gondia": [21.4624, 80.2210], "gadchiroli": [20.1849, 80.0030], "dhule": [20.9042, 74.7749], "nandurbar": [21.3700, 74.2400], "buldhana": [20.5293, 76.1842], "washim": [20.1119, 77.1313], "nanded": [19.1383, 77.3210], "latur": [18.4088, 76.5604], "parbhani": [19.2608, 76.7748], "beed": [18.9891, 75.7601], "satara": [17.6805, 74.0183], "sangli": [16.8524, 74.5815], "ratnagiri": [16.9902, 73.3120],
+  "nagpur": [21.1458, 79.0882], "butibori": [20.9272, 79.0055], "hingna": [21.0927, 78.9721], "kalmeshwar": [21.2333, 78.9167], "saoner": [21.3856, 78.9204], "katol": [21.2733, 78.5867], "umred": [20.8500, 79.3333], "kamptee": [21.2275, 79.1901], "bandara": [21.1702, 79.6489], "bhandara": [21.1702, 79.6489], "borgoan": [21.5544, 78.7997], "borgoan (mp)": [21.5544, 78.7997], "borgaon": [21.5544, 78.7997], "amravati": [20.9320, 77.7523], "akola": [20.7002, 77.0082], "jalgaon": [21.0077, 75.5626], "solapur": [17.6599, 75.9064], "kolhapur": [16.7050, 74.2433], "chandrapur": [19.9615, 79.2961], "wardha": [20.7453, 78.6022], "yavatmal": [20.3888, 78.1204], "gondia": [21.4624, 80.2210], "gadchiroli": [20.1849, 80.0030], "dhule": [20.9042, 74.7749], "nandurbar": [21.3700, 74.2400], "buldhana": [20.5293, 76.1842], "washim": [20.1119, 77.1313], "nanded": [19.1383, 77.3210], "latur": [18.4088, 76.5604], "parbhani": [19.2608, 76.7748], "beed": [18.9891, 75.7601], "satara": [17.6805, 74.0183], "sangli": [16.8524, 74.5815], "ratnagiri": [16.9902, 73.3120],
   "goa": [15.2993, 74.1240], "vasco": [15.3982, 73.8113], "madgaon": [15.2832, 73.9862], "panaji": [15.4909, 73.8278],
   // Delhi NCR, Haryana, Punjab, HP, J&K, Uttarakhand
   "delhi": [28.6139, 77.2090], "new delhi": [28.6139, 77.2090], "ncr": [28.6139, 77.2090], "gurugram": [28.4595, 77.0266], "gurgaon": [28.4595, 77.0266], "manesar": [28.3547, 76.9383], "noida": [28.5355, 77.3910], "greater noida": [28.4744, 77.5040], "faridabad": [28.4089, 77.3178], "ghaziabad": [28.6692, 77.4538], "palwal": [28.1487, 77.3320], "bahadurgarh": [28.6924, 76.9239], "kundli": [28.8689, 77.1225],
@@ -5052,6 +5096,7 @@ function transportLine(r) {
   const tLabel = st ? `${esc(st.name)}${st.phone ? ` (📞 ${esc(st.phone)})` : ""}` : (r.route ? trName(r.route) : "");
   if (r.freightSrc === "bargained") return `${tLabel ? "<b>" + tLabel + "</b> · " : ""}Bargained ${inr(r.freight)} (${esc(r.route?.loading || r.s.loading)} → ${esc(r.route?.delivery || UI.q.loc)})`;
   if (r.freightSrc === "manual") return `${tLabel ? "<b>" + tLabel + "</b> · " : ""}Custom rate ${inr(r.freight)}`;
+  if (!r.route && r.isRoadEst) return `${tLabel ? "<b>" + tLabel + "</b> · " : ""}Road estimate ${esc(r.s.loading || r.s.name)} → ${esc(UI.q.loc)}${r.distKm ? ` · ~${nf(r.distKm)} km × ₹${nf(r.calibratedPerKm, 2)}/km` : ""} = ${inr(r.freight)}`;
   if (!r.route) return tLabel ? `<b>${tLabel}</b> · Ex-Refinery` : "Ex-Refinery";
   return `${tLabel ? "<b>" + tLabel + "</b> · " : ""}${esc(r.route.loading)} → ${esc(r.route.delivery)} · ${inr(num(r.route.rate))}`;
 }
@@ -5089,8 +5134,8 @@ function viewQuote() {
           ${prods.map(p => `<option value="${p.id}" ${p.id === q.product ? "selected" : ""}>${esc(p.name)} (${p.unit})</option>`).join("")}
         </select>
         <div class="relative">
-          <input type="text" id="q-prod-search" list="prodlist" class="font-bold" autocomplete="off" value="${esc((prods.find(p => p.id === q.product) || {}).name || "")} (${esc(unit)})" placeholder="Type product name, e.g. MTO, LDO, Hexane" aria-label="Search product">
-          <datalist id="prodlist">${prods.map(p => `<option value="${esc(p.name)} (${p.unit})">`).join("")}</datalist>
+          <input type="search" id="q-prod-search" class="font-bold" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="q-prod-sugg" value="${esc((prods.find(p => p.id === q.product) || {}).name || "")} (${esc(unit)})" placeholder="Type product name, e.g. MTO, LDO, Hexane" aria-label="Search product">
+          <div id="q-prod-sugg" role="listbox" style="left:0;right:0;width:100%" class="hidden absolute left-0 right-0 top-full mt-1 z-40 max-h-72 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg"></div>
         </div>
         <input type="text" id="q-cust" value="${esc(q.customer)}" placeholder="Customer Name (optional)" class="text-xs">
       </div>
@@ -5252,16 +5297,59 @@ function viewQuote() {
   const ps = $("#q-prod-search");
   if (ps) {
     const label = p => `${p.name} (${p.unit})`;
-    const find = t => {
-      const x = norm(String(t || "").replace(/\(.*?\)/g, " ")); if (!x) return null;
-      const keys = p => [norm(p.name), norm(shortName(p)), norm(p.id)];
-      return prods.find(p => keys(p).includes(x)) || prods.find(p => keys(p).some(k => k.startsWith(x))) || prods.find(p => keys(p).some(k => k.includes(x))) || null;
+    // Typed text is matched word by word against the name, short name, code and aliases, so "furnace oil",
+    // "furnace", "fo" and "Furnace Oil (FO) (MT)" all find Furnace Oil. The list is our own (not a browser
+    // datalist), because phone browsers often show no suggestions for a datalist.
+    const words = t => norm(String(t || "").replace(/[()\/,.-]+/g, " ")).split(" ").filter(Boolean);
+    const unitWords = new Set(prods.map(p => norm(p.unit)));
+    const keysOf = p => [p.name, shortName(p), p.id, ...(Array.isArray(p.aliases) ? p.aliases : [])].map(k => words(k).join(" ")).filter(Boolean);
+    const matches = t => {
+      let w = words(t); if (!w.length) return [];
+      if (w.length > 1 && unitWords.has(w[w.length - 1])) w = w.slice(0, -1);   // "… (MT)" pasted from a label
+      const q1 = w.join(" ");
+      const scored = [];
+      for (const p of prods) {
+        const keys = keysOf(p), all = keys.join(" ").split(" ");
+        let score = 0;
+        if (keys.includes(q1)) score = 4;
+        else if (keys.some(k => k.startsWith(q1))) score = 3;
+        else if (keys.some(k => k.includes(q1))) score = 2;
+        else if (w.every(x => all.some(a => a.startsWith(x)))) score = 1;
+        if (score) scored.push({ p, score });
+      }
+      return scored.sort((a, b) => b.score - a.score || a.p.name.localeCompare(b.p.name)).map(x => x.p);
+    };
+    const find = t => matches(t)[0] || null;
+    const box = $("#q-prod-sugg");
+    const hideBox = () => { if (box) { box.classList.add("hidden"); box.innerHTML = ""; } ps.setAttribute("aria-expanded", "false"); };
+    const showBox = () => {
+      if (!box) return;
+      const t = ps.value, cur = prods.find(x => x.id === q.product);
+      const list = (!t.trim() || (cur && t === label(cur))) ? prods : matches(t);
+      box.innerHTML = list.length
+        ? list.slice(0, 30).map(p => `<button type="button" role="option" data-pick="${esc(p.id)}" class="w-full text-left px-3 py-2.5 text-sm hover:bg-indigo-50 border-b border-slate-100 last:border-0 ${p.id === q.product ? "bg-indigo-50 font-bold" : ""}">${esc(p.name)} <span class="text-slate-400 text-xs">(${esc(p.unit)})</span></button>`).join("")
+        : `<div class="px-3 py-2.5 text-sm text-slate-500">No product matches "${esc(t)}"</div>`;
+      box.classList.remove("hidden"); ps.setAttribute("aria-expanded", "true");
     };
     const apply = p => { if (!p || p.id === q.product) return; q.product = p.id; reset(); saveWorkspaceState(200); viewQuote(); };
-    ps.addEventListener("focus", () => ps.select());
-    ps.addEventListener("input", () => { const hit = prods.find(p => label(p) === ps.value); if (hit) apply(hit); });
-    ps.addEventListener("change", () => { const p = find(ps.value); if (p) apply(p); else { toast("No product matches \"" + ps.value + "\""); ps.value = label(prods.find(x => x.id === q.product) || prods[0]); } ps.value = label(prods.find(x => x.id === q.product) || prods[0]); });
-    ps.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ps.blur(); } });
+    const restore = () => { ps.value = label(prods.find(x => x.id === q.product) || prods[0]); };
+    // pointerdown + preventDefault keeps the input focused, so a tap on a suggestion is not lost to the blur
+    box?.addEventListener("pointerdown", e => { const b = e.target.closest("[data-pick]"); if (!b) return; e.preventDefault(); const p = prods.find(x => x.id === b.dataset.pick); hideBox(); if (p && p.id !== q.product) apply(p); else { restore(); ps.blur(); } });
+    ps.addEventListener("focus", () => { ps.select(); showBox(); });
+    ps.addEventListener("input", showBox);
+    ps.addEventListener("blur", () => setTimeout(() => {
+      if (!document.body.contains(ps)) return;
+      hideBox();
+      const cur = prods.find(x => x.id === q.product);
+      if (cur && ps.value === label(cur)) return;
+      if (!ps.value.trim()) { restore(); return; }
+      const p = find(ps.value);
+      if (p && p.id !== q.product) apply(p); else { if (!p) toast("No product matches \"" + ps.value + "\""); restore(); }
+    }, 120));
+    ps.addEventListener("keydown", e => {
+      if (e.key === "Escape") { restore(); ps.blur(); }
+      if (e.key === "Enter") { e.preventDefault(); ps.blur(); }
+    });
   }
   $("#q-spec-ref")?.addEventListener("change", e => {
     q.specificSource = e.target.value;
@@ -5385,12 +5473,12 @@ function renderQuoteResults() {
           <div class="flex flex-wrap items-center gap-2.5 mb-1.5">
             <span class="${isLockedSpecific ? "bg-amber-400 text-slate-950" : "bg-emerald-500 text-slate-950 badge-glow"} text-xs font-extrabold uppercase px-2.5 py-1 rounded-full flex items-center gap-1">
               <span>${isLockedSpecific ? "📌" : "★"}</span>
-              <span>${isLockedSpecific ? "Customer Specific Refinery Locked" : "Suitable Refinery & Best Route"}</span>
+              <span>${isLockedSpecific ? "Customer Specific Refinery Locked" : B.depotFirst ? "Nearest Depot (stock available)" : "Suitable Refinery & Best Route"}</span>
             </span>
             <span class="bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 text-xs px-2.5 py-0.5 rounded-full font-medium">
               ${R.priced.length > 1
                 ? (B === R.cheapest
-                    ? `${inr(R.priced[1].landed - B.landed)}/${unit} cheaper than ${esc(R.priced[1].s.name)}`
+                    ? (() => { const nx = R.priced.filter(x => x !== B).sort((a, b) => a.landed - b.landed)[0]; return `${inr(nx.landed - B.landed)}/${unit} cheaper than ${esc(nx.s.name)}`; })()
                     : `+${inr(B.landed - R.cheapest.landed)}/${unit} vs lowest (${esc(R.cheapest.s.name)})`)
                 : "Only refinery with transport to this town"}
             </span>
@@ -5562,11 +5650,11 @@ function renderQuoteResults() {
     <button type="button" class="rcard ${i === 0 ? "first" : ""} ${r === sel ? "sel" : ""}" data-sel="${esc(r.s.id)}" style="--co:${coVar(r.s.company)}" aria-pressed="${r === sel}">
       <span class="rank">${i + 1}</span>
       <span style="min-width:0">
-        <span class="rname"><span class="co">${esc(r.s.company)}</span>${esc(r.s.name)}${i === 0 ? ' <span class="pill best">Suitable</span>' : ""}${q.specificSource === r.s.id ? ' <span class="pill warn">📌 Customer Choice</span>' : ""}${r.freightSrc === "estimated" ? ' <span class="pill warn">transport estimated</span>' : ""}${r.freightSrc === "manual" ? ' <span class="pill info">your transport rate</span>' : ""}</span>
+        <span class="rname"><span class="co">${esc(r.s.company)}</span>${esc(r.s.name)}${i === 0 ? ' <span class="pill best">Suitable</span>' : ""}${q.specificSource === r.s.id ? ' <span class="pill warn">📌 Customer Choice</span>' : ""}${r.s.isDepot ? ` <span class="pill info" title="${esc(r.depotFrom ? `Price = ${r.depotFrom.name} ${inr(r.depotFrom.basic)} − discount ${nf(r.depotFrom.disc)} + inbound ${nf(r.depotFrom.inbound)} to the depot` : "Price saved for this depot")}">🏬 Depot</span>` : ""}${r.nearest ? ` <span class="pill info">📍 Nearest · ~${nf(r.distKm)} km</span>` : ""}${r.freightSrc === "estimated" ? ' <span class="pill warn">transport estimated</span>' : ""}${r.freightSrc === "manual" ? ' <span class="pill info">your transport rate</span>' : ""}</span>
         <span class="rparts"><span>Basic <b>${inr(r.basic)}</b> ${chgPill(r.chg)}</span><span>Discount <b>${r.disc ? "−" + nf(r.disc) : "0"}</b></span><span>Our price <b>${inr(r.net)}</b></span><span>Transport <b>+${nf(r.freight)}</b></span><span>Credit <b>+${nf(r.credit)}</b></span></span>
         ${r.stale ? `<span class="tiny" style="display:block;margin-top:2px;color:${r.stale.severe ? "#b91c1c" : "#b45309"};font-weight:700" title="${esc(staleLines(r.stale, r.basic).join(" "))}">⚠ ${esc(staleShort(r.stale))}</span>` : ""}
         ${r === sel ? `<span class="tiny" style="display:block;margin-top:2px">🚚 ${transportLine(r)}${r.veh ? ` · ${esc(r.veh.category)} (${r.trucks ? r.trucks + " truck(s)" : r.veh.capacity + " " + unit})` : ""}</span>` : ""}
-        <span class="tiny">${i === 0 ? "Lowest landed cost" : r.vsBest < 0.5 ? "Same landed cost as the suitable refinery" : `${inr(r.vsBest)} per ${unit} costlier`}</span>
+        <span class="tiny">${i === 0 ? (r.depotFirst ? (r === R.cheapest ? "Nearest depot · lowest landed cost" : `Nearest depot, so shown first · ${inr(r.landed - R.cheapest.landed)} per ${unit} above the lowest (${esc(R.cheapest.s.name)})`) : "Lowest landed cost") : r.vsBest < -0.5 ? `${inr(-r.vsBest)} per ${unit} cheaper, but farther than the depot` : r.vsBest < 0.5 ? "Same landed cost as the suitable refinery" : `${inr(r.vsBest)} per ${unit} costlier`}</span>
       </span>
       <span class="rcost"><span class="lbl" style="display:block">Customer rate</span><span class="big">${inr(r.rate)}</span><span class="tiny" style="display:block">${inr(r.rateGst, 2)} incl. GST</span><span class="tiny" style="display:block">landed ${inr(r.landed)}</span></span>
     </button>`).join("");
@@ -11705,7 +11793,7 @@ function viewSettings() {
       </div>
       <div class="em-grid">
         <div class="field"><label class="lbl" for="em-gmail" id="em-gmail-lbl">Sending Gmail address</label><input type="text" inputmode="email" id="em-gmail" placeholder="e.g. quotes@goverdhan.co.in" autocomplete="off"></div>
-        <div class="field"><label class="lbl" for="em-fromname">Sender name (optional)</label><input type="text" id="em-fromname" placeholder="e.g. Goverdhan Quote Desk" autocomplete="off" maxlength="80"></div>
+        <div class="field"><label class="lbl" for="em-fromname">Sender name (optional)</label><input type="text" id="em-fromname" placeholder="e.g. GEPL Price Intelligence" autocomplete="off" maxlength="80"></div>
       </div>
       <div class="em-way-pane" data-em-pane="script">
         <ol class="em-steps">
@@ -12768,7 +12856,7 @@ function viewUsersAdmin() {
   document.querySelectorAll("[data-copy-invite]").forEach(btn => btn.onclick = () => {
     const u = S.users[+btn.getAttribute("data-copy-invite")];
     if (!u) return;
-    const text = `Goverdhan Quote Desk Login:\nLink: ${location.origin}\nGmail: ${u.email || u.username}\nPassword: (the one emailed to this address — use Forgot Password if it is lost)`;
+    const text = `GEPL Price Intelligence Login:\nLink: ${location.origin}\nGmail: ${u.email || u.username}\nPassword: (the one emailed to this address — use Forgot Password if it is lost)`;
     navigator.clipboard?.writeText(text).then(() => toast(`📋 Copied login invite for ${u.email || u.name}!`), () => toast("Login: " + (u.email || u.username)));
   });
 

@@ -461,13 +461,17 @@ function accountMailShell({ company, subject, toName, intro, rows, note, signatu
   return { html, text };
 }
 
+// Password, code and approval emails always carry the app's name in the subject and the green heading, whatever
+// company name is saved. The sender name stays the one set up in Settings -> Email & Images.
+const ACCOUNT_MAIL_NAME = 'GEPL Price Intelligence';
+
 // Sent once, when an account is created (or first given a password). The generated password is written in this email and
 // nowhere else: only its salted hash is stored, so the mail is the person's one copy until they change it.
 async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, username, password, credentials, signature }) {
   // The person doing the inviting sends the mail from their own Gmail when they have set one up (⚙️ Email & Images).
   const cfg = emailConfig(credentials);
   if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Add your Gmail address and Google App Password in ⚙️ Email & Images (or set EMAIL_PROVIDER, EMAIL_API_KEY and EMAIL_FROM_ADDRESS on the server).' };
-  const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
+  const company = ACCOUNT_MAIL_NAME;
   const subject = `${company} — your login password`;
   const { html, text } = accountMailShell({
     company, subject, toName, signature,
@@ -489,7 +493,7 @@ async function sendAccountEmail({ toEmail, toName, companyName, loginUrl, userna
 async function sendCodeEmail({ toEmail, toName, companyName, purpose, code, minutes, credentials }) {
   const cfg = emailConfig(credentials);
   if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet.' };
-  const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
+  const company = ACCOUNT_MAIL_NAME;
   const reset = purpose === 'reset';
   const subject = reset ? `${company} — your password reset code` : `${company} — confirm your Gmail`;
   const { html, text } = accountMailShell({
@@ -509,7 +513,7 @@ async function sendCodeEmail({ toEmail, toName, companyName, purpose, code, minu
 async function sendApprovalEmail({ toEmail, toName, companyName, loginUrl, role, credentials, signature }) {
   const cfg = emailConfig(credentials);
   if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet.' };
-  const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
+  const company = ACCOUNT_MAIL_NAME;
   const subject = `${company} — your account is approved`;
   const roleTxt = role === 'admin' ? 'Admin' : role === 'viewer' ? 'View only' : 'Sales user';
   const { html, text } = accountMailShell({
@@ -535,7 +539,7 @@ async function sendApprovalEmail({ toEmail, toName, companyName, loginUrl, role,
 async function sendLoginNotice({ kind, toEmail, toName, companyName, loginUrl, username, password, credentials, signature }) {
   const cfg = emailConfig(credentials);
   if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet. Add a Gmail address and Google App Password in ⚙️ Email & Images (or set GMAIL_USER and GMAIL_APP_PASSWORD on the server).' };
-  const company = oneLine(companyName, 120) || 'Goverdhan Quote Desk';
+  const company = ACCOUNT_MAIL_NAME;
   const first = kind === 'first';
   const subject = first ? `${company} — your login password` : `${company} — please change your password`;
   const rows = [

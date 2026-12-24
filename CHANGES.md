@@ -1,3 +1,18 @@
+## 4.11.2 (v22) — nearest depot on top, app name in account emails
+
+- **Depot first:** when our own depot stocks the product (it is in the depot's product list and not switched off) and is the closest supply point to the delivery town by road, it is shown first and used as the suitable option with its calculated price (depot price + transport from the depot town), even if a farther refinery is cheaper. The card says how much above the lowest it is, and cheaper refineries say "cheaper, but farther than the depot". Example: MTO at the Nagpur depot, delivery to Saoner → Nagpur depot on top. Without depot stock the cheapest landed price ranks first as before.
+- Added Saoner, Katol and Umred to the built-in town map, so their distance works without an internet lookup.
+- **Account emails:** password, reset-code, sign-up and approval emails now read "GEPL Price Intelligence" in the subject and the green heading. The sender name is no longer changed: it stays the one set up in Settings → Email & Images (v21 had overridden it).
+- Other old "Quote Desk" wording renamed: sign-in button ("Sign In to GEPL Price Intelligence"), the access-request line, the sender-name placeholder, the copied login text, and the side-menu group ("Home & Quotations").
+
+## 4.11.1 (v21) — fixes from the handwritten list
+
+- **Effective from on phones:** the "Effective from … · Next revision …" line now shows under the top bar on phones and tablets (the top chip only fitted wide screens).
+- **Depots:** a depot stocked from a refinery now takes that refinery's latest price (after discount) plus the inbound cost, so a new refinery list moves the depot price too (a price typed for the depot in the same or a newer list still wins). Its freight is worked out from the depot town to the customer (a saved depot delivery rate first, else road distance × ₹/km); a depot town the map list does not know is looked up so the distance is real. Result cards show "🏬 Depot" and "📍 Nearest · ~km" on the closest supply point, and the transport line shows the road estimate with its km.
+- **Home-screen logo:** added a web app manifest, app icons (Goverdhan mark), apple-touch-icon and theme colour, so "Add to Home screen" shows the logo. The icon files are reachable without the site password.
+- **Product search on phones:** replaced the browser datalist (phones often show no suggestions for it) with our own list. Matching is word by word on name, short name, code and aliases, so "furnace oil", "furnace" and "fo" all find Furnace Oil (FO).
+- **Account emails:** password, reset-code, sign-up and approval emails now say "Goverdhan Price Intelligence" in the subject, heading and sender name (they said "Goverdhan Quote Desk"). Quotation emails are unchanged. The copied login text also says Goverdhan Price Intelligence.
+
 ## 4.11.0 (v20) — sign up with Gmail, Admin approves, reset password by email
 
 - **Sign up:** a new person enters name, Gmail and a password (min 6). The app emails a 6-digit code to that Gmail; once it is typed in, the account is created as "pending" and cannot sign in. Signing in with the right password while pending says "waiting for the Admin to approve".

@@ -45,7 +45,7 @@ app.use((req, res, next) => {
   if (!publicBase && req.get('host')) publicBase = `${req.protocol}://${req.get('host')}`;
   // the company logo is shown inside signatures, so email programs must be able to load it without a password
   // the home-screen icon and app manifest are fetched by the phone without the password prompt
-  if (!SITE_PASSWORD || req.path === '/health' || req.path === '/api/health' || req.path === '/brand-logo' || req.path === '/manifest.webmanifest' || req.path === '/sw.js' || req.path.startsWith('/icons/')) return next();
+  if (!SITE_PASSWORD || req.path === '/health' || req.path === '/api/health' || req.path === '/brand-logo' || req.path === '/manifest.webmanifest' || req.path === '/sw.js' || req.path.startsWith('/icons/') || req.path === '/.well-known/assetlinks.json') return next();
   const ip = req.ip || 'unknown';
   const rec = gateFailures.get(ip);
   if (rec && rec.until > Date.now()) return res.status(429).send('Too many wrong passwords. Try again in a few minutes.');
@@ -97,6 +97,18 @@ app.get(['/', '/index.html', '/refinery_price_calculator.html'], (req, res, next
   if (fs.existsSync(rootCalc)) return res.sendFile(rootCalc);
   if (fs.existsSync(pubIndex)) return res.sendFile(pubIndex);
   next();
+});
+
+// Android app (APK made with PWABuilder / Bubblewrap): Android checks this file to open the app full screen, without the
+// browser bar. Put the assetlinks.json that PWABuilder gives you in the project folder (next to server.js), or paste its
+// content into the ASSETLINKS_JSON environment variable on Render. Without it the APK still works, with a thin URL bar.
+app.get('/.well-known/assetlinks.json', (req, res) => {
+  const fromEnv = (process.env.ASSETLINKS_JSON || '').trim();
+  const file = path.join(__dirname, 'assetlinks.json');
+  res.type('application/json');
+  if (fromEnv) { try { return res.send(JSON.stringify(JSON.parse(fromEnv))); } catch (e) { return res.status(500).send('[]'); } }
+  if (fs.existsSync(file)) return res.sendFile(file);
+  return res.status(404).send('[]');
 });
 
 // [SECURITY] Only the public/ folder is served as plain files. The project root is NOT served any more, so

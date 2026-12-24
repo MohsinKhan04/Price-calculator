@@ -510,7 +510,7 @@
 
           <!-- Shown only when the phone/computer can install the app and it is not installed yet -->
           <button id="btn-install-app" type="button" hidden class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-sm" title="Install GEPL Price Intelligence as an app">
-            <span>📲</span><span>Install app</span>
+            <span>📲</span><span>Install<span class="hidden sm:inline"> app</span></span>
           </button>
 
           <div id="cyclechip" class="hidden xl:flex items-center gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
@@ -14335,26 +14335,64 @@ document.addEventListener("click", e => { const a = e.target.closest && e.target
 boot();
 </script>
 <script>
-/* Install as an app. Android / desktop Chrome and Edge: the "📲 Install app" button appears when the browser allows it and
-   installs the app in one tap. iPhone / iPad (Safari has no install prompt): the button explains Share → Add to Home Screen.
-   Already running as an installed app: no button. */
+/* Install as an app.
+   - Chrome / Edge on Android or a computer: when the browser offers it, "📲 Install app" installs in one tap.
+   - When the browser has not offered it (yet), the button still shows on phones and opens step-by-step help instead of
+     doing nothing: menu ⋮ → Install app / Add to Home screen, and the usual reasons it is missing (opened inside
+     WhatsApp or Gmail instead of Chrome, an old shortcut or the app already installed, another browser).
+   - iPhone / iPad: Safari → Share → Add to Home Screen.
+   Running as the installed app already: no button. */
 (function () {
-  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true || document.referrer.startsWith("android-app://");
   if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const android = /Android/i.test(ua);
+  const inApp = /; wv\)|FBAN|FBAV|Instagram|WhatsApp|GSA\/|Line\//i.test(ua);       // a link opened inside another app
+  const samsung = /SamsungBrowser/i.test(ua);
   let deferred = null;
   const btn = () => document.getElementById("btn-install-app");
   const show = on => { const b = btn(); if (b) b.hidden = !on || standalone(); };
-  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferred = e; show(true); });
   addEventListener("appinstalled", () => { deferred = null; show(false); try { toast("App installed. Open it from your home screen."); } catch (e) {} });
+  const help = () => {
+    document.getElementById("install-help")?.remove();
+    const url = location.origin + "/";
+    const steps = ios ? [
+      "Open this page in <b>Safari</b> (not inside WhatsApp, Gmail or Chrome).",
+      "Tap the <b>Share</b> button (the square with an arrow) at the bottom.",
+      "Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>."
+    ] : [
+      inApp ? "This page is open <b>inside another app</b> (WhatsApp, Gmail…), which cannot install apps. Tap <b>⋮</b> and choose <b>Open in Chrome</b>, or copy the link below into Chrome." : "Use <b>Google Chrome</b>" + (samsung ? " (Samsung Internet: menu ☰ → <b>Add page to</b> → <b>Home screen</b> also works)" : "") + ".",
+      "Delete the old GEPL shortcut from the home screen first, if there is one.",
+      "In Chrome tap the menu <b>⋮</b> (top right) and choose <b>Install app</b>. If you only see <b>Add to Home screen</b>, tap it and then choose <b>Install</b> (not Create shortcut).",
+      "If neither shows: wait a few seconds on this page, pull down to refresh, and open the menu again. If GEPL is already in your apps list, it is installed: open it from there."
+    ];
+    const box = document.createElement("div");
+    box.id = "install-help";
+    box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "How to install the app");
+    box.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,.55);display:flex;align-items:flex-end;justify-content:center;padding:12px";
+    box.innerHTML = `<div style="background:#fff;color:#0f172a;border-radius:18px;max-width:440px;width:100%;padding:18px 18px 14px;box-shadow:0 20px 50px -10px rgba(0,0,0,.5);font-size:14px;line-height:1.45">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:16px">📲 Install GEPL Price Intelligence</b><button type="button" data-x style="border:0;background:none;font-size:20px;cursor:pointer" aria-label="Close">✕</button></div>
+      <ol style="margin:0 0 10px 20px;padding:0;display:grid;gap:6px;list-style:decimal">${steps.map(t => `<li>${t}</li>`).join("")}</ol>
+      <div style="display:flex;gap:6px;align-items:center;background:#f1f5f9;border-radius:10px;padding:6px 8px;font-size:12px"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${url}</span><button type="button" data-copy style="border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:4px 10px;font-weight:700">Copy link</button></div>
+      ${android ? `<p style="font-size:12px;color:#64748b;margin:10px 0 0">Prefer an APK file? Your Admin can make one from this website with PWABuilder.</p>` : ""}
+    </div>`;
+    box.addEventListener("click", e => {
+      if (e.target === box || e.target.closest("[data-x]")) box.remove();
+      if (e.target.closest("[data-copy]")) navigator.clipboard?.writeText(url).then(() => { e.target.textContent = "Copied"; });
+    });
+    document.body.appendChild(box);
+  };
   addEventListener("DOMContentLoaded", () => {
-    if (ios && !standalone()) show(true);
+    if ((ios || android) && !standalone()) show(true);
     btn()?.addEventListener("click", async () => {
-      if (deferred) { deferred.prompt(); const r = await deferred.userChoice.catch(() => null); if (r && r.outcome === "accepted") show(false); deferred = null; return; }
-      const msg = ios
-        ? "To install on iPhone: open this page in Safari, tap the Share button (square with an arrow), then 'Add to Home Screen'."
-        : "To install: open the browser menu (⋮) and choose 'Install app' or 'Add to Home screen'.";
-      try { toast(msg); } catch (e) { alert(msg); }
+      if (deferred) {
+        const d = deferred; deferred = null;
+        try { d.prompt(); const r = await d.userChoice; if (r && r.outcome === "accepted") { show(false); return; } } catch (e) {}
+        return;
+      }
+      help();
     });
   });
 })();

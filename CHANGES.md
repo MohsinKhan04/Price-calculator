@@ -1,3 +1,9 @@
+## 4.13.1 (v25) — install help that always works, ready for an APK
+
+- **"📲 Install" button always shows on Android and iPhone** (unless already running as the installed app). When Chrome offers installation it installs in one tap; when it has not (yet), the button opens step-by-step help instead of doing nothing: open in Chrome (not inside WhatsApp/Gmail), delete the old shortcut, menu ⋮ → Install app (or Add to Home screen → Install), with a "Copy link" button. iPhone: Safari → Share → Add to Home Screen.
+- Checked with Chrome's own installability test: the app has no installability errors (manifest, 192/512/maskable icons, service worker, start URL, standalone display).
+- **APK ready:** new route /.well-known/assetlinks.json (served from an assetlinks.json file next to server.js, or the ASSETLINKS_JSON environment variable). With it, an APK made with PWABuilder opens full screen without the browser bar.
+
 ## 4.13.0 (v24) — install as an app, phone fixes, transport on/off in quotations
 
 - **Install as an app:** added a service worker (it caches nothing, prices stay live; offline it shows a short "you are offline" page) and an "📲 Install app" button in the top bar. Android/Chrome: one tap installs it, and it opens in its own window from the home screen. iPhone: the button explains Safari → Share → Add to Home Screen. Remove an old home-screen shortcut first.

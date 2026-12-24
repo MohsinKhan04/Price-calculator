@@ -1,3 +1,13 @@
+## 4.13.0 (v24) — install as an app, phone fixes, transport on/off in quotations
+
+- **Install as an app:** added a service worker (it caches nothing, prices stay live; offline it shows a short "you are offline" page) and an "📲 Install app" button in the top bar. Android/Chrome: one tap installs it, and it opens in its own window from the home screen. iPhone: the button explains Safari → Share → Add to Home Screen. Remove an old home-screen shortcut first.
+- **Product search on phones:** a tapped suggestion is now taken on the end of the tap. Before, the form redrew under the finger: the rest of the tap could land on the "＋ New" customer button (the full-screen new-customer pop-up) or the typed text picked the first match instead of the product tapped, so it had to be done twice. Same fix in the depot product search.
+- **No automatic new-customer pop-up:** it opens only from "＋ New".
+- **Depot selected:** no suggested outside transporter; the price card says "Our own transport from <depot town>".
+- **Show transport on the quotation (tick box in the quotation panel, on by default):** unticked, the quotation shows only the rate per unit with and without GST, on screen, in the copied message, in the WhatsApp text and in the PDF (no basic/transport columns). The price does not change. Each saved quotation remembers the choice.
+- **Quotation email:** gives only the landed price per unit without GST and with GST for each product. No breakup, order total or validity (they stay in the attached PDF).
+- **Phones:** the quotation bar at the bottom is one slim row (rate, Keep, Quotation, Copy) and the page leaves room below it, so it no longer hides content.
+
 ## 4.12.0 (v23) — depots get their own simple page
 
 - **Depots are no longer shown as refineries.** They are left out of the Companies list and get their own "🏬 Our depots" section, each with an "Open depot · products & prices" button. The depot page says "Depot", has "← Back to Depots", Activate/Deactivate and Delete depot.

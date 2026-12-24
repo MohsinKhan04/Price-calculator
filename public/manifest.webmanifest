@@ -2,9 +2,11 @@
   "name": "GEPL Price Intelligence",
   "short_name": "GEPL Prices",
   "description": "Goverdhan Energy & Petrochemicals price calculator and quotations",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#ffffff",
   "theme_color": "#1e1b4b",
   "icons": [

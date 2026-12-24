@@ -365,7 +365,16 @@
     .qd-foot .btn[disabled]{opacity:.5}
     .btn.wa{background:#25D366;border-color:#25D366;color:#06301a;font-weight:700}
     .btn.wa:hover{background:#1ebe5a;border-color:#1ebe5a}
-    @media (max-width:640px){ .qdock{left:8px;right:8px;bottom:8px;justify-content:space-between;padding:8px 10px} .qd-rate{width:100%} .qdock .btn{flex:1 1 auto;justify-content:center} }
+    .qdock .q-short{display:none}
+    /* Phones: the quotation bar is one slim row (rate, Keep, Quotation, Copy) and the page gets room below it, so it never covers content */
+    @media (max-width:640px){
+      .qdock{left:6px;right:6px;bottom:6px;flex-wrap:nowrap;justify-content:space-between;gap:6px;padding:5px 6px 5px 10px;border-radius:14px}
+      .qd-rate{flex-direction:column;align-items:flex-start;gap:0;margin-right:0;min-width:0;line-height:1.1}
+      .qd-rate b{font-size:15px} .qd-rate .tiny{font-size:9.5px} .qd-rate .qd-lbl{display:none}
+      .qdock .btn{flex:0 0 auto;justify-content:center;padding:7px 10px;font-size:12px;white-space:nowrap}
+      .qdock .q-long{display:none} .qdock .q-short{display:inline}
+      body:has(.qdock){padding-bottom:64px}
+    }
     /* compact quote form: less scrolling before the result */
     #qform .chips{gap:5px}
     #qform .chip{padding:3px 9px;font-size:12px;gap:4px}
@@ -497,6 +506,11 @@
           <button id="btn-header-home" type="button" class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold transition-colors flex items-center gap-1.5 shadow-sm" title="Go to Home / Quote Calculator">
             <span>🏠</span>
             <span class="hidden sm:inline">Home</span>
+          </button>
+
+          <!-- Shown only when the phone/computer can install the app and it is not installed yet -->
+          <button id="btn-install-app" type="button" hidden class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-sm" title="Install GEPL Price Intelligence as an app">
+            <span>📲</span><span>Install app</span>
           </button>
 
           <div id="cyclechip" class="hidden xl:flex items-center gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
@@ -3228,8 +3242,9 @@ function computeQuote(q) {
 
     const prev = prevIdx[s.id + "|" + q.product];
     const prevBasic = num(prev?.basic);
-    const matchingTransporters = findMatchingTransportersForRoute(origLoc, q.loc, q.product);
-    const suggestedTransporter = (route?.transporterId && trMap()[route.transporterId]) || matchingTransporters[0] || null;
+    // a depot delivers with our own transport, so no outside transporter is suggested for it
+    const matchingTransporters = s.isDepot ? [] : findMatchingTransportersForRoute(origLoc, q.loc, q.product);
+    const suggestedTransporter = s.isDepot ? null : ((route?.transporterId && trMap()[route.transporterId]) || matchingTransporters[0] || null);
     if (!veh && suggestedTransporter) {
       const vs = (suggestedTransporter.vehicles || []).filter(v => num(v.capacity));
       veh = vs.find(v => !v.unit || v.unit === pr?.unit) || vs[0] || null;
@@ -5337,12 +5352,21 @@ function viewQuote() {
     };
     const apply = p => { if (!p || p.id === q.product) return; q.product = p.id; reset(); saveWorkspaceState(200); viewQuote(); };
     const restore = () => { ps.value = label(prods.find(x => x.id === q.product) || prods[0]); };
-    // pointerdown + preventDefault keeps the input focused, so a tap on a suggestion is not lost to the blur
-    box?.addEventListener("pointerdown", e => { const b = e.target.closest("[data-pick]"); if (!b) return; e.preventDefault(); const p = prods.find(x => x.id === b.dataset.pick); hideBox(); if (p && p.id !== q.product) apply(p); else { restore(); ps.blur(); } });
+    // A tap on a suggestion is taken on "click", the last event of a tap. (Taking it earlier redrew the form under the
+    // finger, so the rest of the tap landed on what was below: the "＋ New" customer button opened its pop-up, and the
+    // blur picked the first match of the typed text instead of the product tapped.)
+    let picking = false;
+    box?.addEventListener("pointerdown", e => { if (e.target.closest("[data-pick]")) { picking = true; e.preventDefault(); } });
+    box?.addEventListener("click", e => {
+      const b = e.target.closest("[data-pick]"); picking = false; if (!b) return;
+      e.preventDefault(); e.stopPropagation();
+      const p = prods.find(x => x.id === b.dataset.pick); hideBox();
+      if (p && p.id !== q.product) { ps.value = label(p); apply(p); } else { restore(); ps.blur(); }
+    });
     ps.addEventListener("focus", () => { ps.select(); showBox(); });
     ps.addEventListener("input", showBox);
     ps.addEventListener("blur", () => setTimeout(() => {
-      if (!document.body.contains(ps)) return;
+      if (!document.body.contains(ps) || picking) return;
       hideBox();
       const cur = prods.find(x => x.id === q.product);
       if (cur && ps.value === label(cur)) return;
@@ -5495,7 +5519,7 @@ function renderQuoteResults() {
           <p class="text-xs text-slate-300 mt-1 flex flex-wrap items-center gap-3 font-mono">
             <span>Product: <strong class="text-white">${esc(R.pr?.name)}</strong></span>
             <span>&bull;</span>
-            <span>Suggested Transporter: <strong class="text-sky-300">${B.suggestedTransporter ? `${esc(B.suggestedTransporter.name)}${B.suggestedTransporter.phone ? ` · 📞 ${esc(B.suggestedTransporter.phone)}` : ""}` : esc(trName(B.route) || `${B.route?.loading || B.s.loading} → ${B.route?.delivery || q.loc}`)}</strong></span>
+            ${B.s.isDepot ? `<span>Transport: <strong class="text-sky-300">🚚 Our own transport from ${esc(B.s.loading)}</strong></span>` : `<span>Suggested Transporter: <strong class="text-sky-300">${B.suggestedTransporter ? `${esc(B.suggestedTransporter.name)}${B.suggestedTransporter.phone ? ` · 📞 ${esc(B.suggestedTransporter.phone)}` : ""}` : esc(trName(B.route) || `${B.route?.loading || B.s.loading} → ${B.route?.delivery || q.loc}`)}</strong></span>`}
             <span>&bull;</span>
             <span>Credit Terms: <strong class="text-amber-300">${R.days ? `${R.days} days (${B.effDays} eff. days)` : "Cash sale (no credit cost)"}</strong></span>
           </p>
@@ -5798,7 +5822,7 @@ function selectText(el) { const r = document.createRange(); r.selectNodeContents
 
 function quoteMessage(r, R) {
   const q = UI.q, u = R.pr.unit, valid = nextRevision(cycleNow(R.cyc.effectiveDate));
-  return `${q.customer ? `Dear ${q.customer},\n\n` : ""}Our offer for ${R.pr.name}, delivered at ${q.loc}:\n\nBasic price: ${inr(r.rate - r.freight)} per ${u}\nTransport: ${inr(r.freight)} per ${u}\nRate: ${inr(r.rate)} per ${u} + GST ${nf(R.gst)}%\nRate incl. GST: ${inr(r.rateGst, 2)} per ${u}${R.qty ? `\nQuantity: ${nf(R.qty, 2)} ${u}\nOrder value: ${nf(R.qty, 2)} × ${inr(r.rate)} = ${inr(r.rate * R.qty)} + GST ${inr((r.rateGst - r.rate) * R.qty)} = ${inr(r.rateGst * R.qty)} incl. GST` : ""}\nPayment: ${R.days ? nf(R.days) + " days credit" : "advance"}\nValidity: till ${fmtDate(dayBefore(valid))} (next refinery price revision)\n\n${tpl().companyName}`;
+  return `${q.customer ? `Dear ${q.customer},\n\n` : ""}Our offer for ${R.pr.name}, delivered at ${q.loc}:\n\n${qHideT() ? "" : `Basic price: ${inr(r.rate - r.freight)} per ${u}\nTransport: ${inr(r.freight)} per ${u}\n`}Rate: ${inr(r.rate)} per ${u} + GST ${nf(R.gst)}%\nRate incl. GST: ${inr(r.rateGst, 2)} per ${u}${R.qty ? `\nQuantity: ${nf(R.qty, 2)} ${u}\nOrder value: ${nf(R.qty, 2)} × ${inr(r.rate)} = ${inr(r.rate * R.qty)} + GST ${inr((r.rateGst - r.rate) * R.qty)} = ${inr(r.rateGst * R.qty)} incl. GST` : ""}\nPayment: ${R.days ? nf(R.days) + " days credit" : "advance"}\nValidity: till ${fmtDate(dayBefore(valid))} (next refinery price revision)\n\n${tpl().companyName}`;
 }
 
 function breakdown(r, R) {
@@ -8563,16 +8587,18 @@ function viewRefineries(passedHost) {
       const lines = dpLines(d);
       pin?.addEventListener("focus", () => { pin.select(); showSugg(); });
       pin?.addEventListener("input", showSugg);
-      pin?.addEventListener("blur", () => setTimeout(() => box?.classList.add("hidden"), 150));
+      let dpPicking = false;
+      pin?.addEventListener("blur", () => setTimeout(() => { if (!dpPicking) box?.classList.add("hidden"); }, 150));
       pin?.addEventListener("keydown", e => {
         if (e.key !== "Enter") return;
         e.preventDefault();
         const first = box?.querySelector("[data-dp-pick],[data-dp-create]");
-        first?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        first?.click();
       });
-      box?.addEventListener("pointerdown", e => {
-        const b = e.target.closest("[data-dp-pick],[data-dp-create]"); if (!b) return;
-        e.preventDefault(); keepInputs();
+      box?.addEventListener("pointerdown", e => { if (e.target.closest("[data-dp-pick],[data-dp-create]")) { dpPicking = true; e.preventDefault(); } });
+      box?.addEventListener("click", e => {
+        const b = e.target.closest("[data-dp-pick],[data-dp-create]"); dpPicking = false; if (!b) return;
+        e.preventDefault(); e.stopPropagation(); keepInputs();
         if (b.dataset.dpPick) {
           const pid = b.dataset.dpPick, had = lines.find(x => x.productId === pid);
           if (had) { loadEdit(had); return; }
@@ -11130,6 +11156,11 @@ async function applyMaster() {
 }
 
 /* ================= QUOTATION BASKET & BUILT-IN A4 PDF WRITER ================= */
+// "Show transport on the quotation" (ticked by default). Unticked, the quotation shows only the rate per unit: the price
+// is the same, the transport part of it is just not written separately. Kept on this device; each saved quotation records it.
+const Q_HIDE_T_KEY = "gepl_q_hide_transport";
+function qHideT() { try { return localStorage.getItem(Q_HIDE_T_KEY) === "1"; } catch (e) { return false; } }
+function setQHideT(on) { try { localStorage.setItem(Q_HIDE_T_KEY, on ? "1" : "0"); } catch (e) {} }
 function qdoc() { return UI.qdoc = UI.qdoc || { lines: [], cust: { name: "", address: "", attn: "", phone: "", gstin: "" }, ref: "" }; }
 function lineFrom(r, R) {
   return {
@@ -11198,8 +11229,8 @@ function quotationPanel(r, R) {
     const stale = same && (Math.abs((l.rate || 0) - r.rate) > 0.5 || (num(l.qty) || 0) !== (R.qty || 0) || (l.credit || 0) !== (R.days || 0));
     return `<div class="qline2"><div class="ql-head"><div><b>${esc(l.product)}</b>${l.pinned ? "" : ' <span class="pill info" title="This line changes by itself when you change the calculation">follows calculator</span>'}<span class="tiny" style="display:block">${esc(l.location)}${l.qty ? ` · ${nf(l.qty, 2)} ${l.unit}` : ""}${l.source ? ` · ${esc(l.source)}` : ""} · price per ${l.unit}</span></div><button class="btn small danger" data-qrm="${i}" type="button" aria-label="Remove line">✕</button></div>
       ${b ? (() => { const o = orderTotals(l); const cols = (a, c) => `<b>${a}</b>${o ? `<b>${c}</b>` : ""}`; return `<div class="ql-row ql-th ${o ? "ql3" : ""}"><span></span><span>per ${l.unit}</span>${o ? `<span>${nf(o.qty, 2)} ${l.unit}</span>` : ""}</div>
-        <div class="ql-row ${o ? "ql3" : ""}"><span>Basic price</span>${cols(inr(b.basic), o ? inr(o.product) : "")}</div>
-        <div class="ql-row ${o ? "ql3" : ""}"><span>Transport</span>${cols(inr(b.transport), o ? inr(o.transport) : "")}</div>
+        ${qHideT() ? "" : `<div class="ql-row ${o ? "ql3" : ""}"><span>Basic price</span>${cols(inr(b.basic), o ? inr(o.product) : "")}</div>
+        <div class="ql-row ${o ? "ql3" : ""}"><span>Transport</span>${cols(inr(b.transport), o ? inr(o.transport) : "")}</div>`}
         <div class="ql-row ql-tot ${o ? "ql3" : ""}"><span>Without GST</span>${cols(inr(b.rate), o ? inr(o.sub) : "")}</div>
         <div class="ql-row ${o ? "ql3" : ""}"><span>GST ${nf(b.gstPct)}%</span>${cols(inr(b.gst, 2), o ? inr(o.gst, 2) : "")}</div>
         <div class="ql-row ql-tot ql-gst ${o ? "ql3" : ""}"><span>With GST</span>${cols(inr(b.rateGst, 2), o ? inr(o.total, 2) : "")}</div>`; })() : `<div class="ql-row ql-tot"><span>Rate without GST</span><b>${inr(l.rate)}</b></div>`}
@@ -11207,16 +11238,19 @@ function quotationPanel(r, R) {
   }).join("")}</div>`
     : `<div class="qd-empty"><div style="font-size:30px">🧾</div><b>Nothing to quote yet</b><span class="tiny">Change the calculation and the product appears here by itself. Press <b>📌 Keep &amp; add another product</b> to quote more than one product in one PDF.</span></div>`;
   return `<div class="qdock" role="region" aria-label="Quotation actions">
-    <div class="qd-rate"><span class="tiny">Customer rate</span><b>${inr(r.rate)}</b><span class="tiny">/${u} + GST</span></div>
-    <button class="btn lime" id="qadd" type="button" ${S.canQuote ? "" : "disabled"} title="${esc(shortName(R.pr))} to ${esc(UI.q.loc)} at ${inr(r.sell)}/${u}">${kept ? "✓ Kept in quotation" : "📌 Keep &amp; add another product"}</button>
+    <div class="qd-rate"><span class="tiny qd-lbl">Customer rate</span><b>${inr(r.rate)}</b><span class="tiny">/${u} + GST</span></div>
+    <button class="btn lime" id="qadd" type="button" ${S.canQuote ? "" : "disabled"} title="${esc(shortName(R.pr))} to ${esc(UI.q.loc)} at ${inr(r.sell)}/${u}">${kept ? `<span class="q-long">✓ Kept in quotation</span><span class="q-short">✓ Kept</span>` : `<span class="q-long">📌 Keep &amp; add another product</span><span class="q-short">📌 Keep</span>`}</button>
     <button class="btn primary" id="qopen" type="button">🧾 Quotation${d.lines.length ? ` <span class="qd-n">${d.lines.length}</span>` : ""}</button>
-    <button class="btn" id="copymsg" type="button" title="Copy a short WhatsApp / Email message">📋 Copy</button>
+    <button class="btn" id="copymsg" type="button" title="Copy a short WhatsApp / Email message" aria-label="Copy message">📋<span class="q-long"> Copy</span></button>
   </div>
   <div class="qd-back" id="qd-back" ${open ? "" : "hidden"}></div>
   <aside class="qdrawer ${open ? "open" : ""}" id="qdrawer" aria-label="Customer quotation">
     <div class="qd-head"><div><h3>Customer Quotation</h3><span class="tiny">${d.lines.length} line${d.lines.length === 1 ? "" : "s"}${total ? ` · total ${inr(total, 2)} incl. GST` : ""}</span></div><button class="btn small" id="qclose" type="button" aria-label="Close">✕</button></div>
     <div class="qd-body">
       ${lines}
+      <label class="tiny" style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--sunk)">
+        <input type="checkbox" id="qc-showt" ${qHideT() ? "" : "checked"} style="margin-top:2px">
+        <span><b>Show transport on the quotation</b><br>Untick to show only the rate per unit (with and without GST). The price does not change.</span></label>
       <div class="field"><label class="lbl" for="qc-name">Customer</label><input type="text" id="qc-name" value="${esc(d.cust.name || UI.q.customer)}" placeholder="Company name"></div>
       <div class="field"><label class="lbl" for="qc-email">Customer email</label><input type="text" id="qc-email" inputmode="email" autocomplete="off" value="${esc(d.cust.email || "")}" placeholder="e.g. purchase@customer.com"></div>
       <div class="field"><label class="lbl" for="qc-phone">Customer number (WhatsApp)</label><input type="text" id="qc-phone" inputmode="tel" autocomplete="tel" value="${esc(d.cust.phone || "")}" placeholder="e.g. 98765 43210"></div>
@@ -11260,7 +11294,8 @@ function bindQuotationPanel(box, r, R) {
   box.querySelectorAll("[data-qrm]").forEach(b => b.onclick = () => { d.lines.splice(+b.dataset.qrm, 1); saveWorkspaceState(200); renderQuoteResults(); });
   const f = (id, set) => { const el = box.querySelector(id); if (el) el.addEventListener("input", e => { set(e.target.value); saveWorkspaceState(350); }); };
   f("#qc-name", v => d.cust.name = v); f("#qc-addr", v => d.cust.address = v); f("#qc-gst", v => d.cust.gstin = v); f("#qc-phone", v => d.cust.phone = v); f("#qc-email", v => d.cust.email = v.trim());
-  const dr = box.querySelector("#qdraft"); if (dr) dr.onclick = () => { pullCust(box); downloadQuotation({ ...d, cust: { ...d.cust }, number: "DRAFT", date: todayISO() }); };
+  const st = box.querySelector("#qc-showt"); if (st) st.onchange = () => { setQHideT(!st.checked); renderQuoteResults(); toast(st.checked ? "Transport is shown on the quotation" : "Transport is left out of the quotation (the rate stays the same)"); };
+  const dr = box.querySelector("#qdraft"); if (dr) dr.onclick = () => { pullCust(box); downloadQuotation({ ...d, cust: { ...d.cust }, number: "DRAFT", date: todayISO(), hideTransport: qHideT() }); };
   const sg = box.querySelector("#qsend"); if (sg) sg.onclick = () => sendQuotationGmail(box);
   const qm = box.querySelector("#qmail"); if (qm) qm.onclick = () => sendQuotationEmail(box, qm);
   const wa = box.querySelector("#qwa"); if (wa) wa.onclick = () => sendQuotationWhatsApp(box);
@@ -11301,7 +11336,7 @@ async function saveQuotation(opts) {
     const number = `${tpl().quotePrefix}/${fy}/${String(n).padStart(4, "0")}`;
     const doc = {
       type: "quotation", number, date, createdAt: new Date().toISOString(), by: (await myId()) || "",
-      cust: { ...d.cust }, ref: d.ref, lines: JSON.parse(JSON.stringify(d.lines)),
+      cust: { ...d.cust }, ref: d.ref, lines: JSON.parse(JSON.stringify(d.lines)), hideTransport: qHideT(),
       customer: d.cust.name, location: [...new Set(d.lines.map(l => l.location))].join(", "),
       productName: d.lines.map(l => shortNameOf(l.productId, l.product)).join(", ")
     };
@@ -11355,14 +11390,16 @@ function pdfSignerName(T) {
   return T.signName && !sameCompanyLine(T.signName, T.companyName) ? T.signName : "";
 }
 function gmailBody(doc, noSig) {
+  // The email gives only the landed price per unit, without and with GST. The full breakup, quantities and validity are
+  // in the attached PDF.
   const L = doc.lines || [], co = tpl().companyName;
   const parts = L.map(l => {
-    const b = lineBreakup(l), o = orderTotals(l), u = l.unit;
-    if (!b) return `- ${l.product} (${l.location})`;
-    return `${l.product} - delivered at ${l.location}\n  Basic price ${inr(b.basic)} + Transport ${inr(b.transport)} = ${inr(b.rate)} per ${u} + GST ${nf(b.gstPct)}%\n  Rate incl. GST: ${inr(b.rateGst, 2)} per ${u}${o ? `\n  Order ${nf(o.qty, 2)} ${u}: ${inr(o.sub)} + GST ${inr(o.gst)} = ${inr(o.total)} incl. GST` : ""}`;
+    const u = l.unit;
+    if (l.rate == null) return `- ${l.product} (${l.location})`;
+    const withGst = l.rateGst != null ? l.rateGst : l.rate * (1 + (l.gst || 0) / 100);
+    return `${l.product} - delivered at ${l.location}\n  Landed price without GST: ${inr(l.rate)} per ${u}\n  Landed price with GST (${nf(l.gst || 0)}%): ${inr(withGst, 2)} per ${u}`;
   });
-  const cyc = L[0]?.cycleDate || latestCycle()?.effectiveDate || todayISO();
-  return `Dear ${doc.cust?.name || "Sir/Madam"},\n\nThank you for your enquiry. Please find attached our quotation ${doc.number} dated ${fmtDate(doc.date)}.\n\n${parts.join("\n\n")}\n\nValidity: till ${fmtDate(dayBefore(nextRevision(cycleNow(cyc, doc.date))))}\n\nKindly revert for any clarification.${noSig ? "" : `\n\n${S.mySigText || `Regards,\n${co}`}`}`;
+  return `Dear ${doc.cust?.name || "Sir/Madam"},\n\nThank you for your enquiry. Please find attached our quotation ${doc.number} dated ${fmtDate(doc.date)}.\n\n${parts.join("\n\n")}\n\nKindly revert for any clarification.${noSig ? "" : `\n\n${S.mySigText || `Regards,\n${co}`}`}`;
 }
 // Email the quotation from the app (Settings -> Email & images): an HTML email with the sender's signature and the
 // company logo, the PDF attached, replies to the sender. Click once to arm, again to send.
@@ -11422,7 +11459,7 @@ function whatsappText(doc) {
   const parts = L.map(l => {
     const b = lineBreakup(l), o = orderTotals(l), u = l.unit;
     if (!b) return `*${l.product}* (${l.location})`;
-    return `*${l.product}* - delivered at ${l.location}\nBasic price ${inr(b.basic)} + Transport ${inr(b.transport)} = *${inr(b.rate)}* per ${u} + GST ${nf(b.gstPct)}%\nRate incl. GST: *${inr(b.rateGst, 2)}* per ${u}${o ? `\nOrder ${nf(o.qty, 2)} ${u}: ${inr(o.sub)} + GST ${inr(o.gst)} = *${inr(o.total)}* incl. GST` : ""}`;
+    return `*${l.product}* - delivered at ${l.location}\n${doc.hideTransport ? `Rate *${inr(b.rate)}* per ${u} + GST ${nf(b.gstPct)}%` : `Basic price ${inr(b.basic)} + Transport ${inr(b.transport)} = *${inr(b.rate)}* per ${u} + GST ${nf(b.gstPct)}%`}\nRate incl. GST: *${inr(b.rateGst, 2)}* per ${u}${o ? `\nOrder ${nf(o.qty, 2)} ${u}: ${inr(o.sub)} + GST ${inr(o.gst)} = *${inr(o.total)}* incl. GST` : ""}`;
   });
   const cyc = cycleNow(L[0]?.cycleDate || latestCycle()?.effectiveDate, doc.date);
   return `Dear ${doc.cust?.name || "Sir/Madam"},\n\nThank you for your enquiry. Our quotation *${doc.number}* dated ${fmtDate(doc.date)}:\n\n${parts.join("\n\n")}\n\nValidity: till ${fmtDate(dayBefore(nextRevision(cyc)))}\n\n${S.mySigText || `Regards,\n${co}`}`;
@@ -11531,7 +11568,8 @@ function buildQuotationPdf(doc){
     y-=h;line(M,y,W-2*M+M,y);
   });
   if(showAmt){const tot=doc.lines.reduce((a,l)=>a+(l.qty?l.rateGst*l.qty:0),0);need(22);rect(M,y-20,W-2*M,20,C.limeSoft);text("Total (incl. GST)",W-M-cols[cols.length-1][1]-14,y-14,9,true,C.ink,"right");text(rs(tot),W-M-6,y-14,9.5,true,C.brand,"right");y-=20}
-  const bl=doc.lines.filter(l=>lineBreakup(l));
+  const hideT=!!doc.hideTransport;   // "Show transport on the quotation" was unticked: no basic/transport split anywhere
+  const bl=hideT?[]:doc.lines.filter(l=>lineBreakup(l));
   if(bl.length){
     y-=14;need(70);text("Price breakup (per unit)",M,y,10,true,C.brand);y-=8;
     const bw=68,bcols=[["Product / delivered at",W-2*M-5*bw,"left"],["Basic price (Rs.)",bw,"right"],["Transport (Rs.)",bw,"right"],["Rate excl. GST (Rs.)",bw,"right"],["GST (Rs.)",bw,"right"],["Rate incl. GST (Rs.)",bw,"right"]];
@@ -11551,16 +11589,17 @@ function buildQuotationPdf(doc){
   const ol=doc.lines.filter(l=>orderTotals(l));
   if(ol.length){
     y-=8;need(70);text("Order value (quantity x rate)",M,y,10,true,C.brand);y-=8;
-    const oc=[["Product",W-2*M-6*66,"left"],["Qty",66,"right"],["Basic price (Rs.)",66,"right"],["Transport (Rs.)",66,"right"],["Total excl. GST (Rs.)",66,"right"],["GST (Rs.)",66,"right"],["Total incl. GST (Rs.)",66,"right"]];
+    const okeep=hideT?[0,1,4,5,6]:[0,1,2,3,4,5,6];
+    const oc=[["Product",W-2*M-(okeep.length-1)*66,"left"],["Qty",66,"right"],["Basic price (Rs.)",66,"right"],["Transport (Rs.)",66,"right"],["Total excl. GST (Rs.)",66,"right"],["GST (Rs.)",66,"right"],["Total incl. GST (Rs.)",66,"right"]].filter((c,ci)=>okeep.includes(ci));
     const oHead=()=>{rect(M,y-20,W-2*M,22,C.brand);let x=M;oc.forEach(([h,w,al])=>{const tx=al==="right"?x+w-5:x+5;const ls=wrap(h,7,true,w-6);ls.slice(0,2).forEach((l,i)=>text(l,tx,y-(ls.length>1?8:12)-i*8.5,7,true,C.white,al));x+=w});y-=22};
     oHead();
     ol.forEach((l,i)=>{const o=orderTotals(l);
-      const vals=[`${l.product}`,`${nf(o.qty,2)} ${l.unit}`,rs(o.product),rs(o.transport),rs(o.sub),rs(o.gst),rs(o.total)];
+      const vals=[`${l.product}`,`${nf(o.qty,2)} ${l.unit}`,rs(o.product),rs(o.transport),rs(o.sub),rs(o.gst),rs(o.total)].filter((v,ci)=>okeep.includes(ci));
       const cells=vals.map((v,ci)=>wrap(v,8,false,oc[ci][1]-8));
       const h=Math.max(...cells.map(c=>c.length))*10+10;
       if(y-h<70){newPage();y-=6;oHead()}
       if(i%2===1)rect(M,y-h,W-2*M,h,C.limeSoft);
-      let x=M;cells.forEach((ls,ci)=>{const[_,w,al]=oc[ci];const tx=al==="right"?x+w-5:x+5;ls.forEach((tt,li)=>text(tt,tx,y-13-li*10,8,ci===6,C.ink,al));x+=w});
+      let x=M;cells.forEach((ls,ci)=>{const[_,w,al]=oc[ci];const tx=al==="right"?x+w-5:x+5;ls.forEach((tt,li)=>text(tt,tx,y-13-li*10,8,ci===oc.length-1,C.ink,al));x+=w});
       y-=h;line(M,y,W-M,y);
     });
     if(ol.length>1){const g=ol.reduce((a,l)=>a+orderTotals(l).total,0);need(20);rect(M,y-18,W-2*M,18,C.limeSoft);text("Grand total (incl. GST)",W-M-72,y-12,9,true,C.ink,"right");text(rs(g),W-M-5,y-12,9,true,C.brand,"right");y-=18}
@@ -14294,6 +14333,31 @@ async function crmOpenSendModal(opts) {
 document.addEventListener("click", e => { const a = e.target.closest && e.target.closest('[data-nav="customers"],[data-nav-pill="customers"]'); if (a) { CRM.profileId = null; CRM.profile = null; } }, true);
 
 boot();
+</script>
+<script>
+/* Install as an app. Android / desktop Chrome and Edge: the "📲 Install app" button appears when the browser allows it and
+   installs the app in one tap. iPhone / iPad (Safari has no install prompt): the button explains Share → Add to Home Screen.
+   Already running as an installed app: no button. */
+(function () {
+  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+  let deferred = null;
+  const btn = () => document.getElementById("btn-install-app");
+  const show = on => { const b = btn(); if (b) b.hidden = !on || standalone(); };
+  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferred = e; show(true); });
+  addEventListener("appinstalled", () => { deferred = null; show(false); try { toast("App installed. Open it from your home screen."); } catch (e) {} });
+  addEventListener("DOMContentLoaded", () => {
+    if (ios && !standalone()) show(true);
+    btn()?.addEventListener("click", async () => {
+      if (deferred) { deferred.prompt(); const r = await deferred.userChoice.catch(() => null); if (r && r.outcome === "accepted") show(false); deferred = null; return; }
+      const msg = ios
+        ? "To install on iPhone: open this page in Safari, tap the Share button (square with an arrow), then 'Add to Home Screen'."
+        : "To install: open the browser menu (⋮) and choose 'Install app' or 'Add to Home screen'.";
+      try { toast(msg); } catch (e) { alert(msg); }
+    });
+  });
+})();
 </script>
 </body>
 </html>

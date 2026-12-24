@@ -1,3 +1,13 @@
+## 4.12.0 (v23) — depots get their own simple page
+
+- **Depots are no longer shown as refineries.** They are left out of the Companies list and get their own "🏬 Our depots" section, each with an "Open depot · products & prices" button. The depot page says "Depot", has "← Back to Depots", Activate/Deactivate and Delete depot.
+- **Add a depot in two steps:** name + town (+ state), then the depot page opens to add products. The old long form with product rows is gone.
+- **One form to add or edit a depot product:** 1) Which product? (search box with suggestions; a name that is not in the list offers "＋ Create new product", with MT/KL) 2) Where does the depot get it? (refineries that have a price for it are listed first with their price, others below, or "Our own stock") 3) Transport to the depot, or the depot price for own stock; optional depot discount. A live line shows refinery price − discount + transport = depot price.
+- **Depot product list:** a table with product, bought from, refinery price − discount, transport, depot price (live from the refinery's latest list), depot discount, and Edit / Remove. A removed product is no longer quoted from that depot, even from older price lists.
+- **Delivery rates from the depot** can be added and removed on the depot page (towns without a rate use the road-distance estimate).
+- **Refinery "Add product":** when the search finds nothing, it now says whether the product is already at that refinery or not in the catalogue, with "＋ Create … and add it here".
+- Fixed: the phone "Effective from" line (v21) also showed on wide screens.
+
 ## 4.11.2 (v22) — nearest depot on top, app name in account emails
 
 - **Depot first:** when our own depot stocks the product (it is in the depot's product list and not switched off) and is the closest supply point to the delivery town by road, it is shown first and used as the suitable option with its calculated price (depot price + transport from the depot town), even if a farther refinery is cheaper. The card says how much above the lowest it is, and cheaper refineries say "cheaper, but farther than the depot". Example: MTO at the Nagpur depot, delivery to Saoner → Nagpur depot on top. Without depot stock the cheapest landed price ranks first as before.

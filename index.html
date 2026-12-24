@@ -69,6 +69,8 @@
     body.dark-mode .text-slate-500, body.dark-mode .text-slate-400 { color: #94a3b8 !important; }
     body.dark-mode .border-slate-100, body.dark-mode .border-slate-200, body.dark-mode .border-slate-200\/90, body.dark-mode .border-slate-300 { border-color: #334155 !important; }
     body.dark-mode .input-box-card { background: #0f172a !important; border-color: #334155 !important; }
+    /* the phone line with the effective date hides where the top-bar chip shows (same breakpoint as its xl:flex) */
+    @media (min-width: 1280px) { #cyclechip-m { display: none !important; } }
     body.dark-mode #q-prod-sugg { background: #0f172a; border-color: #334155; color: #e2e8f0; }
     body.dark-mode #q-prod-sugg [data-pick]:hover, body.dark-mode #q-prod-sugg .bg-indigo-50 { background: #1e293b; }
 
@@ -3146,11 +3148,15 @@ function computeQuote(q) {
     geocodeTownLive(q.loc.trim());
   }
 
+  // a depot is quoted only for the products it stocks (one removed from the depot must not come back from an older list)
+  const depotHas = src => src.isDepot && src.productStatus?.[q.product] !== false &&
+    ((src.depotProducts || []).some(d => doesProductMatch(d.productId, q.product)) || (src.products || []).some(pid => doesProductMatch(pid, q.product)));
   const rows = [], noprice = [];
   // nobody has a price under this product: look for one saved under another spelling of it
   const looseOk = !(S.catalog?.sources || []).some(s => s.active !== false && findLatestPriceEntryForSource(s, q.product, cyc).entry);
   for (const s of S.catalog?.sources || []) {
     if (s.active === false) continue;
+    if (s.isDepot && !depotHas(s)) continue;
     let foundPrice = findLatestPriceEntryForSource(s, q.product, cyc);
     if (!foundPrice.entry && looseOk) { foundPrice = findLatestPriceEntryForSource(s, q.product, cyc, true); if (foundPrice.entry) foundPrice.byName = true; }
     // A depot stocked from a refinery: its price is that refinery's latest price (after discount) plus the inbound cost to the
@@ -3257,8 +3263,6 @@ function computeQuote(q) {
   if (near && withKm.length > 1) near.nearest = true;
   // Our own depot that stocks this product and is the closest supply point to the delivery town goes on top, with its
   // calculated price, even when a farther refinery is cheaper (e.g. MTO at the Nagpur depot, delivery to Saoner).
-  const depotHas = src => src.isDepot && src.productStatus?.[q.product] !== false &&
-    ((src.depotProducts || []).some(d => doesProductMatch(d.productId, q.product)) || (src.products || []).some(pid => doesProductMatch(pid, q.product)));
   if (near && depotHas(near.s) && priced[0] !== near) {
     priced.splice(priced.indexOf(near), 1);
     priced.unshift(near);
@@ -7653,7 +7657,8 @@ function viewRefineries(passedHost) {
     const namedProds = (S.catalog.products || []).filter(p => (p.name || "").trim());
     const P = typeof prodMap === "function" ? prodMap() : Object.fromEntries(namedProds.map(p => [p.id, p]));
     const lc = typeof latestCycle === "function" ? latestCycle() : null;
-    const brandGroups = getRefineryBrandGroups();
+    // depots have their own section and page below, so they are not listed as refinery companies
+    const brandGroups = getRefineryBrandGroups().filter(g => !(g.items.length && g.items.every(it => it.s.isDepot)));
 
     UI.refMgr = UI.refMgr || {
       companyKey: null,
@@ -8158,7 +8163,7 @@ function viewRefineries(passedHost) {
                   <label class="label text-xs">2. Select Product (${filteredUnassigned.length} available)</label>
                   <select id="ref-prod-select" class="input input-sm bg-white">
                     ${filteredUnassigned.length === 0
-                      ? `<option value="">— No matching unassigned products —</option>`
+                      ? `<option value="">${searchQ && assignedPids.some(pid => norm(P[pid].name).includes(searchQ)) ? "— Already at this refinery —" : searchQ ? "— Not in the catalogue yet —" : "— All catalogue products are already here —"}</option>`
                       : filteredUnassigned.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.unit || "MT")})</option>`).join("")}
                   </select>
                 </div>
@@ -8168,6 +8173,9 @@ function viewRefineries(passedHost) {
                   </button>
                 </div>
               </div>
+              ${filteredUnassigned.length === 0 && searchQ ? `<div class="mt-2 text-xs ${assignedPids.some(pid => norm(P[pid].name).includes(searchQ)) ? "text-slate-600" : "text-amber-800"}">${assignedPids.some(pid => norm(P[pid].name).includes(searchQ))
+                ? `“${esc(rm.productSearch)}” is already in this refinery's list below.`
+                : `“${esc(rm.productSearch)}” is not in the product catalogue. <button type="button" id="btn-create-from-search" class="underline font-bold">＋ Create “${esc(rm.productSearch)}” and add it here</button> (set MT or KL in the unit box just below first).`}</div>` : ""}
               <div class="mt-3 pt-2.5 border-t border-indigo-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                 <span>Product not in catalogue yet? Create & assign it directly:</span>
                 <div class="flex items-center gap-2">
@@ -8259,8 +8267,6 @@ function viewRefineries(passedHost) {
       }))
       .filter(x => x.prods.length);
 
-    const depotProdsForForm = () => namedProds.concat(rm.depotNewProds.filter(p => !namedProds.some(x => x.id === p.id)));
-
     // What the refinery charges us for a product right now (the same lookup a quotation uses).
     const depotRefPrice = (srcId, pid) => {
       const src = (S.catalog.sources || []).find(x => x.id === srcId);
@@ -8271,358 +8277,408 @@ function viewRefineries(passedHost) {
       return { basic, disc: num(found.entry.maxDiscount) || 0 };
     };
 
-    const depotProdOptionsHtml = (ref, pidSel) => {
-      const list = ref ? ref.prods : depotProdsForForm().map(p => p.id);
-      return `<option value="">— product —</option>` + list.map(pid => {
-        const p = P[pid] || rm.depotNewProds.find(x => x.id === pid);
-        if (!p) return "";
-        return `<option value="${esc(pid)}" ${pidSel === pid ? "selected" : ""}>${esc(p.name)}${ref ? " — " + esc(ref.label) : ""}</option>`;
-      }).join("");
+    // ── Depots: a list of our depots, and one page per depot ──────────────────────────────────
+    // Depot price of a product = what the refinery charges us (price − discount, from the latest list)
+    // + transport to bring it to the depot. Or, for our own stock, a price typed here.
+    const dpRefs = (S.catalog.sources || [])
+      .filter(x => !x.isDepot && !x._companyPlaceholder && x.active !== false)
+      .map(x => ({ s: x, label: (x.name || formatSupplyPointDisplayName(_safeBrandName(x) || x.company || "", x.loading || "")).trim() }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    const dpRefLabel = id => { const r = dpRefs.find(x => x.s.id === id) || null; if (r) return r.label; const src = (S.catalog.sources || []).find(x => x.id === id); return src ? src.name : ""; };
+    // the depot's own entry in the latest list that has one (price typed for the depot, and its discount)
+    const dpOwnEntry = (d, pid) => { const f = findLatestPriceEntryForSource(d, pid, lc); return f && f.entry ? f.entry : null; };
+    const dpLines = d => {
+      const lines = (d.depotProducts || []).filter(x => x && x.productId).map(x => ({ ...x }));
+      _safeRefineryProducts(d).forEach(pid => { if (!lines.some(x => x.productId === pid)) lines.push({ productId: pid, type: "own" }); });
+      return lines.filter(x => d.productStatus?.[x.productId] !== false);
     };
-
-    const depotPriceCellHtml = (ref, pid, prevBasic, prevInbound, prevDisc) => {
-      const lbl = t => `<label class="label text-[10px] uppercase tracking-wider text-slate-400">${t}</label>`;
-      if (!ref) {
-        return `
-          <div>${lbl("Our cost ₹")}
-            <input data-depot-basic type="number" step="1" class="input input-sm bg-white w-32 font-mono text-right" value="${esc(prevBasic)}" placeholder="Basic ₹" /></div>
-          <div>${lbl("Discount ₹")}
-            <input data-depot-disc type="number" step="1" class="input input-sm bg-white w-28 font-mono text-right" value="${esc(prevDisc)}" placeholder="0" /></div>
-          <div class="text-[11px] text-slate-500 pb-2">Manufactured here — this is the depot price.</div>`;
+    // price at the depot right now, worked out the same way the calculator does it
+    const dpPriceNow = (d, x) => {
+      const own = dpOwnEntry(d, x.productId);
+      const disc = own ? (num(own.maxDiscount) || 0) : 0;
+      if (x.type === "refinery" && x.refineryId) {
+        const rp = depotRefPrice(x.refineryId, x.productId);
+        if (rp) return { rp, inbound: num(x.inbound) || 0, basic: Math.round(rp.basic - rp.disc + (num(x.inbound) || 0)), disc };
+        return { rp: null, inbound: num(x.inbound) || 0, basic: own ? num(own.basic) : num(x.basic), disc };
       }
-      const rp = pid ? depotRefPrice(ref.s.id, pid) : null;
-      const refBasic = rp ? rp.basic : 0, refDisc = rp ? rp.disc : 0;
-      const inbound = num(prevInbound) || 0;
-      const depot = rp ? Math.round(refBasic - refDisc + inbound) : null;
-      return `
-        <div>${lbl("Refinery price ₹")}
-          <input data-depot-refprice readonly class="input input-sm bg-slate-100 w-32 font-mono text-right" value="${rp ? esc(String(refBasic)) : ""}" placeholder="—" /></div>
-        <div>${lbl("Transport to depot ₹")}
-          <input data-depot-inbound type="number" step="1" class="input input-sm bg-white w-32 font-mono text-right" value="${esc(prevInbound)}" placeholder="₹ / unit" /></div>
-        <div>${lbl("Depot price ₹")}
-          <input data-depot-basic readonly class="input input-sm bg-indigo-50 border-indigo-200 w-32 font-mono text-right font-bold" value="${depot === null ? "" : esc(String(depot))}" placeholder="—" /></div>
-        <div>${lbl("Discount ₹")}
-          <input data-depot-disc type="number" step="1" class="input input-sm bg-white w-28 font-mono text-right" value="${esc(prevDisc)}" placeholder="0" /></div>
-        <div data-depot-formula class="text-[11px] text-slate-500 pb-2">${rp
-          ? `${inr(refBasic)} − ${inr(refDisc)} discount + ${inr(inbound)} transport = <b class="text-indigo-700">${inr(depot)}</b>`
-          : `<span class="text-amber-700">No refinery price for this product in the current cycle yet.</span>`}</div>`;
+      return { rp: null, inbound: 0, basic: own ? num(own.basic) : num(x.basic), disc };
     };
 
-    const depotProdRowHtml = (opts = {}) => {
-      const ref = depotRefineries.find(x => x.s.id === (opts.srcId || "")) || null;
-      const lbl = t => `<label class="label text-[10px] uppercase tracking-wider text-slate-400">${t}</label>`;
-      return `
-        <div class="depot-prod-row border border-slate-200 bg-white rounded-lg p-2.5 space-y-2">
-          <div class="flex flex-wrap items-end gap-2">
-            <div class="min-w-[210px] flex-1">
-              ${lbl("Bought from")}
-              <select data-depot-src class="input input-sm bg-white w-full">
-                <option value="own" ${!ref ? "selected" : ""}>🏭 Manufactured by us</option>
-                ${depotRefineries.map(x => `<option value="${esc(x.s.id)}" ${ref && ref.s.id === x.s.id ? "selected" : ""}>🏭 ${esc(x.label)}</option>`).join("")}
+    if (selectedRefineryItem && selectedRefineryItem.s.isDepot) { rm.depotId = selectedRefineryItem.s.id; rm.refineryId = null; }
+    const depotView = (S.catalog.sources || []).find(x => x.isDepot && x.id === rm.depotId) || null;
+    if (!depotView) rm.depotId = null;
+    let depotPageHtml = "";
+    if (depotView) {
+      const d = depotView;
+      const f = rm.dpForm = rm.dpForm || {};
+      const lines = dpLines(d);
+      const fProd = f.pid ? P[f.pid] : null;
+      const unitOf = pid => (P[pid] && P[pid].unit) || "unit";
+      const fUnit = fProd ? fProd.unit : (f.unit || "MT");
+      // refineries split by whether they have a price for the chosen product
+      const withPrice = [], withoutPrice = [];
+      dpRefs.forEach(r => { const rp = f.pid ? depotRefPrice(r.s.id, f.pid) : null; (rp ? withPrice : withoutPrice).push({ ...r, rp }); });
+      const srcRef = f.src && f.src !== "own" ? withPrice.concat(withoutPrice).find(r => r.s.id === f.src) : null;
+      const formula = () => {
+        if (!srcRef) return "";
+        if (!srcRef.rp) return `<span class="text-amber-800">${esc(srcRef.label)} has no price for ${esc(fProd ? fProd.name : "this product")} in the price list yet. Add it in Refinery rates first, or choose another refinery.</span>`;
+        const inb = num(f.inbound) || 0;
+        return `Refinery price ${inr(srcRef.rp.basic)} − refinery discount ${inr(srcRef.rp.disc)} + transport ${inr(inb)} = <b class="text-indigo-700">${inr(Math.round(srcRef.rp.basic - srcRef.rp.disc + inb))}</b> per ${esc(fUnit)} at the depot`;
+      };
+      const seenDel = new Set();
+      const deliveries = (S.routes?.rows || []).filter(r => {
+        if (num(r.rate) === null || !areLocationsEquivalent(r.loading || "", d.loading || "", false)) return false;
+        const k = norm(r.delivery || ""); if (!k || seenDel.has(k)) return false; seenDel.add(k); return true;
+      });
+      const step = (n, t, hint) => `<div class="flex items-baseline gap-2 mb-1"><span class="w-5 h-5 shrink-0 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center">${n}</span><span class="text-sm font-bold text-slate-900">${t}</span></div>${hint ? `<p class="text-[11px] text-slate-500 mb-1.5 ml-7">${hint}</p>` : ""}`;
+      depotPageHtml = `
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-200">
+          <div class="flex flex-wrap items-center gap-3">
+            <button type="button" id="btn-depot-back" class="btn btn-sm btn-ghost text-xs">← Back to Depots</button>
+            <div>
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-bold text-slate-900">🏬 ${esc(d.company || d.name)}</h3>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${d.active !== false ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-slate-200 text-slate-600"}">${d.active !== false ? "Active" : "Inactive"}</span>
+              </div>
+              <p class="text-xs text-slate-500">Depot in <b>${esc([d.loading, d.state].filter(Boolean).join(", "))}</b>. When a customer is nearest to this depot and it stocks the product, the calculator puts it first.</p>
+            </div>
+          </div>
+          ${canEdit ? `<div class="flex gap-2">
+            <button type="button" id="btn-depot-toggle" class="btn btn-sm btn-ghost text-xs">${d.active !== false ? "Deactivate" : "Activate"}</button>
+            <button type="button" id="btn-depot-delete" class="btn btn-sm btn-ghost text-xs text-rose-600">Delete depot</button>
+          </div>` : ""}
+        </div>
+
+        <div class="mb-5">
+          <div class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Products at this depot (${lines.length})</div>
+          ${lines.length ? `
+          <div class="overflow-x-auto border border-slate-200 rounded-xl">
+            <table class="w-full text-sm">
+              <thead class="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500"><tr>
+                <th class="text-left px-3 py-2">Product</th><th class="text-left px-3 py-2">Bought from</th>
+                <th class="text-right px-3 py-2">Refinery price − discount</th><th class="text-right px-3 py-2">Transport to depot</th>
+                <th class="text-right px-3 py-2">Depot price</th><th class="text-right px-3 py-2">Depot discount</th>${canEdit ? `<th class="px-3 py-2"></th>` : ""}
+              </tr></thead>
+              <tbody>
+              ${lines.map(x => {
+                const pr = dpPriceNow(d, x), p = P[x.productId];
+                const fromRef = x.type === "refinery" && x.refineryId;
+                return `<tr class="border-t border-slate-100">
+                  <td class="px-3 py-2 font-bold text-slate-900">${esc(p ? p.name : x.productId)} <span class="text-[11px] font-normal text-slate-400">${esc(unitOf(x.productId))}</span></td>
+                  <td class="px-3 py-2 text-slate-700">${fromRef ? `🏭 ${esc(dpRefLabel(x.refineryId) || x.refineryName || "Refinery")}` : "🏠 Our own stock"}</td>
+                  <td class="px-3 py-2 text-right font-mono">${fromRef ? (pr.rp ? `${inr(pr.rp.basic)} − ${nf(pr.rp.disc)}` : `<span class="text-amber-700 text-xs font-sans">no refinery price</span>`) : "—"}</td>
+                  <td class="px-3 py-2 text-right font-mono">${fromRef ? `+ ${nf(pr.inbound)}` : "—"}</td>
+                  <td class="px-3 py-2 text-right font-mono font-bold text-indigo-700">${pr.basic > 0 ? inr(pr.basic) : "—"}</td>
+                  <td class="px-3 py-2 text-right font-mono">${pr.disc ? "− " + nf(pr.disc) : "0"}</td>
+                  ${canEdit ? `<td class="px-3 py-2 text-right whitespace-nowrap"><button type="button" data-dp-edit="${esc(x.productId)}" class="btn btn-sm btn-ghost text-xs">Edit</button><button type="button" data-dp-remove="${esc(x.productId)}" class="btn btn-sm btn-ghost text-xs text-rose-600">Remove</button></td>` : ""}
+                </tr>`;
+              }).join("")}
+              </tbody>
+            </table>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-1.5">A product bought from a refinery follows that refinery's latest price automatically: when a new price list is saved, the depot price changes with it.</p>` : `
+          <div class="text-center py-6 text-slate-500 text-sm border border-dashed border-slate-300 rounded-xl">No products yet. Add the first one below.</div>`}
+        </div>
+
+        ${canEdit ? `
+        <div id="dp-form" class="bg-indigo-50/60 border border-indigo-200 rounded-xl p-4 mb-5">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <div class="font-bold text-sm text-indigo-950">${f.editing ? `Edit ${esc(fProd ? fProd.name : "product")} at this depot` : "Add a product to this depot"}</div>
+            ${f.editing || f.pid || f.newName ? `<button type="button" id="btn-dp-reset" class="text-xs text-slate-500 hover:text-slate-800">✕ ${f.editing ? "Cancel edit" : "Clear"}</button>` : ""}
+          </div>
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div>
+              ${step(1, "Which product?", "Type to search the product list. A product that is not there yet can be created here.")}
+              <div class="relative ml-7">
+                <input id="dp-prod" type="search" autocomplete="off" class="input input-sm bg-white w-full font-bold" placeholder="e.g. MTO, LDO, FO" value="${esc(fProd ? fProd.name : (f.newName || ""))}" ${f.editing ? "disabled" : ""} />
+                <div id="dp-prod-sugg" class="hidden absolute z-40 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-64 overflow-y-auto" style="left:0;right:0"></div>
+              </div>
+              ${f.newName && !f.pid ? `<div class="ml-7 mt-1.5 text-xs text-slate-700 flex items-center gap-2">New product, unit:
+                <select id="dp-new-unit" class="input input-sm bg-white w-20"><option value="MT" ${fUnit === "MT" ? "selected" : ""}>MT</option><option value="KL" ${fUnit === "KL" ? "selected" : ""}>KL</option></select></div>` : ""}
+            </div>
+            <div>
+              ${step(2, "Where does the depot get it?", "Pick the refinery you buy it from, or our own stock if you set the price yourself.")}
+              <select id="dp-src" class="input input-sm bg-white w-full ml-7" style="max-width:calc(100% - 1.75rem)" ${!f.pid && !f.newName ? "disabled" : ""}>
+                <option value="">— choose —</option>
+                <option value="own" ${f.src === "own" ? "selected" : ""}>🏠 Our own stock (I will type the price)</option>
+                ${withPrice.length ? `<optgroup label="Refineries with a price for this product">${withPrice.map(r => `<option value="${esc(r.s.id)}" ${f.src === r.s.id ? "selected" : ""}>🏭 ${esc(r.label)} · ${inr(r.rp.basic)}${r.rp.disc ? " − " + nf(r.rp.disc) : ""}</option>`).join("")}</optgroup>` : ""}
+                ${withoutPrice.length ? `<optgroup label="${f.pid ? "Other refineries (no price for this product yet)" : "Refineries"}">${withoutPrice.map(r => `<option value="${esc(r.s.id)}" ${f.src === r.s.id ? "selected" : ""}>🏭 ${esc(r.label)}</option>`).join("")}</optgroup>` : ""}
               </select>
             </div>
-            <div class="min-w-[190px] flex-1">
-              ${lbl("Product")}
-              <select data-depot-prod class="input input-sm bg-white w-full">${depotProdOptionsHtml(ref, opts.pid || "")}</select>
+            <div>
+              ${f.src === "own" ? `
+                ${step(3, `Depot price (₹ per ${esc(fUnit)})`, "What one unit costs us at the depot, before transport to the customer.")}
+                <input style="width:180px" id="dp-price" type="number" step="1" min="0" class="input input-sm bg-white w-40 ml-7 font-mono text-right" placeholder="e.g. 52000" value="${esc(f.price ?? "")}" />
+              ` : `
+                ${step(3, `Transport to the depot (₹ per ${esc(fUnit)})`, "What it costs to bring one unit from the refinery to this depot. Leave empty for none.")}
+                <input style="width:180px" id="dp-inbound" type="number" step="1" min="0" class="input input-sm bg-white w-40 ml-7 font-mono text-right" placeholder="e.g. 1500" value="${esc(f.inbound ?? "")}" ${!srcRef ? "disabled" : ""} />
+              `}
+              <div class="mt-3">
+                <div class="text-xs font-semibold text-slate-700 ml-7">Depot discount (optional, ₹ per ${esc(fUnit)})</div>
+                <p class="text-[11px] text-slate-500 ml-7 mb-1">Taken off the depot price in the calculator, like a refinery discount.</p>
+                <input style="width:180px" id="dp-disc" type="number" step="1" min="0" class="input input-sm bg-white w-40 ml-7 font-mono text-right" placeholder="0" value="${esc(f.disc ?? "")}" ${!f.src ? "disabled" : ""} />
+              </div>
             </div>
-            <button type="button" data-depot-rm-prod class="btn btn-sm btn-ghost text-rose-600 text-xs" aria-label="Remove product row">✕</button>
           </div>
-          <div data-depot-price-cell class="flex flex-wrap items-end gap-2">${depotPriceCellHtml(ref, opts.pid || "", "", "", "")}</div>
+          <div class="mt-4 pt-3 border-t border-indigo-100 flex flex-wrap items-center justify-between gap-3">
+            <div id="dp-formula" class="text-xs text-slate-600">${formula()}</div>
+            <button type="button" id="btn-dp-save" class="btn btn-sm btn-primary">${f.editing ? "Save changes" : "＋ Add to depot"}</button>
+          </div>
+        </div>` : ""}
+
+        <div class="border border-slate-200 rounded-xl p-4">
+          <div class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Delivery rates from this depot (optional)</div>
+          <p class="text-[11px] text-slate-500 mb-2">A fixed transport rate from the depot to a town. Towns without a rate use the road distance × ₹/km estimate.</p>
+          <div class="space-y-1.5 mb-2">
+            ${deliveries.length ? deliveries.map(r => `<div class="flex items-center justify-between gap-2 text-sm border-b border-slate-100 pb-1"><span>${esc(d.loading)} → <b>${esc(r.delivery)}</b></span><span class="flex items-center gap-2"><span class="font-mono">${inr(r.rate)}</span>${canEdit && r.note === "Depot delivery" ? `<button type="button" data-dp-del-route="${esc(r.id)}" class="btn btn-sm btn-ghost text-xs text-rose-600">Remove</button>` : ""}</span></div>`).join("") : `<div class="text-xs italic text-slate-400">No delivery rates yet.</div>`}
+          </div>
+          ${canEdit ? `<div class="flex flex-wrap items-center gap-2">
+            <input id="dp-del-town" class="input input-sm bg-white" style="width:220px;max-width:100%" placeholder="Town, e.g. Saoner" />
+            <input id="dp-del-rate" type="number" step="1" min="0" class="input input-sm bg-white font-mono text-right" style="width:140px" placeholder="₹ per unit" />
+            <button type="button" id="btn-dp-add-route" class="btn btn-sm btn-ghost bg-white border border-slate-300 text-xs">＋ Add rate</button>
+          </div>` : ""}
         </div>`;
-    };
-
-    const depotTransportRowHtml = () => `
-      <div class="depot-tr-row flex flex-wrap items-center gap-2">
-        <input data-depot-del class="input input-sm bg-white" style="min-width:200px" placeholder="Delivery point (e.g. Nagpur)" />
-        <input data-depot-rate type="number" step="1" class="input input-sm bg-white w-40 font-mono text-right" placeholder="Rate ₹ / unit" />
-        <button type="button" data-depot-rm-tr class="btn btn-sm btn-ghost text-rose-600 text-xs" aria-label="Remove delivery row">✕</button>
-      </div>`;
-
-    // Rebuild a row when its source or product changes (the price inputs depend on both).
-    const refreshDepotRow = (row) => {
-      if (!row) return;
-      const srcSel = row.querySelector("[data-depot-src]");
-      const prodSel = row.querySelector("[data-depot-prod]");
-      const ref = depotRefineries.find(x => x.s.id === (srcSel ? srcSel.value : "own")) || null;
-      const keepPid = prodSel ? prodSel.value : "";
-      const prevBasic = row.querySelector("[data-depot-basic]")?.value || "";
-      const prevInbound = row.querySelector("[data-depot-inbound]")?.value || "";
-      const prevDisc = row.querySelector("[data-depot-disc]")?.value || "";
-      if (prodSel) {
-        prodSel.innerHTML = depotProdOptionsHtml(ref, keepPid);
-        if (ref && !ref.prods.includes(prodSel.value)) prodSel.value = "";
-      }
-      const cell = row.querySelector("[data-depot-price-cell]");
-      if (cell) cell.innerHTML = depotPriceCellHtml(ref, prodSel ? prodSel.value : "", ref ? "" : prevBasic, prevInbound, prevDisc);
-    };
-
-    // Typing the transport rate only recalculates the depot price, so the input keeps focus.
-    const recalcDepotRow = (row) => {
-      if (!row) return;
-      const ref = depotRefineries.find(x => x.s.id === (row.querySelector("[data-depot-src]")?.value || "own"));
-      if (!ref) return;
-      const pid = row.querySelector("[data-depot-prod]")?.value || "";
-      const rp = pid ? depotRefPrice(ref.s.id, pid) : null;
-      if (!rp) return;
-      const inbound = num(row.querySelector("[data-depot-inbound]")?.value) || 0;
-      const depot = Math.round(rp.basic - rp.disc + inbound);
-      const out = row.querySelector("[data-depot-basic]");
-      if (out) out.value = String(depot);
-      const f = row.querySelector("[data-depot-formula]");
-      if (f) f.innerHTML = `${inr(rp.basic)} − ${inr(rp.disc)} discount + ${inr(inbound)} transport = <b class="text-indigo-700">${inr(depot)}</b>`;
-    };
+    }
 
     const depotHtml = !canEdit ? "" : (rm.showAddDepot ? `
       <div id="depot-panel" class="mt-4 border border-indigo-200 bg-indigo-50/70 rounded-xl p-4">
-        <div class="font-bold text-xs text-indigo-950 uppercase tracking-wider mb-1">Add Depot — buy from a refinery or make it here</div>
-        <div class="text-xs text-slate-600 mb-3">Depot price = refinery price − discount + transport to the depot. When you sell from the depot, transport from the depot to the delivery point is added on top.</div>
+        <div class="font-bold text-sm text-indigo-950 mb-1">🏬 Add a depot</div>
+        <div class="text-xs text-slate-600 mb-3">First give the depot a name and its town. On the next screen you add its products.</div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label class="label text-xs">Depot Name *</label>
-            <input id="depot-name" class="input input-sm bg-white" placeholder="e.g. Goverdhan Depot Vashi" />
-          </div>
-          <div>
-            <label class="label text-xs">City *</label>
-            <input id="depot-city" class="input input-sm bg-white" placeholder="e.g. Navi Mumbai" />
-          </div>
-          <div>
-            <label class="label text-xs">State</label>
-            <input id="depot-state" class="input input-sm bg-white" placeholder="e.g. Maharashtra" />
-          </div>
-        </div>
-        <div class="mt-3">
-          <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">Products at this depot</div>
-          <div id="depot-prod-rows" class="space-y-2">${depotProdRowHtml()}</div>
-          <div class="flex flex-wrap items-center gap-2 mt-2">
-            <button type="button" id="btn-depot-add-prod" class="btn btn-sm btn-ghost text-xs">＋ Add another product</button>
-            <span class="text-xs text-slate-500">Own product not listed?</span>
-            <input id="depot-new-prod" class="input input-sm bg-white w-52" placeholder="New product name" />
-            <select id="depot-new-prod-unit" class="input input-sm bg-white w-20">
-              <option value="MT">MT</option>
-              <option value="KL">KL</option>
-            </select>
-            <button type="button" id="btn-depot-create-prod" class="btn btn-sm btn-ghost bg-white border border-slate-300 text-xs">＋ Create product</button>
-          </div>
-        </div>
-        <div class="mt-3">
-          <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">Delivery from this depot — transport we charge on a sale</div>
-          <div id="depot-transport-rows" class="space-y-2">${depotTransportRowHtml()}</div>
-          <button type="button" id="btn-depot-add-tr" class="btn btn-sm btn-ghost text-xs mt-2">＋ Add another delivery point</button>
+          <div><label class="label text-xs">Depot name *</label><input id="depot-name" class="input input-sm bg-white" placeholder="e.g. Goverdhan Depot Kamptee" /></div>
+          <div><label class="label text-xs">Town / city *</label><input id="depot-city" class="input input-sm bg-white" placeholder="e.g. Nagpur" /></div>
+          <div><label class="label text-xs">State</label><input id="depot-state" class="input input-sm bg-white" placeholder="e.g. Maharashtra" /></div>
         </div>
         <div class="flex items-center gap-2 mt-3">
-          <button type="button" id="btn-save-depot" class="btn btn-sm btn-primary">Save Depot</button>
+          <button type="button" id="btn-save-depot" class="btn btn-sm btn-primary">Save and add products →</button>
           <button type="button" id="btn-cancel-depot" class="btn btn-sm btn-ghost">Cancel</button>
         </div>
       </div>
-    ` : `
-      <div class="mt-4 border border-dashed border-indigo-300 bg-indigo-50/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div class="font-bold text-sm text-slate-900">🏬 Add a Depot</div>
-          <div class="text-xs text-slate-600">A depot is a supply point we run ourselves. Add what it sells, where the stock came from (a refinery or our own plant) and the delivery rates from the depot.</div>
-        </div>
-        <button type="button" id="btn-show-add-depot" class="btn btn-sm btn-primary">＋ Add Depot</button>
-      </div>
-    `);
+    ` : "");
 
-    const depotSummaryHtml = !depotSources.length ? "" : `
-      <div class="mt-4 border border-slate-200 rounded-xl bg-white p-4">
-        <div class="font-bold text-xs uppercase tracking-wider text-slate-500 mb-2">Our depots (${depotSources.length})</div>
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          ${depotSources.map(s => {
-            const depotRows = (s.depotProducts && s.depotProducts.length)
-              ? s.depotProducts
-              : _safeRefineryProducts(s).map(pid => {
-                  const rp = depotRefPrice(s.id, pid);
-                  return { productId: pid, type: "own", basic: rp ? rp.basic : null };
-                });
-            const seenDelivery = new Set();
-            const deliveries = (S.routes?.rows || []).filter(r => {
-              if (num(r.rate) === null || norm(r.loading || "") !== norm(s.loading || "")) return false;
-              const k = norm(r.delivery || "");
-              if (!k || seenDelivery.has(k)) return false;
-              seenDelivery.add(k);
-              return true;
-            });
-            return `
-              <div class="border border-slate-200 rounded-lg p-3">
-                <div class="flex flex-wrap items-baseline justify-between gap-1">
-                  <div class="font-bold text-sm text-slate-900">🏬 ${esc(s.company || s.name)}</div>
-                  <div class="text-[11px] text-slate-500">${esc([s.loading, s.state].filter(Boolean).join(", "))}</div>
-                </div>
-                <div class="mt-2 space-y-1.5">
-                  ${depotRows.length ? depotRows.map(x => {
-                    const p = P[x.productId];
-                    const source = x.type === "refinery"
-                      ? `${esc(x.refineryName || "Refinery")} · ${inr(x.refineryBasic)} − ${inr(x.refineryDiscount || 0)} + ${inr(x.inbound || 0)} transport`
-                      : "manufactured here";
-                    return `<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span class="min-w-0"><b class="text-slate-800">${esc(p ? p.name : x.productId)}</b> <span class="text-slate-500">— ${source}</span></span>
-                      <span class="font-mono font-bold text-indigo-700 whitespace-nowrap">${inr(x.basic)} <span class="text-[10px] font-normal text-slate-400">depot</span></span>
-                    </div>`;
-                  }).join("") : `<div class="text-xs italic text-slate-400">No products yet</div>`}
-                </div>
-                <div class="mt-2 pt-2 border-t border-slate-100 text-[11px] text-slate-600">
-                  ${deliveries.length
-                    ? `<b>Delivery from this depot:</b> ${deliveries.map(r => `${esc(r.delivery)} ${inr(r.rate)}`).join(" · ")}`
-                    : `<span class="italic text-slate-400">No delivery rates yet.</span>`}
-                </div>
-              </div>`;
-          }).join("")}
+    const depotSummaryHtml = `
+      <div id="depot-list" class="mt-5 border border-slate-200 rounded-xl bg-white p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div>
+            <div class="font-bold text-sm text-slate-900">🏬 Our depots (${depotSources.length})</div>
+            <div class="text-xs text-slate-500">Supply points we run ourselves. Open a depot to add its products and prices.</div>
+          </div>
+          ${canEdit && !rm.showAddDepot ? `<button type="button" id="btn-show-add-depot" class="btn btn-sm btn-primary">＋ Add depot</button>` : ""}
         </div>
+        ${depotSources.length ? `<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          ${depotSources.map(d => {
+            const lines = dpLines(d);
+            return `<div class="border border-slate-200 rounded-lg p-3 flex flex-col gap-2 ${d.active === false ? "opacity-70" : ""}">
+              <div class="flex flex-wrap items-baseline justify-between gap-1">
+                <div class="font-bold text-sm text-slate-900">🏬 ${esc(d.company || d.name)}</div>
+                <div class="text-[11px] text-slate-500">${esc([d.loading, d.state].filter(Boolean).join(", "))}</div>
+              </div>
+              <div class="text-xs text-slate-600">${lines.length ? lines.map(x => { const pr = dpPriceNow(d, x); return `<b>${esc(P[x.productId]?.name || x.productId)}</b> ${pr.basic > 0 ? inr(pr.basic) : "—"}`; }).join(" · ") : `<span class="italic text-slate-400">No products yet</span>`}</div>
+              <button type="button" data-open-depot="${esc(d.id)}" class="btn btn-sm btn-primary self-start">Open depot · products & prices →</button>
+            </div>`;
+          }).join("")}
+        </div>` : `<div class="text-xs italic text-slate-400">No depots yet.</div>`}
       </div>`;
 
     host.innerHTML = `
       <div class="card p-5">
         <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">💡 <b>Only updating refinery prices?</b> You don't need this page. <a href="#master-rates" style="font-weight:800;text-decoration:underline">Go to Refinery rates →</a></div>
-        ${topToolbarHtml}
+        ${depotView ? depotPageHtml : `${topToolbarHtml}
         ${breadcrumbHtml}
         ${quickAddHtml}
         ${catalogDrawerHtml}
         ${stepBodyHtml}
         ${depotHtml}
-        ${depotSummaryHtml}
+        ${depotSummaryHtml}`}
       </div>
     `;
 
-    $("#btn-show-add-depot")?.addEventListener("click", () => { rm.showAddDepot = true; viewRefineries(); });
+    // ── Depot list and depot page ──
+    const openDepot = id => { rm.depotId = id; rm.dpForm = {}; rm.showAddDepot = false; viewRefineries(); host.scrollIntoView?.({ block: "start" }); };
+    $$("[data-open-depot]").forEach(b => b.addEventListener("click", () => openDepot(b.dataset.openDepot)));
+    $("#btn-show-add-depot")?.addEventListener("click", () => { rm.showAddDepot = true; viewRefineries(); $("#depot-name")?.focus(); });
     $("#btn-show-add-depot-top")?.addEventListener("click", () => {
-      rm.showAddDepot = true;
+      rm.depotId = null; rm.showAddDepot = true;
       viewRefineries();
       $("#depot-panel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      $("#depot-name")?.focus();
     });
-    $("#btn-cancel-depot")?.addEventListener("click", () => { rm.showAddDepot = false; rm.depotNewProds = []; viewRefineries(); });
-    $("#btn-depot-add-prod")?.addEventListener("click", () => {
-      $("#depot-prod-rows")?.insertAdjacentHTML("beforeend", depotProdRowHtml());
-    });
-    $("#btn-depot-add-tr")?.addEventListener("click", () => {
-      $("#depot-transport-rows")?.insertAdjacentHTML("beforeend", depotTransportRowHtml());
-    });
-    $("#depot-prod-rows")?.addEventListener("click", e => {
-      const b = e.target.closest("[data-depot-rm-prod]");
-      if (b && $$("#depot-prod-rows .depot-prod-row").length > 1) b.closest(".depot-prod-row")?.remove();
-    });
-    $("#depot-transport-rows")?.addEventListener("click", e => {
-      const b = e.target.closest("[data-depot-rm-tr]");
-      if (b && $$("#depot-transport-rows .depot-tr-row").length > 1) b.closest(".depot-tr-row")?.remove();
-    });
-    $("#depot-prod-rows")?.addEventListener("change", e => {
-      if (e.target.matches("[data-depot-src], [data-depot-prod]")) refreshDepotRow(e.target.closest(".depot-prod-row"));
-    });
-    $("#depot-prod-rows")?.addEventListener("input", e => {
-      if (e.target.matches("[data-depot-inbound]")) recalcDepotRow(e.target.closest(".depot-prod-row"));
-    });
-    $("#btn-depot-create-prod")?.addEventListener("click", () => {
-      const nameIn = ($("#depot-new-prod")?.value || "").trim();
-      const unit = $("#depot-new-prod-unit")?.value || "MT";
-      if (!nameIn) return toast("Please enter a product name.");
-      const exists = depotProdsForForm().find(p => norm(p.name) === norm(nameIn));
-      let pid;
-      if (exists) {
-        pid = exists.id;
-      } else {
-        pid = "p_" + norm(nameIn).replace(/[^a-z0-9]+/g, "_") + "_" + uid().slice(0, 4);
-        rm.depotNewProds.push({ id: pid, name: nameIn, unit, cat: "White liquid", density: 0.9, active: true });
-      }
-      const rows = $$("#depot-prod-rows .depot-prod-row");
-      let target = rows.find(r => r.querySelector("[data-depot-src]")?.value === "own" && !r.querySelector("[data-depot-prod]")?.value);
-      if (!target) {
-        $("#depot-prod-rows")?.insertAdjacentHTML("beforeend", depotProdRowHtml());
-        target = $$("#depot-prod-rows .depot-prod-row").pop();
-      }
-      if (target) {
-        const srcSel = target.querySelector("[data-depot-src]");
-        if (srcSel) srcSel.value = "own";
-        refreshDepotRow(target);
-        const prodSel = target.querySelector("[data-depot-prod]");
-        if (prodSel) prodSel.value = pid;
-      }
-      if ($("#depot-new-prod")) $("#depot-new-prod").value = "";
-      toast(exists ? `${nameIn} already existed — selected it.` : `${nameIn} created — enter its cost.`);
-    });
-
+    $("#btn-cancel-depot")?.addEventListener("click", () => { rm.showAddDepot = false; viewRefineries(); });
     $("#btn-save-depot")?.addEventListener("click", () => {
       const name = ($("#depot-name")?.value || "").trim();
       const city = ($("#depot-city")?.value || "").trim();
       const stateIn = ($("#depot-state")?.value || "").trim();
       if (!name) return toast("Please enter the depot name.");
-      if (!city) return toast("Please enter the depot city.");
-
-      const picked = $$("#depot-prod-rows .depot-prod-row").map(row => {
-        const srcId = row.querySelector("[data-depot-src]")?.value || "own";
-        const pid = row.querySelector("[data-depot-prod]")?.value || "";
-        if (!pid) return null;
-        const ref = depotRefineries.find(x => x.s.id === srcId) || null;
-        const rp = ref ? depotRefPrice(ref.s.id, pid) : null;
-        const inbound = num(row.querySelector("[data-depot-inbound]")?.value) || 0;
-        const basic = ref ? (rp ? Math.round(rp.basic - rp.disc + inbound) : null) : num(row.querySelector("[data-depot-basic]")?.value);
-        const disc = num(row.querySelector("[data-depot-disc]")?.value) || 0;
-        return { pid, ref, rp, inbound, basic, disc };
-      }).filter(Boolean);
-
-      if (!picked.length) return toast("Add at least one product to the depot.");
-      const noPrice = picked.find(x => !(x.basic > 0));
-      if (noPrice) {
-        const nm = P[noPrice.pid] ? P[noPrice.pid].name : noPrice.pid;
-        return toast(noPrice.ref
-          ? `No refinery price for ${nm} at ${noPrice.ref.label} in the current cycle.`
-          : `Please enter the cost of ${nm}.`);
-      }
-
-      // products created in this form now join the central catalogue
-      rm.depotNewProds.forEach(p => { if (!(S.catalog.products || []).some(x => x.id === p.id)) S.catalog.products.push(p); });
-      rm.depotNewProds = [];
-
+      if (!city) return toast("Please enter the depot town or city.");
+      const dupe = depotSources.find(x => norm(x.company || x.name) === norm(name) && norm(x.loading) === norm(city));
+      if (dupe) { toast(`${name} (${city}) already exists — opened it.`); return openDepot(dupe.id); }
       const depot = {
-        id: "s_" + uid(),
-        company: name,
-        brandName: name,
-        name: formatSupplyPointDisplayName(name, city),
-        loading: city,
-        locations: [city],
-        state: inferStateForCity(city, stateIn) || "",
-        active: true,
-        isDepot: true,
-        products: [...new Set(picked.map(x => x.pid))],
-        productStatus: {},
-        depotProducts: picked.map(x => ({
-          productId: x.pid,
-          type: x.ref ? "refinery" : "own",
-          refineryId: x.ref ? x.ref.s.id : "",
-          refineryName: x.ref ? x.ref.label : "",
-          refineryBasic: x.rp ? x.rp.basic : null,
-          refineryDiscount: x.rp ? x.rp.disc : null,
-          inbound: x.ref ? x.inbound : 0,
-          basic: x.basic
-        }))
+        id: "s_" + uid(), company: name, brandName: name, name: formatSupplyPointDisplayName(name, city),
+        loading: city, locations: [city], state: inferStateForCity(city, stateIn) || "", active: true,
+        isDepot: true, products: [], productStatus: {}, depotProducts: []
       };
       S.catalog.sources.push(depot);
-      saveDoc("master/catalog", S.catalog, 0);
-
-      if (lc) {
-        picked.forEach(x => {
-          const line = { sourceId: depot.id, productId: x.pid, basic: x.basic, maxDiscount: x.disc || null };
-          const i = lc.prices.findIndex(p => p.sourceId === depot.id && p.productId === x.pid);
-          if (i >= 0) lc.prices[i] = line; else lc.prices.push(line);
-        });
-        saveDoc("cycles/" + lc.id, lc, 0);
-      }
-
-      const deliveries = $$("#depot-transport-rows .depot-tr-row").map(row => ({
-        delivery: (row.querySelector("[data-depot-del]")?.value || "").trim(),
-        rate: num(row.querySelector("[data-depot-rate]")?.value)
-      })).filter(x => x.delivery && x.rate !== null);
-      if (deliveries.length) {
-        S.routes = S.routes || { rows: [] };
-        deliveries.forEach(d => {
-          S.routes.rows.unshift({ id: "r" + uid(), transporterId: "", loading: city, delivery: d.delivery, productId: picked[0].pid, company: "", rate: d.rate, minQty: null, note: "Depot delivery" });
-        });
-        saveDoc("master/routes", S.routes, 0);
-      }
-
-      rm.showAddDepot = false;
-      viewRefineries();
-      toast(`Depot ${name} (${city}) saved with ${picked.length} product${picked.length === 1 ? "" : "s"}${deliveries.length ? ` and ${deliveries.length} delivery rate${deliveries.length === 1 ? "" : "s"}` : ""}.${lc ? "" : " There is no price cycle yet, so its prices are not in a quotation until you upload prices."}`);
+      saveC(0);
+      toast(`Depot ${name} (${city}) saved. Now add its products.`);
+      openDepot(depot.id);
     });
+
+    if (depotView) {
+      const d = depotView, f = rm.dpForm;
+      const redraw = () => { viewRefineries(); };
+      const keepInputs = () => {
+        if ($("#dp-inbound")) f.inbound = $("#dp-inbound").value;
+        if ($("#dp-price")) f.price = $("#dp-price").value;
+        if ($("#dp-disc")) f.disc = $("#dp-disc").value;
+        if ($("#dp-new-unit")) f.unit = $("#dp-new-unit").value;
+      };
+      $("#btn-depot-back")?.addEventListener("click", () => { rm.depotId = null; rm.dpForm = {}; rm.companyKey = null; rm.refineryId = null; viewRefineries(); setTimeout(() => $("#depot-list")?.scrollIntoView({ block: "center" }), 50); });
+      $("#btn-depot-toggle")?.addEventListener("click", () => { d.active = d.active === false; saveC(0); redraw(); toast(`${d.company || d.name} is now ${d.active ? "active" : "inactive"}.`); });
+      $("#btn-depot-delete")?.addEventListener("click", () => {
+        if (!confirm(`Delete the depot ${d.company || d.name}? Its products and prices stop being quoted. Saved price lists keep their history.`)) return;
+        S.catalog.sources = S.catalog.sources.filter(x => x.id !== d.id);
+        rm.depotId = null; rm.dpForm = {};
+        saveC(0); viewRefineries(); toast("Depot deleted.");
+      });
+
+      // 1. product search with suggestions (and "create new")
+      const pin = $("#dp-prod"), box = $("#dp-prod-sugg");
+      const wordsOf = t => norm(String(t || "").replace(/[()\/,.-]+/g, " ")).split(" ").filter(Boolean);
+      const prodMatches = t => {
+        const w = wordsOf(t); if (!w.length) return namedProds.slice();
+        return namedProds.filter(p => {
+          const all = wordsOf([p.name, shortName(p), p.id, ...(Array.isArray(p.aliases) ? p.aliases : [])].join(" "));
+          return w.every(x => all.some(a => a.startsWith(x)));
+        });
+      };
+      const showSugg = () => {
+        if (!box || !pin) return;
+        const t = pin.value.trim(), list = prodMatches(t).slice(0, 30);
+        const exact = list.some(p => norm(p.name) === norm(t) || norm(shortName(p)) === norm(t));
+        box.innerHTML = list.map(p => `<button type="button" data-dp-pick="${esc(p.id)}" class="w-full text-left px-3 py-2 text-sm hover:bg-indigo-50 border-b border-slate-100">${esc(p.name)} <span class="text-xs text-slate-400">(${esc(p.unit || "MT")})</span>${lines.some(x => x.productId === p.id) ? ` <span class="text-[11px] text-emerald-700">already at this depot</span>` : ""}</button>`).join("")
+          + (t && !exact ? `<button type="button" data-dp-create="1" class="w-full text-left px-3 py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-50">＋ Create new product “${esc(t)}”</button>` : "")
+          + (!list.length && !t ? `<div class="px-3 py-2 text-sm text-slate-500">The product list is empty. Type a name to create one.</div>` : "");
+        box.classList.remove("hidden");
+      };
+      const lines = dpLines(d);
+      pin?.addEventListener("focus", () => { pin.select(); showSugg(); });
+      pin?.addEventListener("input", showSugg);
+      pin?.addEventListener("blur", () => setTimeout(() => box?.classList.add("hidden"), 150));
+      pin?.addEventListener("keydown", e => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        const first = box?.querySelector("[data-dp-pick],[data-dp-create]");
+        first?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      });
+      box?.addEventListener("pointerdown", e => {
+        const b = e.target.closest("[data-dp-pick],[data-dp-create]"); if (!b) return;
+        e.preventDefault(); keepInputs();
+        if (b.dataset.dpPick) {
+          const pid = b.dataset.dpPick, had = lines.find(x => x.productId === pid);
+          if (had) { loadEdit(had); return; }
+          Object.assign(f, { pid, newName: "", src: f.src && f.src !== "own" && !depotRefPrice(f.src, pid) ? "" : f.src });
+        } else {
+          Object.assign(f, { pid: "", newName: pin.value.trim(), src: f.src || "" });
+        }
+        redraw();
+        $("#dp-src")?.focus();
+      });
+      // 2. source
+      $("#dp-src")?.addEventListener("change", e => { keepInputs(); f.src = e.target.value; redraw(); (f.src === "own" ? $("#dp-price") : $("#dp-inbound"))?.focus(); });
+      $("#dp-new-unit")?.addEventListener("change", e => { keepInputs(); f.unit = e.target.value; redraw(); });
+      // 3. live formula while typing the transport
+      $("#dp-inbound")?.addEventListener("input", e => {
+        f.inbound = e.target.value;
+        const rp = f.pid && f.src && f.src !== "own" ? depotRefPrice(f.src, f.pid) : null;
+        const out = $("#dp-formula");
+        if (rp && out) { const inb = num(f.inbound) || 0; const u = (P[f.pid] && P[f.pid].unit) || "unit"; out.innerHTML = `Refinery price ${inr(rp.basic)} − refinery discount ${inr(rp.disc)} + transport ${inr(inb)} = <b class="text-indigo-700">${inr(Math.round(rp.basic - rp.disc + inb))}</b> per ${esc(u)} at the depot`; }
+      });
+      $("#btn-dp-reset")?.addEventListener("click", () => { rm.dpForm = {}; redraw(); });
+
+      function loadEdit(x) {
+        const own = dpOwnEntry(d, x.productId);
+        rm.dpForm = {
+          editing: true, pid: x.productId, newName: "",
+          src: x.type === "refinery" && x.refineryId ? x.refineryId : "own",
+          inbound: x.type === "refinery" ? String(num(x.inbound) || "") : "",
+          price: x.type === "refinery" ? "" : String((own ? num(own.basic) : num(x.basic)) || ""),
+          disc: own && num(own.maxDiscount) ? String(num(own.maxDiscount)) : ""
+        };
+        redraw();
+        $("#dp-form")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      $$("[data-dp-edit]").forEach(b => b.addEventListener("click", () => { const x = lines.find(l => l.productId === b.dataset.dpEdit); if (x) loadEdit(x); }));
+      $$("[data-dp-remove]").forEach(b => b.addEventListener("click", () => {
+        const pid = b.dataset.dpRemove, nm = P[pid]?.name || pid;
+        if (!confirm(`Remove ${nm} from ${d.company || d.name}?`)) return;
+        d.depotProducts = (d.depotProducts || []).filter(x => x.productId !== pid);
+        d.products = _safeRefineryProducts(d).filter(x => x !== pid);
+        d.productStatus = d.productStatus || {}; d.productStatus[pid] = false;   // older price lists must not bring it back
+        if (lc) { lc.prices = (lc.prices || []).filter(e => !(e.sourceId === d.id && e.productId === pid)); saveDoc("cycles/" + lc.id, lc, 0); }
+        if (f.pid === pid) rm.dpForm = {};
+        saveC(0); redraw(); toast(`${nm} removed from the depot.`);
+      }));
+
+      $("#btn-dp-save")?.addEventListener("click", () => {
+        keepInputs();
+        if (!f.pid && !f.newName) { toast("Step 1: pick or type the product."); return $("#dp-prod")?.focus(); }
+        if (!f.src) { toast("Step 2: choose where the depot gets it."); return $("#dp-src")?.focus(); }
+        let pid = f.pid;
+        const fromRef = f.src !== "own";
+        const rp = fromRef && pid ? depotRefPrice(f.src, pid) : null;
+        if (fromRef && !rp) return toast(`${dpRefLabel(f.src)} has no price for this product in the price list yet. Add it in Refinery rates first, or choose another refinery.`);
+        const price = num(f.price);
+        if (!fromRef && !(price > 0)) { toast("Step 3: type the depot price."); return $("#dp-price")?.focus(); }
+        if (!pid) {
+          const ex = namedProds.find(p => norm(p.name) === norm(f.newName));
+          if (ex) pid = ex.id;
+          else {
+            pid = "p_" + norm(f.newName).replace(/[^a-z0-9]+/g, "_") + "_" + uid().slice(0, 4);
+            S.catalog.products.push({ id: pid, name: f.newName, unit: f.unit || "MT", cat: "White liquid", density: 0.9, active: true });
+          }
+        }
+        const inbound = fromRef ? (num(f.inbound) || 0) : 0;
+        const basic = fromRef ? Math.round(rp.basic - rp.disc + inbound) : Math.round(price);
+        const disc = num(f.disc) > 0 ? num(f.disc) : null;
+        const line = {
+          productId: pid, type: fromRef ? "refinery" : "own",
+          refineryId: fromRef ? f.src : "", refineryName: fromRef ? dpRefLabel(f.src) : "",
+          refineryBasic: rp ? rp.basic : null, refineryDiscount: rp ? rp.disc : null, inbound, basic
+        };
+        d.depotProducts = d.depotProducts || [];
+        const at = d.depotProducts.findIndex(x => x.productId === pid);
+        if (at >= 0) d.depotProducts[at] = line; else d.depotProducts.push(line);   // an edit keeps its place in the list
+        if (!_safeRefineryProducts(d).includes(pid)) d.products = _safeRefineryProducts(d).concat(pid);
+        d.productStatus = d.productStatus || {}; d.productStatus[pid] = true;
+        if (lc) {
+          const entry = { sourceId: d.id, productId: pid, basic, maxDiscount: disc };
+          const i = lc.prices.findIndex(e => e.sourceId === d.id && e.productId === pid);
+          if (i >= 0) lc.prices[i] = entry; else lc.prices.push(entry);
+          saveDoc("cycles/" + lc.id, lc, 0);
+        }
+        saveC(0);
+        const nm = (P[pid] || S.catalog.products.find(p => p.id === pid) || {}).name || pid;
+        const wasEdit = f.editing;
+        rm.dpForm = {};
+        redraw();
+        toast(`${nm} ${wasEdit ? "updated" : "added"}: depot price ${inr(basic)}.${lc ? "" : " There is no price list yet, so the price is kept on the depot only."}`);
+      });
+
+      // delivery rates
+      $("#btn-dp-add-route")?.addEventListener("click", () => {
+        const town = ($("#dp-del-town")?.value || "").trim(), rate = num($("#dp-del-rate")?.value);
+        if (!town) return toast("Type the delivery town.");
+        if (rate === null || rate < 0) return toast("Type the rate in ₹ per unit.");
+        S.routes = S.routes || { rows: [] };
+        S.routes.rows.unshift({ id: "r" + uid(), transporterId: "", loading: d.loading, delivery: town, productId: (dpLines(d)[0] || {}).productId || "", company: "", rate, minQty: null, note: "Depot delivery" });
+        saveDoc("master/routes", S.routes, 0);
+        redraw(); toast(`Delivery rate ${d.loading} → ${town} saved.`);
+      });
+      $$("[data-dp-del-route]").forEach(b => b.addEventListener("click", () => {
+        S.routes.rows = (S.routes?.rows || []).filter(r => r.id !== b.dataset.dpDelRoute);
+        saveDoc("master/routes", S.routes, 0); redraw();
+      }));
+    }
 
     $("#btn-upload-refineries-step2")?.addEventListener("click", () => {
       if (typeof triggerStepExcelUpload === "function") triggerStepExcelUpload("refineries");
@@ -9005,6 +9061,11 @@ function viewRefineries(passedHost) {
       toast(`Assigned ${P[pid]?.name || pid} to ${s.name}.`);
     });
 
+    $("#btn-create-from-search")?.addEventListener("click", () => {
+      const nm = $("#quick-new-prod-name");
+      if (nm) nm.value = (rm.productSearch || "").trim();
+      $("#btn-quick-create-assign-prod")?.click();
+    });
     $("#btn-quick-create-assign-prod")?.addEventListener("click", () => {
       if (!selectedRefineryItem) return;
       const name = ($("#quick-new-prod-name")?.value || "").trim();

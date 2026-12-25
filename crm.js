@@ -532,6 +532,24 @@ async function sendApprovalEmail({ toEmail, toName, companyName, loginUrl, role,
   return res.outcome === 'sent' ? { ok: true } : { ok: false, error: res.error || 'The email service did not confirm delivery.' };
 }
 
+// A short CRM reminder or escalation notice (crmflow.js). Every line is plain text and escaped here.
+async function sendPlainNotice({ toEmail, toName, subject, lines, credentials }) {
+  const cfg = emailConfig(credentials);
+  if (!cfg.enabled) return { ok: false, error: 'Email sending is not set up yet.' };
+  const company = ACCOUNT_MAIL_NAME;
+  const list = (Array.isArray(lines) ? lines : []).map(l => oneLine(l, 300)).filter(Boolean);
+  const { html, text } = accountMailShell({
+    company, subject: oneLine(subject, 200), toName,
+    intro: esc(list[0] || 'A CRM item needs your attention.'),
+    rows: list.slice(1).map((l, i) => ({ label: i === 0 ? 'Record' : '', html: esc(l), text: l })),
+    note: 'This reminder is sent by the CRM because the SOP time limit for this step has passed.'
+  });
+  let res;
+  try { res = await deliver(cfg, { toEmail, toName: oneLine(toName, 120), subject: oneLine(subject, 200), html, text, idempotencyKey: 'ESC-' + crypto.randomUUID() }); }
+  catch (e) { return { ok: false, error: String(e.message).slice(0, 200) }; }
+  return res.outcome === 'sent' ? { ok: true } : { ok: false, error: res.error || 'not confirmed' };
+}
+
 // Sent because somebody signed in (see server.js):
 //  kind 'first'  — their very first sign-in: the login details they just used, mailed from the Admin's Gmail;
 //  kind 'change' — a later sign-in, once they have saved their own Gmail: a "please change your password" note from
@@ -1307,4 +1325,4 @@ ${signature && signature.html ? `<div style="margin-top:18px">${signature.html}<
   return res.outcome === 'sent' ? { ok: true, from: cfg.fromAddress } : { ok: false, error: res.error || 'The email service did not confirm delivery. Check the Sent folder before sending again.' };
 }
 
-module.exports = { createCrm, emailReady: c => !!emailConfig(c).enabled, sendQuotationMail, renderEmail, sendAccountEmail, sendCodeEmail, sendApprovalEmail, sendLoginNotice, sendTestEmail, nameKey, CUSTOMER_TYPES };
+module.exports = { createCrm, emailReady: c => !!emailConfig(c).enabled, sendQuotationMail, renderEmail, sendAccountEmail, sendCodeEmail, sendApprovalEmail, sendLoginNotice, sendTestEmail, sendPlainNotice, nameKey, CUSTOMER_TYPES };

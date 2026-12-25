@@ -218,10 +218,23 @@ function getSignature(userId) {
   return { sig, html: sigLib.sigHtml(sig, { logoUrl: logoUrl() }), text: sigLib.sigText(sig) };
 }
 const crm = crmLib.createCrm({ pool, siteProtected: !!SITE_PASSWORD, authenticate: meOf, getUsers: () => memoryStore.users, getIntegrations: () => mailCreds(), getSignature });
+// CRM: Leads -> Quotation -> Won/Lost -> Purchase order -> Delivery (see crmflow.js and the CRM SOP)
+const crmFlow = require('./crmflow').createCrmFlow({ pool, authenticate: meOf, getUsers: () => memoryStore.users,
+  sendNotice: o => crmLib.sendPlainNotice({ ...o, credentials: mailCreds() }), publicUrl: () => publicBase });
+let crmFlowTimer = null;
+function startCrmFlow() {
+  if (!pool) return;
+  crmFlow.init().then(() => {
+    if (!crmFlowTimer) { crmFlowTimer = setInterval(() => crmFlow.tick(), 15 * 60000); if (crmFlowTimer.unref) crmFlowTimer.unref(); setTimeout(() => crmFlow.tick(), 60000).unref(); }
+  }).catch(err => {
+    console.error('CRM lead module setup failed, retrying in 15 seconds:', err.message);
+    setTimeout(startCrmFlow, 15000);
+  });
+}
 let crmInitTimer = null;
 function startCrm() {
   if (!pool) return;
-  crm.init().catch(err => {
+  crm.init().then(() => startCrmFlow()).catch(err => {
     // a problem here must never take the rest of the app down: the quote desk keeps working, this module retries
     console.error('Customer module setup failed, retrying in 15 seconds:', err.message);
     clearTimeout(crmInitTimer);
@@ -1252,6 +1265,7 @@ app.post('/api/me/signature/preview', requireDb, requireUser, (req, res) => {
 
 // 5. Customer Master / Quotation history / Email / Activity log API (see crm.js)
 crm.register(app);
+crmFlow.register(app);
 
 const PORT = process.env.PORT || 3000;
 const server = app.listen(PORT, () => {

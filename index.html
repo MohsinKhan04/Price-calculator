@@ -5195,6 +5195,13 @@ function viewQuote() {
           <p class="text-[11px] text-sky-800/80 font-medium" id="q-days-hint">${String(q.days ?? "").trim() !== "" && num(q.days) === 0 ? "Cash sale: no credit days, no credit cost." : `Empty = ${esc(st.defaultCreditDays ?? 30)} days. Cash sale: tap Cash (0 days).`}</p>
           <button type="button" class="chip" id="q-cash" style="flex:none;white-space:nowrap" aria-pressed="${String(q.days ?? "").trim() !== "" && num(q.days) === 0}" title="Sold for cash: no credit days, so no credit cost is added">💵 Cash</button>
         </div>
+        <div id="q-paym-box" ${String(q.days ?? "").trim() !== "" && num(q.days) === 0 ? "" : "hidden"}>
+          <div class="block text-[11px] font-bold text-slate-700 mb-1">Payment method (no credit)</div>
+          <div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Payment method">
+            ${Object.entries(PAY_METHODS).map(([k, l]) => `<button type="button" class="chip" data-paym="${k}" role="radio" aria-checked="${(q.payMethod || "advance") === k}" aria-pressed="${(q.payMethod || "advance") === k}">${esc(l)}</button>`).join("")}
+          </div>
+          <p class="text-[11px] text-slate-500 mt-1">Only changes the payment terms on the quotation, not the price.</p>
+        </div>
       </div>
 
       <!-- Card 5: Margin (added on top of our price). Typed by hand, optional. -->
@@ -5301,9 +5308,15 @@ function viewQuote() {
   const daysUi = () => {
     const c = $("#q-cash"), h = $("#q-days-hint");
     if (c) c.setAttribute("aria-pressed", String(cashOn()));
+    const pb = $("#q-paym-box"); if (pb) pb.hidden = !cashOn();
     if (h) h.textContent = cashOn() ? "Cash sale: no credit days, no credit cost." : `Empty = ${st.defaultCreditDays ?? 30} days. Cash sale: tap Cash (0 days).`;
   };
   $("#q-days")?.addEventListener("input", daysUi);
+  document.querySelectorAll("[data-paym]").forEach(b => b.addEventListener("click", () => {
+    q.payMethod = b.dataset.paym;
+    document.querySelectorAll("[data-paym]").forEach(x => { const on = x.dataset.paym === q.payMethod; x.setAttribute("aria-pressed", String(on)); x.setAttribute("aria-checked", String(on)); });
+    saveWorkspaceState(200); renderQuoteResults();
+  }));
   $("#q-cash")?.addEventListener("click", () => {
     q.days = cashOn() ? "" : "0";
     const di = $("#q-days"); if (di) di.value = q.days;
@@ -5822,7 +5835,7 @@ function selectText(el) { const r = document.createRange(); r.selectNodeContents
 
 function quoteMessage(r, R) {
   const q = UI.q, u = R.pr.unit, valid = nextRevision(cycleNow(R.cyc.effectiveDate));
-  return `${q.customer ? `Dear ${q.customer},\n\n` : ""}Our offer for ${R.pr.name}, delivered at ${q.loc}:\n\n${qHideT() ? "" : `Basic price: ${inr(r.rate - r.freight)} per ${u}\nTransport: ${inr(r.freight)} per ${u}\n`}Rate: ${inr(r.rate)} per ${u} + GST ${nf(R.gst)}%\nRate incl. GST: ${inr(r.rateGst, 2)} per ${u}${R.qty ? `\nQuantity: ${nf(R.qty, 2)} ${u}\nOrder value: ${nf(R.qty, 2)} × ${inr(r.rate)} = ${inr(r.rate * R.qty)} + GST ${inr((r.rateGst - r.rate) * R.qty)} = ${inr(r.rateGst * R.qty)} incl. GST` : ""}\nPayment: ${R.days ? nf(R.days) + " days credit" : "advance"}\nValidity: till ${fmtDate(dayBefore(valid))} (next refinery price revision)\n\n${tpl().companyName}`;
+  return `${q.customer ? `Dear ${q.customer},\n\n` : ""}Our offer for ${R.pr.name}, delivered at ${q.loc}:\n\n${qHideT() ? "" : `Basic price: ${inr(r.rate - r.freight)} per ${u}\nTransport: ${inr(r.freight)} per ${u}\n`}Rate: ${inr(r.rate)} per ${u} + GST ${nf(R.gst)}%\nRate incl. GST: ${inr(r.rateGst, 2)} per ${u}${R.qty ? `\nQuantity: ${nf(R.qty, 2)} ${u}\nOrder value: ${nf(R.qty, 2)} × ${inr(r.rate)} = ${inr(r.rate * R.qty)} + GST ${inr((r.rateGst - r.rate) * R.qty)} = ${inr(r.rateGst * R.qty)} incl. GST` : ""}\nPayment: ${payShort({ credit: R.days, payMethod: UI.q.payMethod })}\nValidity: till ${fmtDate(dayBefore(valid))} (next refinery price revision)\n\n${tpl().companyName}`;
 }
 
 function breakdown(r, R) {
@@ -11161,12 +11174,17 @@ async function applyMaster() {
 const Q_HIDE_T_KEY = "gepl_q_hide_transport";
 function qHideT() { try { return localStorage.getItem(Q_HIDE_T_KEY) === "1"; } catch (e) { return false; } }
 function setQHideT(on) { try { localStorage.setItem(Q_HIDE_T_KEY, on ? "1" : "0"); } catch (e) {} }
+// the terms written on this quotation: what was typed for it, else the standard terms for its payment method
+function qTermsFor(d) {
+  const typed = d.termsOverride != null ? String(d.termsOverride).split("\n").map(t => t.trim()).filter(Boolean) : null;
+  return typed && typed.length ? typed : assembleTerms({ lines: d.lines, cust: d.cust, date: todayISO() });
+}
 function qdoc() { return UI.qdoc = UI.qdoc || { lines: [], cust: { name: "", address: "", attn: "", phone: "", gstin: "" }, ref: "" }; }
 function lineFrom(r, R) {
   return {
     productId: R.pr.id, product: R.pr.name, unit: R.pr.unit, location: UI.q.loc, qty: R.qty || null,
     rate: r.rate, gst: R.gst, rateGst: r.rateGst,
-    credit: R.days, sourceId: r.s.id, source: r.s.name,
+    credit: R.days, payMethod: R.days ? "credit" : (PAY_METHODS[UI.q.payMethod] ? UI.q.payMethod : "advance"), sourceId: r.s.id, source: r.s.name,
     transport: r.freightSrc === "manual" ? "own rate" : trName(r.route) || (r.route ? r.route.loading + " → " + r.route.delivery : ""),
     freight: r.freight, landed: Math.round(r.landed * 100) / 100, basic: r.basic, discount: r.disc, ourPrice: r.net,
     creditCost: Math.round(r.credit * 100) / 100, margin: R.margin, custDiscount: R.custDisc, cycleDate: R.cyc.effectiveDate
@@ -11197,7 +11215,7 @@ function pullCust(root) {
    (product, delivery town, quantity, credit days, refinery, margin, discount), and the customer name follows the calculator's
    customer. "📌 Keep & add another product" keeps that line, so the next product is added as a second line.
    After a quotation is saved or sent (or cleared) it stays empty until the calculation changes. */
-function calcKey(r, R) { return JSON.stringify([R.pr.id, norm(UI.q.loc), R.qty || 0, R.days || 0, r.s.id, r.rate, R.margin, R.custDisc]); }
+function calcKey(r, R) { return JSON.stringify([R.pr.id, norm(UI.q.loc), R.qty || 0, R.days || 0, R.days ? "" : (UI.q.payMethod || "advance"), r.s.id, r.rate, R.margin, R.custDisc]); }
 function syncLiveLine(r, R) {
   if (!S.canQuote || !r || !R || !R.pr || r.rate == null || !isFinite(r.rate)) return;
   const k = calcKey(r, R); UI.qLastKey = k;
@@ -11259,6 +11277,11 @@ function quotationPanel(r, R) {
           <div class="field"><label class="lbl" for="qc-addr">Address</label><textarea id="qc-addr" rows="2" placeholder="Customer address">${esc(d.cust.address)}</textarea></div>
           <div class="field"><label class="lbl" for="qc-gst">Customer GSTIN</label><input type="text" id="qc-gst" value="${esc(d.cust.gstin)}"></div>
         </div></details>
+      <details id="qc-terms-box" ${d.termsOverride ? "open" : ""}><summary class="tiny" style="cursor:pointer">Terms &amp; conditions${d.termsOverride ? ' <b style="color:#b45309">(changed for this quotation)</b>' : ` · payment: ${esc(d.lines.length ? payShort(d.lines[0]) : payShort({ credit: R.days, payMethod: UI.q.payMethod }))}`}</summary>
+        <div class="stack" style="gap:6px;margin-top:8px">
+          <textarea id="qc-terms" rows="7" style="font-size:12px" aria-label="Terms and conditions for this quotation">${esc(d.termsOverride != null ? d.termsOverride : assembleTerms({ lines: d.lines, cust: d.cust, date: todayISO() }).join("\n"))}</textarea>
+          <span class="tiny">One term per line. Built from the standard terms and the payment method; edit here to change them for this quotation only.${d.termsOverride ? ` <button type="button" class="btn small" id="qc-terms-reset">Use the standard terms</button>` : ""}</span>
+        </div></details>
       ${R.priced && R.priced.length ? crmBestPanel(R) : ""}
       <details><summary class="tiny" style="cursor:pointer">Short message for WhatsApp / Email</summary><pre class="msg" id="msgtext" style="margin-top:8px">${esc(quoteMessage(r, R))}</pre></details>
     </div>
@@ -11294,8 +11317,11 @@ function bindQuotationPanel(box, r, R) {
   box.querySelectorAll("[data-qrm]").forEach(b => b.onclick = () => { d.lines.splice(+b.dataset.qrm, 1); saveWorkspaceState(200); renderQuoteResults(); });
   const f = (id, set) => { const el = box.querySelector(id); if (el) el.addEventListener("input", e => { set(e.target.value); saveWorkspaceState(350); }); };
   f("#qc-name", v => d.cust.name = v); f("#qc-addr", v => d.cust.address = v); f("#qc-gst", v => d.cust.gstin = v); f("#qc-phone", v => d.cust.phone = v); f("#qc-email", v => d.cust.email = v.trim());
+  const tt = box.querySelector("#qc-terms");
+  if (tt) tt.addEventListener("input", () => { d.termsOverride = tt.value; saveWorkspaceState(350); });
+  const tr = box.querySelector("#qc-terms-reset"); if (tr) tr.onclick = () => { d.termsOverride = null; saveWorkspaceState(200); UI.qOpen = true; renderQuoteResults(); };
   const st = box.querySelector("#qc-showt"); if (st) st.onchange = () => { setQHideT(!st.checked); renderQuoteResults(); toast(st.checked ? "Transport is shown on the quotation" : "Transport is left out of the quotation (the rate stays the same)"); };
-  const dr = box.querySelector("#qdraft"); if (dr) dr.onclick = () => { pullCust(box); downloadQuotation({ ...d, cust: { ...d.cust }, number: "DRAFT", date: todayISO(), hideTransport: qHideT() }); };
+  const dr = box.querySelector("#qdraft"); if (dr) dr.onclick = () => { pullCust(box); downloadQuotation({ ...d, cust: { ...d.cust }, number: "DRAFT", date: todayISO(), hideTransport: qHideT(), terms: qTermsFor(d) }); };
   const sg = box.querySelector("#qsend"); if (sg) sg.onclick = () => sendQuotationGmail(box);
   const qm = box.querySelector("#qmail"); if (qm) qm.onclick = () => sendQuotationEmail(box, qm);
   const wa = box.querySelector("#qwa"); if (wa) wa.onclick = () => sendQuotationWhatsApp(box);
@@ -11336,7 +11362,7 @@ async function saveQuotation(opts) {
     const number = `${tpl().quotePrefix}/${fy}/${String(n).padStart(4, "0")}`;
     const doc = {
       type: "quotation", number, date, createdAt: new Date().toISOString(), by: (await myId()) || "",
-      cust: { ...d.cust }, ref: d.ref, lines: JSON.parse(JSON.stringify(d.lines)), hideTransport: qHideT(),
+      cust: { ...d.cust }, ref: d.ref, lines: JSON.parse(JSON.stringify(d.lines)), hideTransport: qHideT(), terms: qTermsFor(d),
       customer: d.cust.name, location: [...new Set(d.lines.map(l => l.location))].join(", "),
       productName: d.lines.map(l => shortNameOf(l.productId, l.product)).join(", ")
     };
@@ -11462,7 +11488,8 @@ function whatsappText(doc) {
     return `*${l.product}* - delivered at ${l.location}\n${doc.hideTransport ? `Rate *${inr(b.rate)}* per ${u} + GST ${nf(b.gstPct)}%` : `Basic price ${inr(b.basic)} + Transport ${inr(b.transport)} = *${inr(b.rate)}* per ${u} + GST ${nf(b.gstPct)}%`}\nRate incl. GST: *${inr(b.rateGst, 2)}* per ${u}${o ? `\nOrder ${nf(o.qty, 2)} ${u}: ${inr(o.sub)} + GST ${inr(o.gst)} = *${inr(o.total)}* incl. GST` : ""}`;
   });
   const cyc = cycleNow(L[0]?.cycleDate || latestCycle()?.effectiveDate, doc.date);
-  return `Dear ${doc.cust?.name || "Sir/Madam"},\n\nThank you for your enquiry. Our quotation *${doc.number}* dated ${fmtDate(doc.date)}:\n\n${parts.join("\n\n")}\n\nValidity: till ${fmtDate(dayBefore(nextRevision(cyc)))}\n\n${S.mySigText || `Regards,\n${co}`}`;
+  const payLines = docTerms(doc).filter(t => /^\s*payment\b/i.test(t));
+  return `Dear ${doc.cust?.name || "Sir/Madam"},\n\nThank you for your enquiry. Our quotation *${doc.number}* dated ${fmtDate(doc.date)}:\n\n${parts.join("\n\n")}${payLines.length ? `\n\n${payLines.join("\n")}` : ""}\n\nValidity: till ${fmtDate(dayBefore(nextRevision(cyc)))}\n\n${S.mySigText || `Regards,\n${co}`}`;
 }
 function openWhatsApp(phone, text) {
   const ph = waPhone(phone);
@@ -11501,9 +11528,52 @@ async function sendQuotationWhatsApp(box) {
 function fillTokens(s, doc) {
   const L = doc.lines || []; const cr = [...new Set(L.map(l => l.credit))]; const cyc = L[0]?.cycleDate || latestCycle()?.effectiveDate || todayISO();
   return String(s || "").replace(/\{products\}/g, L.map(l => l.product).join(", ")).replace(/\{customer\}/g, doc.cust?.name || "").replace(/\{location\}/g, [...new Set(L.map(l => l.location))].join(", "))
-   .replace(/\{gst\}/g, nf(L[0]?.gst ?? settings().gstPct)).replace(/\{credit\}/g, cr.length === 1 ? (cr[0] ? cr[0] + " days credit from the date of invoice" : "100% advance before dispatch") : "as mentioned against each item")
+   .replace(/\{gst\}/g, nf(L[0]?.gst ?? settings().gstPct)).replace(/\{credit\}/g, (() => { const ms = [...new Set(L.map(l => payMethodOf(l) + (num(l.credit) || 0)))]; return ms.length <= 1 ? (L[0] ? payShort(L[0]) : "100% advance before dispatch") : "as mentioned against each item"; })())
    .replace(/\{validity\}/g, fmtDate(dayBefore(nextRevision(cycleNow(cyc, doc.date)))));
 }
+
+/* Payment method and payment terms.
+   With credit days the payment clause is the credit one ("30 days credit…"). With no credit (0 days) the user picks how
+   the customer pays: Advance, Immediate (on invoice) or Against delivery. The method never changes the price; it only
+   picks the payment clause that goes into the quotation's terms and conditions. The clauses are edited by the Admin in
+   Master file → Quotation template → Payment terms. */
+const PAY_METHODS = { advance: "Advance", immediate: "Immediate (on invoice)", delivery: "Against delivery" };
+const DEF_PAY_TERMS = {
+  advance: "Payment: 100% advance before dispatch. The material is dispatched after the payment is received in our account.",
+  immediate: "Payment: immediately on receipt of the invoice.",
+  delivery: "Payment: against delivery, on receipt of the material at the delivery location.",
+  credit: "Payment: {days} days credit from the date of invoice."
+};
+function payMethodOf(l) { return (num(l && l.credit) || 0) > 0 ? "credit" : (PAY_METHODS[l && l.payMethod] ? l.payMethod : "advance"); }
+function payShort(l) {
+  const m = payMethodOf(l);
+  return m === "credit" ? `${nf(num(l.credit))} days credit` : m === "immediate" ? "immediate, on receipt of the invoice" : m === "delivery" ? "against delivery" : "100% advance before dispatch";
+}
+function payClause(l) {
+  const m = payMethodOf(l), T = tpl();
+  const txt = String((T.payTerms && T.payTerms[m]) || DEF_PAY_TERMS[m]);
+  return txt.replace(/\{days\}/g, nf(num(l && l.credit) || 0));
+}
+// Terms and conditions of a quotation: the common terms, with the payment clause for the chosen method where the common
+// terms have their payment line (a line with {credit}, or one starting "Payment"), else as the third term.
+function assembleTerms(doc) {
+  const T = tpl(), L = doc.lines || [];
+  const groups = new Map();
+  L.forEach(l => { const k = payMethodOf(l) + "|" + (num(l.credit) || 0); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(l); });
+  const gs = [...groups.values()];
+  const clauses = gs.length <= 1
+    ? [payClause(gs[0] ? gs[0][0] : { credit: 0, payMethod: "advance" })]
+    : gs.map(g => payClause(g[0]).replace(/^\s*Payment\s*:?/i, `Payment for ${g.map(x => shortNameOf(x.productId, x.product)).join(", ")}:`));
+  const out = []; let placed = false;
+  (T.terms || []).forEach(t => {
+    if (/\{credit\}/.test(t) || /^\s*payment\b/i.test(t)) { if (!placed) { out.push(...clauses); placed = true; } return; }
+    out.push(t);
+  });
+  if (!placed) out.splice(Math.min(2, out.length), 0, ...clauses);
+  return out.map(t => fillTokens(t, doc)).filter(Boolean);
+}
+// The terms a saved quotation was made with (typed for that one quotation, or assembled when it was saved)
+function docTerms(doc) { return Array.isArray(doc.terms) && doc.terms.length ? doc.terms : assembleTerms(doc); }
 
 async function downloadQuotation(doc) {
   const bytes = buildQuotationPdf(doc);
@@ -11606,7 +11676,7 @@ function buildQuotationPdf(doc){
     y-=4;
   }
   y-=10;text("All amounts in Indian Rupees.",M,y,8,false,C.muted);y-=22;
-  const terms=(T.terms||[]).map(t=>fillTokens(t,doc)).filter(Boolean);
+  const terms=docTerms(doc);
   if(terms.length){need(40);text("Terms and conditions",M,y,10.5,true,C.brand);y-=15;
     terms.forEach((t,i)=>{const ls=wrap(t,9,false,W-2*M-18);need(ls.length*11.5+2);text(`${i+1}.`,M,y,9,true,C.muted);ls.forEach(l=>{text(l,M+16,y,9);y-=11.5});y-=2})}
   y-=10;
@@ -12166,9 +12236,15 @@ function viewTemplate() {
         <div class="field" style="grid-column:1/-1"><label class="lbl" for="tp-intro">Opening line</label><textarea id="tp-intro" data-tp="intro" rows="2" ${dis}>${esc(T.intro)}</textarea></div>
         <div class="field" style="grid-column:1/-1"><label class="lbl" for="tp-terms">Terms and conditions (one per line)</label><textarea id="tp-terms" data-tp="terms" rows="7" ${dis}>${esc((T.terms || []).join("\n"))}</textarea></div>
         ${fld("closing", "Closing line", "", true)}${fld("signName", "Signatory name")}${fld("signTitle", "Signatory designation")}</div>
-      <p class="tiny" style="margin:0">Fill-ins: {products}, {customer}, {location}, {gst}, {credit}, {validity} are replaced with each quotation's details.</p>
+      <p class="tiny" style="margin:0">Fill-ins: {products}, {customer}, {location}, {gst}, {credit}, {validity} are replaced with each quotation's details. The line that starts with "Payment" (or has {credit}) is replaced by the payment terms below.</p>
       <label class="actions"><input type="checkbox" id="tp-amt" ${T.showAmount ? "checked" : ""} ${dis}> Show quantity and amount when a quantity is entered</label>
       <label class="actions"><input type="checkbox" id="tp-src" ${T.showSource ? "checked" : ""} ${dis}> Show the supplying refinery against each product</label></section>
+    <section class="panel pad stack" data-live style="gap:12px"><h3>Payment terms</h3>
+      <p class="tiny" style="margin:0">One clause per payment method. The quotation uses the clause for the method chosen in the calculator: with credit days, the credit clause ({days} = the number of days); with no credit, Advance, Immediate or Against delivery. The price is the same for every method.</p>
+      <div class="tgrid">
+        ${[["credit", "Credit (credit days above 0)"], ["advance", "Advance"], ["immediate", "Immediate (on invoice)"], ["delivery", "Against delivery"]].map(([k, l]) => `<div class="field" style="grid-column:1/-1"><label class="lbl" for="tpp-${k}">${l}</label><textarea id="tpp-${k}" data-tpp="${k}" rows="2" ${dis}>${esc((T.payTerms && T.payTerms[k]) || DEF_PAY_TERMS[k])}</textarea></div>`).join("")}
+      </div>
+      ${S.canWrite ? `<button type="button" class="btn small" id="tpp-reset" style="justify-self:start">Reset payment terms to the defaults</button>` : ""}</section>
    </div>
    <section class="panel pad stack" style="gap:12px;position:sticky;top:90px"><h3>Try it</h3>
      <p class="tiny" style="margin:0">Downloads a sample A4 PDF quotation with the current template, so you can check the letterhead and layout.</p>
@@ -12179,6 +12255,12 @@ function viewTemplate() {
     const k = el.dataset.tp; S.template[k] = k === "terms" ? e.target.value.split("\n").map(s => s.trim()).filter(Boolean) : e.target.value;
     save();
   }));
+  document.querySelectorAll("[data-tpp]").forEach(el => el.addEventListener("input", e => {
+    if (!S.canWrite) return;
+    S.template.payTerms = Object.assign({}, DEF_PAY_TERMS, S.template.payTerms || {}, { [el.dataset.tpp]: e.target.value.trim() || DEF_PAY_TERMS[el.dataset.tpp] });
+    save();
+  }));
+  $("#tpp-reset")?.addEventListener("click", () => { if (!S.canWrite) return; S.template.payTerms = { ...DEF_PAY_TERMS }; save(); viewTemplate(); toast("Payment terms reset to the defaults."); });
   $("#tp-amt").onchange = e => { if (!S.canWrite) return; S.template.showAmount = e.target.checked; save(); };
   $("#tp-src").onchange = e => { if (!S.canWrite) return; S.template.showSource = e.target.checked; save(); };
   $("#tp-sample").onclick = () => {
@@ -14238,7 +14320,7 @@ async function crmOpenSendModal(opts) {
   const defMessage = isNew ? `Thank you for your enquiry. Please find below our best offers for ${R.pr.name}${UI.q.loc ? " delivered at " + UI.q.loc : ""}${R.qty ? " for " + nf(R.qty, 2) + " " + R.pr.unit : ""}.\n\nKindly let us know which option suits you and we will arrange the supply at the earliest.` : (q.message || "Please find our quotation below.");
   const sel = () => (isNew ? cand.filter(x => x.on).map((x, i) => ({ ...x.item, rankNo: x.item.rankNo })) : q.items.map(i => ({ productId: i.productId, productName: i.productName, unit: i.unit, supplierId: i.supplierId, supplierName: i.supplierName, location: i.location, quantity: i.quantity, rate: i.rate, gstPct: i.gstPct, rateInclGst: i.rateInclGst, creditDays: i.creditDays, validTill: i.validTill, rankNo: i.rankNo, snapshot: {} })));
   const linesFor = items => (isNew ? cand.filter(x => x.on).map(x => x.item.snapshot.line) : q.items.map(i => (i.snapshot && i.snapshot.line) || { credit: i.creditDays || 0, cycleDate: (i.snapshot && i.snapshot.cycleDate) || q.quotationDate, location: i.location, product: i.productName }));
-  const termsFor = () => { const doc = { lines: linesFor(), cust: { name: cust.name } }; return (T.terms || []).map(t => fillTokens(t, doc)).filter(Boolean); };
+  const termsFor = () => { const doc = { lines: linesFor(), cust: { name: cust.name } }; return assembleTerms(doc); };
   const validFor = () => { const l = linesFor()[0]; const cd = (l && l.cycleDate) || todayISO(); return dayBefore(nextRevision(cycleNow(cd))); };
   const senderOf = () => ({ companyName: T.companyName, address: T.address, phone: T.phone, email: T.email, website: T.website, gstin: T.gstin, signName: T.signName, signTitle: T.signTitle });
   const prior = !isNew && q.sentAt;

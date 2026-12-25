@@ -1,3 +1,10 @@
+## 4.14.0 (v27) — payment method and matching terms & conditions
+
+- **Payment method:** when credit days are 0 (Cash), the calculator shows Advance / Immediate (on invoice) / Against delivery. It is hidden with credit days. It never changes the price.
+- **Terms & conditions follow the payment method:** the quotation's terms are the standard terms plus the payment clause for the chosen method (credit: "{days} days credit from the date of invoice"). The clause takes the place of the standard "Payment…" line. A quotation with products on different payment terms gets one "Payment for …" line per group. Used in the PDF, the "Email best options" quotation, the WhatsApp text (payment line) and the copied message. The short quotation email is unchanged (landed prices only; the terms are in the attached PDF).
+- **Admin edits the clauses:** Master file → Quotation template → Payment terms (credit, advance, immediate, against delivery), with defaults and a reset button.
+- **Change the terms for one quotation:** in the quotation panel, "Terms & conditions" shows the terms that will be printed; editing them changes only that quotation (with "Use the standard terms" to undo). Saved quotations keep the terms they were made with.
+
 ## 4.13.2 (v26) — Android app link
 
 - Added assetlinks.json (next to server.js) from the PWABuilder package (package com.onrender.price_calculator_1.twa). The server serves it at /.well-known/assetlinks.json as application/json, without a redirect or the site password, so the Android app opens full screen without the browser bar. The file holds only the public certificate fingerprint; the signing key is not in the project.
